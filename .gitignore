@@ -1,0 +1,20 @@
+# Build & runtime artifacts
+bin/
+dist/
+coverage.out
+*.log
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies & build
+web/node_modules/
+web/dist/
+web/playwright-report/
+web/test-results/
+
+# Impeccable runtime dirs (config.json, surfaces/, design.json remain tracked)
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/config.local.json
