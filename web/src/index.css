@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-700-normal.woff2") format("woff2");
+}
+
+@theme {
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-primary: #005ea2;
+  --color-primary-hover: #1a4480;
+  --color-primary-soft: #d9e8f6;
+  --color-rail-navy: #162e51;
+  --color-rail-navy-hover: #1f3f6e;
+
+  --color-canvas: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f0f2f5;
+  --color-surface-tint: #e8f0f8;
+
+  --color-ink-strong: #1b1b1b;
+  --color-ink-body: #2e343b;
+  --color-ink-muted: #565c65;
+
+  --color-border-hairline: #dfe1e2;
+  --color-border-control: #71767a;
+
+  --color-status-green-text: #005a32;
+  --color-status-green-soft: #e6f4ea;
+  --color-status-green-border: #2e8540;
+  --color-status-amber-text: #7a4100;
+  --color-status-amber-soft: #fff4e5;
+  --color-status-amber-border: #b45309;
+  --color-status-slate-text: #3d4551;
+  --color-status-slate-soft: #eceef1;
+  --color-status-slate-border: #a9aeb1;
+  --color-status-teal-text: #0f5257;
+  --color-status-teal-soft: #e3f2f3;
+  --color-status-red-text: #9e1c1c;
+  --color-status-red-soft: #fdecec;
+  --color-status-red-border: #d83933;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-pill: 9999px;
+
+  --shadow-popover: 0 4px 16px rgba(27, 27, 27, 0.12);
+}

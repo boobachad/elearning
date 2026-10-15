@@ -1,0 +1,73 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gocritic
+    - misspell
+    - revive
+  settings:
+    depguard:
+      rules:
+        banned-libraries:
+          list-mode: lax
+          files:
+            - "$all"
+          deny:
+            - pkg: "gorm.io/gorm"
+              desc: "GORM is prohibited; use sqlc + pgx/v5 (ADR-0001)."
+            - pkg: "github.com/aws/aws-sdk-go-v2"
+              desc: "Use portable minio-go/v7 instead of aws-sdk-go-v2 (ADR-0004)."
+            - pkg: "gocloud.dev"
+              desc: "Use concrete minio-go/v7 directly (ADR-0004)."
+            - pkg: "github.com/mattn/go-sqlite3"
+              desc: "SQLite fakes are prohibited; use real PostgreSQL 17 with pgtestdb (ADR-0006)."
+            - pkg: "modernc.org/sqlite"
+              desc: "SQLite fakes are prohibited; use real PostgreSQL 17 with pgtestdb (ADR-0006)."
+        config-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/config/**"
+          deny:
+            - pkg: "github.com/boobachad/elearning/internal/api"
+              desc: "internal/config must remain independent of internal/api."
+            - pkg: "github.com/boobachad/elearning/internal/db"
+              desc: "internal/config must remain independent of internal/db."
+        db-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/db/**"
+          deny:
+            - pkg: "github.com/boobachad/elearning/internal/api"
+              desc: "internal/db must not import internal/api."
+        migrations-boundary:
+          list-mode: lax
+          files:
+            - "**/migrations/**"
+          deny:
+            - pkg: "github.com/boobachad/elearning/internal/api"
+              desc: "migrations must not import internal/api."
+            - pkg: "github.com/boobachad/elearning/internal/db"
+              desc: "migrations must not import internal/db."
+            - pkg: "github.com/boobachad/elearning/internal/config"
+              desc: "migrations must not import internal/config."
+        api-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/api/**"
+          deny:
+            - pkg: "github.com/boobachad/elearning/migrations"
+              desc: "internal/api must not import migrations directly."
+    revive:
+      rules:
+        - name: var-naming
+          disabled: false
+        - name: exported
+          disabled: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
