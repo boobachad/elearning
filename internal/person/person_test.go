@@ -47,11 +47,35 @@ func TestBootstrapAdminIdempotencyAndValidation(t *testing.T) {
 		t.Fatalf("expected idempotent update of same admin, got %+v", second)
 	}
 
-	if _, err := person.BootstrapAdminWithPassword(ctx, pool, "Root Admin Renamed", "admin@example.edu", "too-short"); err == nil {
-		t.Fatalf("expected weak password rejection for BootstrapAdminWithPassword")
+	_, err = person.BootstrapAdminWithPassword(ctx, pool, "Root Admin Renamed", "admin@example.edu", "too-short")
+	if aErr, ok := auth.AsError(err); !ok || aErr.Code != auth.ErrCodeWeakPassword {
+		t.Fatalf("expected WEAK_PASSWORD rejection, got %v", err)
 	}
 	if _, err := person.BootstrapAdminWithPassword(ctx, pool, "Root Admin Renamed", "admin@example.edu", "correct-horse-battery"); err != nil {
 		t.Fatalf("BootstrapAdminWithPassword failed: %v", err)
+	}
+
+	var storedHash *string
+	if err := pool.QueryRow(ctx, `SELECT password_hash FROM persons WHERE id = $1`, first.ID).Scan(&storedHash); err != nil {
+		t.Fatalf("query stored password_hash: %v", err)
+	}
+	if storedHash == nil {
+		t.Fatalf("expected persisted password_hash after BootstrapAdminWithPassword")
+	}
+	matched, verifyErr := auth.VerifyPassword("correct-horse-battery", *storedHash)
+	if verifyErr != nil || !matched {
+		t.Fatalf("expected persisted Argon2id hash to verify, matched=%v err=%v", matched, verifyErr)
+	}
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin Preserved", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin empty password follow-up failed: %v", err)
+	}
+	var preservedHash *string
+	if err := pool.QueryRow(ctx, `SELECT password_hash FROM persons WHERE id = $1`, first.ID).Scan(&preservedHash); err != nil {
+		t.Fatalf("query preserved password_hash: %v", err)
+	}
+	if preservedHash == nil || *preservedHash != *storedHash {
+		t.Fatalf("expected BootstrapAdmin with empty password to preserve existing password_hash")
 	}
 }
 

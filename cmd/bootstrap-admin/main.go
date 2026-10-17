@@ -26,12 +26,18 @@ func main() {
 
 func run() error {
 	dotEnvVals := map[string]string{}
-	if _, statErr := os.Stat(".env"); statErr == nil {
+	info, statErr := os.Stat(".env")
+	if statErr == nil {
+		if info.IsDir() {
+			return errors.New(".env is a directory, expected a file")
+		}
 		loaded, readErr := godotenv.Read(".env")
 		if readErr != nil {
 			return fmt.Errorf("parse .env: %w", readErr)
 		}
 		dotEnvVals = loaded
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("stat .env: %w", statErr)
 	}
 	lookupEnv := func(key string) string {
 		if v := os.Getenv(key); v != "" {
