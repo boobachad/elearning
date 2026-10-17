@@ -68,8 +68,868 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/auth/google:
+    post:
+      operationId: postAuthGoogle
+      summary: Sign in with Google Identity Services ID token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleAuthRequest"
+      responses:
+        "200":
+          description: Authenticated session established
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentPersonResponse"
+        "400":
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unregistered, deactivated, or invalid Google token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Missing or mismatched g_csrf_token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Another active session already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/login:
+    post:
+      operationId: postAuthLogin
+      summary: Sign in with email and optional Argon2id password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordLoginRequest"
+      responses:
+        "200":
+          description: Authenticated session established
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentPersonResponse"
+        "400":
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid credentials or deactivated account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Another active session already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: postAuthLogout
+      summary: Revoke current session and clear cookies
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: CSRF verification failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/switch-context:
+    post:
+      operationId: postAuthSwitchContext
+      summary: Switch server-authoritative active role for current session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SwitchContextRequest"
+      responses:
+        "200":
+          description: Active role updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentPersonResponse"
+        "400":
+          description: Invalid role payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Requested role is not granted or CSRF failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/auth/password:
+    put:
+      operationId: putAuthPassword
+      summary: Set or update optional Argon2id password for authenticated person
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePasswordRequest"
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Password validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required or current password incorrect
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: CSRF verification failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/me:
+    get:
+      operationId: getPersonsMe
+      summary: Get current authenticated person profile, active role, and dashboard
+      responses:
+        "200":
+          description: Authenticated person profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentPersonResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/people:
+    get:
+      operationId: listPeople
+      summary: List institutional people directory
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/AccountStatus"
+      responses:
+        "200":
+          description: Uniform people directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeopleListResponse"
+        "400":
+          description: Invalid query filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons:
+    post:
+      operationId: createPerson
+      summary: Create an active institutional person with roles and affiliations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePersonRequest"
+      responses:
+        "201":
+          description: Person created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate email, enrollment number, or employee ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}:
+    get:
+      operationId: getPersonDashboard
+      summary: Get uniform read-only person dashboard
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Uniform person dashboard
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonDashboard"
+        "400":
+          description: Invalid person ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}/deactivate:
+    post:
+      operationId: deactivatePerson
+      summary: Deactivate person and revoke all active sessions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Person deactivated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Invalid person ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}/roles:
+    post:
+      operationId: addPersonRole
+      summary: Grant a role to an existing person
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddRoleRequest"
+      responses:
+        "200":
+          description: Role granted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Affiliation conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}/roles/{role}:
+    delete:
+      operationId: removePersonRole
+      summary: Revoke a granted role and terminate active sessions using that role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: role
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Role"
+      responses:
+        "200":
+          description: Role removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}/google:
+    delete:
+      operationId: unlinkPersonGoogle
+      summary: Unlink Google SSO identity from a person (ADMIN only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Google identity unlinked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Invalid person ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
+    Role:
+      type: string
+      enum:
+        - ADMIN
+        - MANAGEMENT
+        - FACULTY
+        - GUEST_INSTRUCTOR
+        - STUDENT
+
+    AccountStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - DEACTIVATED
+
+    StatusResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+
+    GoogleAuthRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - credential
+        - g_csrf_token
+      properties:
+        credential:
+          type: string
+        g_csrf_token:
+          type: string
+        force:
+          type: boolean
+
+    PasswordLoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        force:
+          type: boolean
+
+    SwitchContextRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+
+    UpdatePasswordRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - new_password
+      properties:
+        current_password:
+          type: string
+          nullable: true
+        new_password:
+          type: string
+          minLength: 12
+
+    CreatePersonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - email
+        - roles
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Role"
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+
+    AddRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+
+    PersonSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - email
+        - account_status
+        - roles
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    PeopleListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonSummary"
+
+    AcademicGroupSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - label
+        - lifecycle_state
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        label:
+          type: string
+        lifecycle_state:
+          type: string
+
+    SpecialGroupSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - name
+        - lifecycle_state
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        name:
+          type: string
+        lifecycle_state:
+          type: string
+
+    SessionActivityItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - active_role
+        - created_at
+        - last_seen_at
+        - idle_expires_at
+        - is_current
+      properties:
+        id:
+          type: string
+          format: uuid
+        active_role:
+          $ref: "#/components/schemas/Role"
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        idle_expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        is_current:
+          type: boolean
+
+    PersonDashboard:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - email
+        - account_status
+        - roles
+        - created_at
+        - academic_group_count
+        - special_group_count
+        - academic_groups
+        - special_groups
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        academic_group_count:
+          type: integer
+        special_group_count:
+          type: integer
+        academic_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroupSummary"
+        special_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupSummary"
+        session_activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionActivityItem"
+
+    CurrentPersonResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - email
+        - account_status
+        - roles
+        - active_role
+        - has_password
+        - google_linked
+        - created_at
+        - academic_group_count
+        - special_group_count
+        - academic_groups
+        - special_groups
+        - session_activity
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+        active_role:
+          $ref: "#/components/schemas/Role"
+        has_password:
+          type: boolean
+        google_linked:
+          type: boolean
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        academic_group_count:
+          type: integer
+        special_group_count:
+          type: integer
+        academic_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroupSummary"
+        special_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupSummary"
+        session_activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionActivityItem"
+
     HealthResponse:
       type: object
       additionalProperties: false

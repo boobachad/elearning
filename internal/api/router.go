@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/person"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,15 +20,45 @@ import (
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
 
-// RouterOptions configures the HTTP router, database readiness handle, embedded SPA, and logger.
+type bridgeContextKey string
+
+const (
+	responseWriterContextKey bridgeContextKey = "api_http_response_writer"
+	httpRequestContextKey    bridgeContextKey = "api_http_request"
+)
+
+// RouterOptions configures the HTTP router, concrete domain services, embedded SPA, and logger.
 type RouterOptions struct {
-	Pool   *pgxpool.Pool
-	WebFS  fs.FS
-	Logger *slog.Logger
+	Pool          *pgxpool.Pool
+	WebFS         fs.FS
+	Logger        *slog.Logger
+	AuthConfig    auth.Config
+	AuthService   *auth.Service
+	PersonService *person.Service
+}
+
+var publicRoutes = map[string]bool{
+	"GET /health":             true,
+	"GET /health/live":        true,
+	"GET /health/ready":       true,
+	"GET /api/v1/health":      true,
+	"POST /api/v1/auth/login": true,
+	"POST /api/v1/auth/google": true,
+}
+
+var routeCapabilities = map[string]auth.Capability{
+	"GET /api/v1/people":                   auth.CapPersonRead,
+	"GET /api/v1/persons/{id}":             auth.CapPersonRead,
+	"POST /api/v1/persons":                 auth.CapPersonCreate,
+	"POST /api/v1/persons/{id}/deactivate": auth.CapPersonDeactivate,
+	"POST /api/v1/persons/{id}/roles":      auth.CapPersonRolesAdd,
+	"DELETE /api/v1/persons/{id}/roles/{role}": auth.CapPersonRolesRemove,
+	"DELETE /api/v1/persons/{id}/google":   auth.CapPersonGoogleUnlink,
 }
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
-// OpenAPI strict-server endpoints, and embedded SPA static/fallback serving.
+// CSRF enforcement, opaque session AuthMiddleware, capability enforcement, OpenAPI strict-server
+// endpoints, and embedded SPA static/fallback serving.
 func NewRouter(opts RouterOptions) http.Handler {
 	logger := opts.Logger
 	if logger == nil {
@@ -36,14 +69,24 @@ func NewRouter(opts RouterOptions) http.Handler {
 		logger.Warn("register woff2 mime type", "error", err)
 	}
 
+	authSvc := opts.AuthService
+	if authSvc == nil {
+		authSvc = auth.NewService(opts.Pool, opts.AuthConfig)
+	}
+	personSvc := opts.PersonService
+	if personSvc == nil {
+		personSvc = person.NewService(opts.Pool)
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(slogMiddleware(logger))
 	r.Use(recoverJSONMiddleware(logger))
 	r.Use(securityHeadersMiddleware)
+	r.Use(authSvc.CSRFMiddleware)
 
-	server := NewServer(opts.Pool, logger)
-	strictHandler := NewStrictHandlerWithOptions(server, nil, StrictHTTPServerOptions{
+	server := NewServer(opts.Pool, authSvc, personSvc, logger)
+	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("invalid api request", "error", err)
 			writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid request")
@@ -54,12 +97,61 @@ func NewRouter(opts RouterOptions) http.Handler {
 		},
 	})
 
-	HandlerFromMux(strictHandler, r)
+	HandlerWithOptions(strictHandler, ChiServerOptions{
+		BaseRouter: r,
+		Middlewares: []MiddlewareFunc{
+			routeAuthzMiddleware(authSvc),
+		},
+		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
+			logger.Warn("invalid api parameter", "error", err)
+			writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid request")
+		},
+	})
 
 	spaHandler := newSPAHandler(opts.WebFS, logger)
 	r.NotFound(spaHandler)
 
 	return r
+}
+
+func httpBridgeMiddleware(next StrictHandlerFunc, _ string) StrictHandlerFunc {
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		ctx = context.WithValue(ctx, responseWriterContextKey, w)
+		ctx = context.WithValue(ctx, httpRequestContextKey, r)
+		return next(ctx, w, r, request)
+	}
+}
+
+func responseWriterFromContext(ctx context.Context) (http.ResponseWriter, bool) {
+	w, ok := ctx.Value(responseWriterContextKey).(http.ResponseWriter)
+	return w, ok
+}
+
+func httpRequestFromContext(ctx context.Context) (*http.Request, bool) {
+	r, ok := ctx.Value(httpRequestContextKey).(*http.Request)
+	return r, ok
+}
+
+func routeAuthzMiddleware(authSvc *auth.Service) MiddlewareFunc {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			pattern := ""
+			if rctx := chi.RouteContext(r.Context()); rctx != nil {
+				pattern = rctx.RoutePattern()
+			}
+			routeKey := r.Method + " " + pattern
+			if publicRoutes[routeKey] {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			guarded := next
+			if capName, hasCap := routeCapabilities[routeKey]; hasCap {
+				guarded = auth.RequireCapability(capName)(guarded)
+			}
+			authSvc.AuthMiddleware(guarded).ServeHTTP(w, r)
+		})
+	}
 }
 
 func securityHeadersMiddleware(next http.Handler) http.Handler {
@@ -117,7 +209,7 @@ func recoverJSONMiddleware(logger *slog.Logger) func(http.Handler) http.Handler 
 
 func newSPAHandler(webFS fs.FS, logger *slog.Logger) http.HandlerFunc {
 	if webFS == nil {
-		return func(w http.ResponseWriter, r *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
 		}
 	}

@@ -6,13 +6,33 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for AccountStatus.
+const (
+	ACTIVE      AccountStatus = "ACTIVE"
+	DEACTIVATED AccountStatus = "DEACTIVATED"
+)
+
+// Valid indicates whether the value is a known member of the AccountStatus enum.
+func (e AccountStatus) Valid() bool {
+	switch e {
+	case ACTIVE:
+		return true
+	case DEACTIVATED:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for HealthResponseStatus.
 const (
@@ -59,11 +79,109 @@ func (e ReadinessResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for Role.
+const (
+	ADMIN           Role = "ADMIN"
+	FACULTY         Role = "FACULTY"
+	GUESTINSTRUCTOR Role = "GUEST_INSTRUCTOR"
+	MANAGEMENT      Role = "MANAGEMENT"
+	STUDENT         Role = "STUDENT"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case ADMIN:
+		return true
+	case FACULTY:
+		return true
+	case GUESTINSTRUCTOR:
+		return true
+	case MANAGEMENT:
+		return true
+	case STUDENT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StatusResponseStatus.
+const (
+	StatusResponseStatusOk StatusResponseStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the StatusResponseStatus enum.
+func (e StatusResponseStatus) Valid() bool {
+	switch e {
+	case StatusResponseStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// AcademicGroupSummary defines model for AcademicGroupSummary.
+type AcademicGroupSummary struct {
+	AnchorId       string             `json:"anchor_id"`
+	Id             openapi_types.UUID `json:"id"`
+	Label          string             `json:"label"`
+	LifecycleState string             `json:"lifecycle_state"`
+}
+
+// AccountStatus defines model for AccountStatus.
+type AccountStatus string
+
+// AddRoleRequest defines model for AddRoleRequest.
+type AddRoleRequest struct {
+	EmployeeId       *string `json:"employee_id"`
+	EnrollmentNumber *string `json:"enrollment_number"`
+	Role             Role    `json:"role"`
+}
+
+// CreatePersonRequest defines model for CreatePersonRequest.
+type CreatePersonRequest struct {
+	Email            openapi_types.Email `json:"email"`
+	EmployeeId       *string             `json:"employee_id"`
+	EnrollmentNumber *string             `json:"enrollment_number"`
+	Name             string              `json:"name"`
+	Phone            *string             `json:"phone"`
+	Roles            []Role              `json:"roles"`
+}
+
+// CurrentPersonResponse defines model for CurrentPersonResponse.
+type CurrentPersonResponse struct {
+	AcademicGroupCount int                    `json:"academic_group_count"`
+	AcademicGroups     []AcademicGroupSummary `json:"academic_groups"`
+	AccountStatus      AccountStatus          `json:"account_status"`
+	ActiveRole         Role                   `json:"active_role"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Email              openapi_types.Email    `json:"email"`
+	EmployeeId         *string                `json:"employee_id"`
+	EnrollmentNumber   *string                `json:"enrollment_number"`
+	GoogleLinked       bool                   `json:"google_linked"`
+	HasPassword        bool                   `json:"has_password"`
+	Id                 openapi_types.UUID     `json:"id"`
+	Name               string                 `json:"name"`
+	Phone              *string                `json:"phone"`
+	Roles              []Role                 `json:"roles"`
+	SessionActivity    []SessionActivityItem  `json:"session_activity"`
+	SpecialGroupCount  int                    `json:"special_group_count"`
+	SpecialGroups      []SpecialGroupSummary  `json:"special_groups"`
+}
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	Code    string          `json:"code"`
 	Details *map[string]any `json:"details"`
 	Message string          `json:"message"`
+}
+
+// GoogleAuthRequest defines model for GoogleAuthRequest.
+type GoogleAuthRequest struct {
+	Credential string `json:"credential"`
+	Force      *bool  `json:"force,omitempty"`
+	GCsrfToken string `json:"g_csrf_token"`
 }
 
 // HealthResponse defines model for HealthResponse.
@@ -75,6 +193,49 @@ type HealthResponse struct {
 
 // HealthResponseStatus defines model for HealthResponse.Status.
 type HealthResponseStatus string
+
+// PasswordLoginRequest defines model for PasswordLoginRequest.
+type PasswordLoginRequest struct {
+	Email    openapi_types.Email `json:"email"`
+	Force    *bool               `json:"force,omitempty"`
+	Password string              `json:"password"`
+}
+
+// PeopleListResponse defines model for PeopleListResponse.
+type PeopleListResponse struct {
+	Items []PersonSummary `json:"items"`
+}
+
+// PersonDashboard defines model for PersonDashboard.
+type PersonDashboard struct {
+	AcademicGroupCount int                    `json:"academic_group_count"`
+	AcademicGroups     []AcademicGroupSummary `json:"academic_groups"`
+	AccountStatus      AccountStatus          `json:"account_status"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Email              openapi_types.Email    `json:"email"`
+	EmployeeId         *string                `json:"employee_id"`
+	EnrollmentNumber   *string                `json:"enrollment_number"`
+	Id                 openapi_types.UUID     `json:"id"`
+	Name               string                 `json:"name"`
+	Phone              *string                `json:"phone"`
+	Roles              []Role                 `json:"roles"`
+	SessionActivity    *[]SessionActivityItem `json:"session_activity,omitempty"`
+	SpecialGroupCount  int                    `json:"special_group_count"`
+	SpecialGroups      []SpecialGroupSummary  `json:"special_groups"`
+}
+
+// PersonSummary defines model for PersonSummary.
+type PersonSummary struct {
+	AccountStatus    AccountStatus       `json:"account_status"`
+	CreatedAt        time.Time           `json:"created_at"`
+	Email            openapi_types.Email `json:"email"`
+	EmployeeId       *string             `json:"employee_id"`
+	EnrollmentNumber *string             `json:"enrollment_number"`
+	Id               openapi_types.UUID  `json:"id"`
+	Name             string              `json:"name"`
+	Phone            *string             `json:"phone"`
+	Roles            []Role              `json:"roles"`
+}
 
 // ReadinessResponse defines model for ReadinessResponse.
 type ReadinessResponse struct {
@@ -89,11 +250,115 @@ type ReadinessResponseDatabase string
 // ReadinessResponseStatus defines model for ReadinessResponse.Status.
 type ReadinessResponseStatus string
 
+// Role defines model for Role.
+type Role string
+
+// SessionActivityItem defines model for SessionActivityItem.
+type SessionActivityItem struct {
+	ActiveRole    Role               `json:"active_role"`
+	CreatedAt     time.Time          `json:"created_at"`
+	Id            openapi_types.UUID `json:"id"`
+	IdleExpiresAt time.Time          `json:"idle_expires_at"`
+	IsCurrent     bool               `json:"is_current"`
+	LastSeenAt    time.Time          `json:"last_seen_at"`
+	RevokedAt     *time.Time         `json:"revoked_at"`
+}
+
+// SpecialGroupSummary defines model for SpecialGroupSummary.
+type SpecialGroupSummary struct {
+	AnchorId       string             `json:"anchor_id"`
+	Id             openapi_types.UUID `json:"id"`
+	LifecycleState string             `json:"lifecycle_state"`
+	Name           string             `json:"name"`
+}
+
+// StatusResponse defines model for StatusResponse.
+type StatusResponse struct {
+	Status StatusResponseStatus `json:"status"`
+}
+
+// StatusResponseStatus defines model for StatusResponse.Status.
+type StatusResponseStatus string
+
+// SwitchContextRequest defines model for SwitchContextRequest.
+type SwitchContextRequest struct {
+	Role Role `json:"role"`
+}
+
+// UpdatePasswordRequest defines model for UpdatePasswordRequest.
+type UpdatePasswordRequest struct {
+	CurrentPassword *string `json:"current_password"`
+	NewPassword     string  `json:"new_password"`
+}
+
+// ListPeopleParams defines parameters for ListPeople.
+type ListPeopleParams struct {
+	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
+	Status *AccountStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// PostAuthGoogleJSONRequestBody defines body for PostAuthGoogle for application/json ContentType.
+type PostAuthGoogleJSONRequestBody = GoogleAuthRequest
+
+// PostAuthLoginJSONRequestBody defines body for PostAuthLogin for application/json ContentType.
+type PostAuthLoginJSONRequestBody = PasswordLoginRequest
+
+// PutAuthPasswordJSONRequestBody defines body for PutAuthPassword for application/json ContentType.
+type PutAuthPasswordJSONRequestBody = UpdatePasswordRequest
+
+// PostAuthSwitchContextJSONRequestBody defines body for PostAuthSwitchContext for application/json ContentType.
+type PostAuthSwitchContextJSONRequestBody = SwitchContextRequest
+
+// CreatePersonJSONRequestBody defines body for CreatePerson for application/json ContentType.
+type CreatePersonJSONRequestBody = CreatePersonRequest
+
+// AddPersonRoleJSONRequestBody defines body for AddPersonRole for application/json ContentType.
+type AddPersonRoleJSONRequestBody = AddRoleRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// PostAuthGoogle Sign in with Google Identity Services ID token
+	// (POST /api/v1/auth/google)
+	PostAuthGoogle(w http.ResponseWriter, r *http.Request)
+	// PostAuthLogin Sign in with email and optional Argon2id password
+	// (POST /api/v1/auth/login)
+	PostAuthLogin(w http.ResponseWriter, r *http.Request)
+	// PostAuthLogout Revoke current session and clear cookies
+	// (POST /api/v1/auth/logout)
+	PostAuthLogout(w http.ResponseWriter, r *http.Request)
+	// PutAuthPassword Set or update optional Argon2id password for authenticated person
+	// (PUT /api/v1/auth/password)
+	PutAuthPassword(w http.ResponseWriter, r *http.Request)
+	// PostAuthSwitchContext Switch server-authoritative active role for current session
+	// (POST /api/v1/auth/switch-context)
+	PostAuthSwitchContext(w http.ResponseWriter, r *http.Request)
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(w http.ResponseWriter, r *http.Request)
+	// ListPeople List institutional people directory
+	// (GET /api/v1/people)
+	ListPeople(w http.ResponseWriter, r *http.Request, params ListPeopleParams)
+	// CreatePerson Create an active institutional person with roles and affiliations
+	// (POST /api/v1/persons)
+	CreatePerson(w http.ResponseWriter, r *http.Request)
+	// GetPersonsMe Get current authenticated person profile, active role, and dashboard
+	// (GET /api/v1/persons/me)
+	GetPersonsMe(w http.ResponseWriter, r *http.Request)
+	// GetPersonDashboard Get uniform read-only person dashboard
+	// (GET /api/v1/persons/{id})
+	GetPersonDashboard(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// DeactivatePerson Deactivate person and revoke all active sessions
+	// (POST /api/v1/persons/{id}/deactivate)
+	DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
+	// (DELETE /api/v1/persons/{id}/google)
+	UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// AddPersonRole Grant a role to an existing person
+	// (POST /api/v1/persons/{id}/roles)
+	AddPersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// RemovePersonRole Revoke a granted role and terminate active sessions using that role
+	// (DELETE /api/v1/persons/{id}/roles/{role})
+	RemovePersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, role Role)
 	// GetHealth Process liveness summary
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -108,9 +373,87 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 type Unimplemented struct{}
 
+// PostAuthGoogle Sign in with Google Identity Services ID token
+// (POST /api/v1/auth/google)
+func (_ Unimplemented) PostAuthGoogle(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostAuthLogin Sign in with email and optional Argon2id password
+// (POST /api/v1/auth/login)
+func (_ Unimplemented) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostAuthLogout Revoke current session and clear cookies
+// (POST /api/v1/auth/logout)
+func (_ Unimplemented) PostAuthLogout(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutAuthPassword Set or update optional Argon2id password for authenticated person
+// (PUT /api/v1/auth/password)
+func (_ Unimplemented) PutAuthPassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostAuthSwitchContext Switch server-authoritative active role for current session
+// (POST /api/v1/auth/switch-context)
+func (_ Unimplemented) PostAuthSwitchContext(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAPIHealth API v1 readiness check
 // (GET /api/v1/health)
 func (_ Unimplemented) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPeople List institutional people directory
+// (GET /api/v1/people)
+func (_ Unimplemented) ListPeople(w http.ResponseWriter, r *http.Request, params ListPeopleParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreatePerson Create an active institutional person with roles and affiliations
+// (POST /api/v1/persons)
+func (_ Unimplemented) CreatePerson(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPersonsMe Get current authenticated person profile, active role, and dashboard
+// (GET /api/v1/persons/me)
+func (_ Unimplemented) GetPersonsMe(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPersonDashboard Get uniform read-only person dashboard
+// (GET /api/v1/persons/{id})
+func (_ Unimplemented) GetPersonDashboard(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeactivatePerson Deactivate person and revoke all active sessions
+// (POST /api/v1/persons/{id}/deactivate)
+func (_ Unimplemented) DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
+// (DELETE /api/v1/persons/{id}/google)
+func (_ Unimplemented) UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AddPersonRole Grant a role to an existing person
+// (POST /api/v1/persons/{id}/roles)
+func (_ Unimplemented) AddPersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemovePersonRole Revoke a granted role and terminate active sessions using that role
+// (DELETE /api/v1/persons/{id}/roles/{role})
+func (_ Unimplemented) RemovePersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, role Role) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -141,11 +484,294 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// PostAuthGoogle operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthGoogle(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostAuthGoogle(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostAuthLogin operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostAuthLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostAuthLogout operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthLogout(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostAuthLogout(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAuthPassword operation middleware
+func (siw *ServerInterfaceWrapper) PutAuthPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAuthPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostAuthSwitchContext operation middleware
+func (siw *ServerInterfaceWrapper) PostAuthSwitchContext(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostAuthSwitchContext(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAPIHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAPIHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPeople operation middleware
+func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPeopleParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPeople(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreatePerson operation middleware
+func (siw *ServerInterfaceWrapper) CreatePerson(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePerson(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPersonsMe operation middleware
+func (siw *ServerInterfaceWrapper) GetPersonsMe(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPersonsMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPersonDashboard operation middleware
+func (siw *ServerInterfaceWrapper) GetPersonDashboard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPersonDashboard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeactivatePerson operation middleware
+func (siw *ServerInterfaceWrapper) DeactivatePerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeactivatePerson(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnlinkPersonGoogle operation middleware
+func (siw *ServerInterfaceWrapper) UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlinkPersonGoogle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddPersonRole operation middleware
+func (siw *ServerInterfaceWrapper) AddPersonRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddPersonRole(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemovePersonRole operation middleware
+func (siw *ServerInterfaceWrapper) RemovePersonRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "role" -------------
+	var role Role
+
+	err = runtime.BindStyledParameterWithOptions("simple", "role", chi.URLParam(r, "role"), &role, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "role", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemovePersonRole(w, r, id, role)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -323,8 +949,366 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/health", wrapper.GetAPIHealth)
 	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/auth/google", wrapper.PostAuthGoogle)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/auth/login", wrapper.PostAuthLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/auth/logout", wrapper.PostAuthLogout)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/auth/switch-context", wrapper.PostAuthSwitchContext)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/auth/password", wrapper.PutAuthPassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/persons/me", wrapper.GetPersonsMe)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/people", wrapper.ListPeople)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/persons", wrapper.CreatePerson)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/persons/{id}", wrapper.GetPersonDashboard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/persons/{id}/deactivate", wrapper.DeactivatePerson)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/persons/{id}/roles", wrapper.AddPersonRole)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/persons/{id}/roles/{role}", wrapper.RemovePersonRole)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/persons/{id}/google", wrapper.UnlinkPersonGoogle)
+	})
 
 	return r
+}
+
+type PostAuthGoogleRequestObject struct {
+	Body *PostAuthGoogleJSONRequestBody
+}
+
+type PostAuthGoogleResponseObject interface {
+	VisitPostAuthGoogleResponse(w http.ResponseWriter) error
+}
+
+type PostAuthGoogle200JSONResponse CurrentPersonResponse
+
+func (response PostAuthGoogle200JSONResponse) VisitPostAuthGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthGoogle400JSONResponse ErrorResponse
+
+func (response PostAuthGoogle400JSONResponse) VisitPostAuthGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthGoogle401JSONResponse ErrorResponse
+
+func (response PostAuthGoogle401JSONResponse) VisitPostAuthGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthGoogle403JSONResponse ErrorResponse
+
+func (response PostAuthGoogle403JSONResponse) VisitPostAuthGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthGoogle409JSONResponse ErrorResponse
+
+func (response PostAuthGoogle409JSONResponse) VisitPostAuthGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLoginRequestObject struct {
+	Body *PostAuthLoginJSONRequestBody
+}
+
+type PostAuthLoginResponseObject interface {
+	VisitPostAuthLoginResponse(w http.ResponseWriter) error
+}
+
+type PostAuthLogin200JSONResponse CurrentPersonResponse
+
+func (response PostAuthLogin200JSONResponse) VisitPostAuthLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogin400JSONResponse ErrorResponse
+
+func (response PostAuthLogin400JSONResponse) VisitPostAuthLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogin401JSONResponse ErrorResponse
+
+func (response PostAuthLogin401JSONResponse) VisitPostAuthLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogin409JSONResponse ErrorResponse
+
+func (response PostAuthLogin409JSONResponse) VisitPostAuthLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogoutRequestObject struct {
+}
+
+type PostAuthLogoutResponseObject interface {
+	VisitPostAuthLogoutResponse(w http.ResponseWriter) error
+}
+
+type PostAuthLogout200JSONResponse StatusResponse
+
+func (response PostAuthLogout200JSONResponse) VisitPostAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogout401JSONResponse ErrorResponse
+
+func (response PostAuthLogout401JSONResponse) VisitPostAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthLogout403JSONResponse ErrorResponse
+
+func (response PostAuthLogout403JSONResponse) VisitPostAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAuthPasswordRequestObject struct {
+	Body *PutAuthPasswordJSONRequestBody
+}
+
+type PutAuthPasswordResponseObject interface {
+	VisitPutAuthPasswordResponse(w http.ResponseWriter) error
+}
+
+type PutAuthPassword200JSONResponse StatusResponse
+
+func (response PutAuthPassword200JSONResponse) VisitPutAuthPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAuthPassword400JSONResponse ErrorResponse
+
+func (response PutAuthPassword400JSONResponse) VisitPutAuthPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAuthPassword401JSONResponse ErrorResponse
+
+func (response PutAuthPassword401JSONResponse) VisitPutAuthPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAuthPassword403JSONResponse ErrorResponse
+
+func (response PutAuthPassword403JSONResponse) VisitPutAuthPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthSwitchContextRequestObject struct {
+	Body *PostAuthSwitchContextJSONRequestBody
+}
+
+type PostAuthSwitchContextResponseObject interface {
+	VisitPostAuthSwitchContextResponse(w http.ResponseWriter) error
+}
+
+type PostAuthSwitchContext200JSONResponse CurrentPersonResponse
+
+func (response PostAuthSwitchContext200JSONResponse) VisitPostAuthSwitchContextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthSwitchContext400JSONResponse ErrorResponse
+
+func (response PostAuthSwitchContext400JSONResponse) VisitPostAuthSwitchContextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthSwitchContext401JSONResponse ErrorResponse
+
+func (response PostAuthSwitchContext401JSONResponse) VisitPostAuthSwitchContextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostAuthSwitchContext403JSONResponse ErrorResponse
+
+func (response PostAuthSwitchContext403JSONResponse) VisitPostAuthSwitchContextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetAPIHealthRequestObject struct {
@@ -358,6 +1342,561 @@ func (response GetAPIHealth503JSONResponse) VisitGetAPIHealthResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPeopleRequestObject struct {
+	Params ListPeopleParams
+}
+
+type ListPeopleResponseObject interface {
+	VisitListPeopleResponse(w http.ResponseWriter) error
+}
+
+type ListPeople200JSONResponse PeopleListResponse
+
+func (response ListPeople200JSONResponse) VisitListPeopleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPeople400JSONResponse ErrorResponse
+
+func (response ListPeople400JSONResponse) VisitListPeopleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPeople401JSONResponse ErrorResponse
+
+func (response ListPeople401JSONResponse) VisitListPeopleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePersonRequestObject struct {
+	Body *CreatePersonJSONRequestBody
+}
+
+type CreatePersonResponseObject interface {
+	VisitCreatePersonResponse(w http.ResponseWriter) error
+}
+
+type CreatePerson201JSONResponse PersonSummary
+
+func (response CreatePerson201JSONResponse) VisitCreatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePerson400JSONResponse ErrorResponse
+
+func (response CreatePerson400JSONResponse) VisitCreatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePerson401JSONResponse ErrorResponse
+
+func (response CreatePerson401JSONResponse) VisitCreatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePerson403JSONResponse ErrorResponse
+
+func (response CreatePerson403JSONResponse) VisitCreatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePerson409JSONResponse ErrorResponse
+
+func (response CreatePerson409JSONResponse) VisitCreatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonsMeRequestObject struct {
+}
+
+type GetPersonsMeResponseObject interface {
+	VisitGetPersonsMeResponse(w http.ResponseWriter) error
+}
+
+type GetPersonsMe200JSONResponse CurrentPersonResponse
+
+func (response GetPersonsMe200JSONResponse) VisitGetPersonsMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonsMe401JSONResponse ErrorResponse
+
+func (response GetPersonsMe401JSONResponse) VisitGetPersonsMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonDashboardRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetPersonDashboardResponseObject interface {
+	VisitGetPersonDashboardResponse(w http.ResponseWriter) error
+}
+
+type GetPersonDashboard200JSONResponse PersonDashboard
+
+func (response GetPersonDashboard200JSONResponse) VisitGetPersonDashboardResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonDashboard400JSONResponse ErrorResponse
+
+func (response GetPersonDashboard400JSONResponse) VisitGetPersonDashboardResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonDashboard401JSONResponse ErrorResponse
+
+func (response GetPersonDashboard401JSONResponse) VisitGetPersonDashboardResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonDashboard404JSONResponse ErrorResponse
+
+func (response GetPersonDashboard404JSONResponse) VisitGetPersonDashboardResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivatePersonRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type DeactivatePersonResponseObject interface {
+	VisitDeactivatePersonResponse(w http.ResponseWriter) error
+}
+
+type DeactivatePerson200JSONResponse PersonSummary
+
+func (response DeactivatePerson200JSONResponse) VisitDeactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivatePerson400JSONResponse ErrorResponse
+
+func (response DeactivatePerson400JSONResponse) VisitDeactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivatePerson401JSONResponse ErrorResponse
+
+func (response DeactivatePerson401JSONResponse) VisitDeactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivatePerson403JSONResponse ErrorResponse
+
+func (response DeactivatePerson403JSONResponse) VisitDeactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivatePerson404JSONResponse ErrorResponse
+
+func (response DeactivatePerson404JSONResponse) VisitDeactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlinkPersonGoogleRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UnlinkPersonGoogleResponseObject interface {
+	VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error
+}
+
+type UnlinkPersonGoogle200JSONResponse PersonSummary
+
+func (response UnlinkPersonGoogle200JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlinkPersonGoogle400JSONResponse ErrorResponse
+
+func (response UnlinkPersonGoogle400JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlinkPersonGoogle401JSONResponse ErrorResponse
+
+func (response UnlinkPersonGoogle401JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlinkPersonGoogle403JSONResponse ErrorResponse
+
+func (response UnlinkPersonGoogle403JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlinkPersonGoogle404JSONResponse ErrorResponse
+
+func (response UnlinkPersonGoogle404JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRoleRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *AddPersonRoleJSONRequestBody
+}
+
+type AddPersonRoleResponseObject interface {
+	VisitAddPersonRoleResponse(w http.ResponseWriter) error
+}
+
+type AddPersonRole200JSONResponse PersonSummary
+
+func (response AddPersonRole200JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRole400JSONResponse ErrorResponse
+
+func (response AddPersonRole400JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRole401JSONResponse ErrorResponse
+
+func (response AddPersonRole401JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRole403JSONResponse ErrorResponse
+
+func (response AddPersonRole403JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRole404JSONResponse ErrorResponse
+
+func (response AddPersonRole404JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPersonRole409JSONResponse ErrorResponse
+
+func (response AddPersonRole409JSONResponse) VisitAddPersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePersonRoleRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Role Role               `json:"role"`
+}
+
+type RemovePersonRoleResponseObject interface {
+	VisitRemovePersonRoleResponse(w http.ResponseWriter) error
+}
+
+type RemovePersonRole200JSONResponse PersonSummary
+
+func (response RemovePersonRole200JSONResponse) VisitRemovePersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePersonRole400JSONResponse ErrorResponse
+
+func (response RemovePersonRole400JSONResponse) VisitRemovePersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePersonRole401JSONResponse ErrorResponse
+
+func (response RemovePersonRole401JSONResponse) VisitRemovePersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePersonRole403JSONResponse ErrorResponse
+
+func (response RemovePersonRole403JSONResponse) VisitRemovePersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePersonRole404JSONResponse ErrorResponse
+
+func (response RemovePersonRole404JSONResponse) VisitRemovePersonRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -441,9 +1980,48 @@ func (response GetHealthReady503JSONResponse) VisitGetHealthReadyResponse(w http
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// PostAuthGoogle Sign in with Google Identity Services ID token
+	// (POST /api/v1/auth/google)
+	PostAuthGoogle(ctx context.Context, request PostAuthGoogleRequestObject) (PostAuthGoogleResponseObject, error)
+	// PostAuthLogin Sign in with email and optional Argon2id password
+	// (POST /api/v1/auth/login)
+	PostAuthLogin(ctx context.Context, request PostAuthLoginRequestObject) (PostAuthLoginResponseObject, error)
+	// PostAuthLogout Revoke current session and clear cookies
+	// (POST /api/v1/auth/logout)
+	PostAuthLogout(ctx context.Context, request PostAuthLogoutRequestObject) (PostAuthLogoutResponseObject, error)
+	// PutAuthPassword Set or update optional Argon2id password for authenticated person
+	// (PUT /api/v1/auth/password)
+	PutAuthPassword(ctx context.Context, request PutAuthPasswordRequestObject) (PutAuthPasswordResponseObject, error)
+	// PostAuthSwitchContext Switch server-authoritative active role for current session
+	// (POST /api/v1/auth/switch-context)
+	PostAuthSwitchContext(ctx context.Context, request PostAuthSwitchContextRequestObject) (PostAuthSwitchContextResponseObject, error)
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(ctx context.Context, request GetAPIHealthRequestObject) (GetAPIHealthResponseObject, error)
+	// ListPeople List institutional people directory
+	// (GET /api/v1/people)
+	ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error)
+	// CreatePerson Create an active institutional person with roles and affiliations
+	// (POST /api/v1/persons)
+	CreatePerson(ctx context.Context, request CreatePersonRequestObject) (CreatePersonResponseObject, error)
+	// GetPersonsMe Get current authenticated person profile, active role, and dashboard
+	// (GET /api/v1/persons/me)
+	GetPersonsMe(ctx context.Context, request GetPersonsMeRequestObject) (GetPersonsMeResponseObject, error)
+	// GetPersonDashboard Get uniform read-only person dashboard
+	// (GET /api/v1/persons/{id})
+	GetPersonDashboard(ctx context.Context, request GetPersonDashboardRequestObject) (GetPersonDashboardResponseObject, error)
+	// DeactivatePerson Deactivate person and revoke all active sessions
+	// (POST /api/v1/persons/{id}/deactivate)
+	DeactivatePerson(ctx context.Context, request DeactivatePersonRequestObject) (DeactivatePersonResponseObject, error)
+	// UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
+	// (DELETE /api/v1/persons/{id}/google)
+	UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoogleRequestObject) (UnlinkPersonGoogleResponseObject, error)
+	// AddPersonRole Grant a role to an existing person
+	// (POST /api/v1/persons/{id}/roles)
+	AddPersonRole(ctx context.Context, request AddPersonRoleRequestObject) (AddPersonRoleResponseObject, error)
+	// RemovePersonRole Revoke a granted role and terminate active sessions using that role
+	// (DELETE /api/v1/persons/{id}/roles/{role})
+	RemovePersonRole(ctx context.Context, request RemovePersonRoleRequestObject) (RemovePersonRoleResponseObject, error)
 	// GetHealth Process liveness summary
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -497,6 +2075,154 @@ type strictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
+// PostAuthGoogle operation middleware
+func (sh *strictHandler) PostAuthGoogle(w http.ResponseWriter, r *http.Request) {
+	var request PostAuthGoogleRequestObject
+
+	var body PostAuthGoogleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostAuthGoogle(ctx, request.(PostAuthGoogleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostAuthGoogle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostAuthGoogleResponseObject); ok {
+		if err := validResponse.VisitPostAuthGoogleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostAuthLogin operation middleware
+func (sh *strictHandler) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
+	var request PostAuthLoginRequestObject
+
+	var body PostAuthLoginJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostAuthLogin(ctx, request.(PostAuthLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostAuthLogin")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostAuthLoginResponseObject); ok {
+		if err := validResponse.VisitPostAuthLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostAuthLogout operation middleware
+func (sh *strictHandler) PostAuthLogout(w http.ResponseWriter, r *http.Request) {
+	var request PostAuthLogoutRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostAuthLogout(ctx, request.(PostAuthLogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostAuthLogout")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostAuthLogoutResponseObject); ok {
+		if err := validResponse.VisitPostAuthLogoutResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutAuthPassword operation middleware
+func (sh *strictHandler) PutAuthPassword(w http.ResponseWriter, r *http.Request) {
+	var request PutAuthPasswordRequestObject
+
+	var body PutAuthPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutAuthPassword(ctx, request.(PutAuthPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutAuthPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutAuthPasswordResponseObject); ok {
+		if err := validResponse.VisitPutAuthPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostAuthSwitchContext operation middleware
+func (sh *strictHandler) PostAuthSwitchContext(w http.ResponseWriter, r *http.Request) {
+	var request PostAuthSwitchContextRequestObject
+
+	var body PostAuthSwitchContextJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostAuthSwitchContext(ctx, request.(PostAuthSwitchContextRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostAuthSwitchContext")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostAuthSwitchContextResponseObject); ok {
+		if err := validResponse.VisitPostAuthSwitchContextResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetAPIHealth operation middleware
 func (sh *strictHandler) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 	var request GetAPIHealthRequestObject
@@ -514,6 +2240,225 @@ func (sh *strictHandler) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAPIHealthResponseObject); ok {
 		if err := validResponse.VisitGetAPIHealthResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPeople operation middleware
+func (sh *strictHandler) ListPeople(w http.ResponseWriter, r *http.Request, params ListPeopleParams) {
+	var request ListPeopleRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPeople(ctx, request.(ListPeopleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPeople")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPeopleResponseObject); ok {
+		if err := validResponse.VisitListPeopleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreatePerson operation middleware
+func (sh *strictHandler) CreatePerson(w http.ResponseWriter, r *http.Request) {
+	var request CreatePersonRequestObject
+
+	var body CreatePersonJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreatePerson(ctx, request.(CreatePersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreatePerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreatePersonResponseObject); ok {
+		if err := validResponse.VisitCreatePersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPersonsMe operation middleware
+func (sh *strictHandler) GetPersonsMe(w http.ResponseWriter, r *http.Request) {
+	var request GetPersonsMeRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPersonsMe(ctx, request.(GetPersonsMeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPersonsMe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPersonsMeResponseObject); ok {
+		if err := validResponse.VisitGetPersonsMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPersonDashboard operation middleware
+func (sh *strictHandler) GetPersonDashboard(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request GetPersonDashboardRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPersonDashboard(ctx, request.(GetPersonDashboardRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPersonDashboard")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPersonDashboardResponseObject); ok {
+		if err := validResponse.VisitGetPersonDashboardResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeactivatePerson operation middleware
+func (sh *strictHandler) DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request DeactivatePersonRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeactivatePerson(ctx, request.(DeactivatePersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeactivatePerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeactivatePersonResponseObject); ok {
+		if err := validResponse.VisitDeactivatePersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnlinkPersonGoogle operation middleware
+func (sh *strictHandler) UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UnlinkPersonGoogleRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UnlinkPersonGoogle(ctx, request.(UnlinkPersonGoogleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnlinkPersonGoogle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnlinkPersonGoogleResponseObject); ok {
+		if err := validResponse.VisitUnlinkPersonGoogleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddPersonRole operation middleware
+func (sh *strictHandler) AddPersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request AddPersonRoleRequestObject
+
+	request.Id = id
+
+	var body AddPersonRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddPersonRole(ctx, request.(AddPersonRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddPersonRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddPersonRoleResponseObject); ok {
+		if err := validResponse.VisitAddPersonRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemovePersonRole operation middleware
+func (sh *strictHandler) RemovePersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, role Role) {
+	var request RemovePersonRoleRequestObject
+
+	request.Id = id
+	request.Role = role
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemovePersonRole(ctx, request.(RemovePersonRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemovePersonRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemovePersonRoleResponseObject); ok {
+		if err := validResponse.VisitRemovePersonRoleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

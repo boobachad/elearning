@@ -3,3 +3,48 @@
 //   sqlc v1.31.1
 
 package db
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type EmployeeAffiliation struct {
+	PersonID   pgtype.UUID        `json:"person_id"`
+	EmployeeID string             `json:"employee_id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type Person struct {
+	ID            pgtype.UUID        `json:"id"`
+	Name          string             `json:"name"`
+	Email         string             `json:"email"`
+	Phone         *string            `json:"phone"`
+	AccountStatus string             `json:"account_status"`
+	PasswordHash  *string            `json:"password_hash"`
+	GoogleSub     *string            `json:"google_sub"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PersonRole struct {
+	PersonID  pgtype.UUID        `json:"person_id"`
+	Role      string             `json:"role"`
+	GrantedAt pgtype.Timestamptz `json:"granted_at"`
+}
+
+type PersonSession struct {
+	ID            pgtype.UUID        `json:"id"`
+	PersonID      pgtype.UUID        `json:"person_id"`
+	TokenHash     []byte             `json:"token_hash"`
+	ActiveRole    string             `json:"active_role"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
+	IdleExpiresAt pgtype.Timestamptz `json:"idle_expires_at"`
+	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type StudentAffiliation struct {
+	PersonID         pgtype.UUID        `json:"person_id"`
+	EnrollmentNumber string             `json:"enrollment_number"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}

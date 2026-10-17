@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/migrations"
@@ -53,6 +54,12 @@ func run() error {
 		Pool:   pool,
 		WebFS:  web.DistFS,
 		Logger: logger,
+		AuthConfig: auth.Config{
+			GoogleClientID:      cfg.GoogleClientID,
+			SessionCookieSecure: cfg.SessionCookieSecure,
+			SessionIdleTTL:      cfg.SessionIdleTTL,
+			SessionMaxTTL:       cfg.SessionMaxTTL,
+		},
 	})
 
 	srv := &http.Server{
