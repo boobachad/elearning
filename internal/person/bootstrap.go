@@ -15,6 +15,11 @@ import (
 
 // BootstrapAdmin idempotently upserts an ACTIVE Person by lower(email) and ensures the ADMIN role exists.
 func BootstrapAdmin(ctx context.Context, pool *pgxpool.Pool, name, email string) (PersonSummary, error) {
+	return BootstrapAdminWithPassword(ctx, pool, name, email, "")
+}
+
+// BootstrapAdminWithPassword idempotently upserts an ACTIVE ADMIN Person and optionally sets an Argon2id password.
+func BootstrapAdminWithPassword(ctx context.Context, pool *pgxpool.Pool, name, email, password string) (PersonSummary, error) {
 	trimmedName := strings.TrimSpace(name)
 	if trimmedName == "" {
 		return PersonSummary{}, badRequestError(ErrCodeInvalidInput, "Admin name is required")
@@ -22,6 +27,15 @@ func BootstrapAdmin(ctx context.Context, pool *pgxpool.Pool, name, email string)
 	normalizedEmail, err := normalizeEmail(email)
 	if err != nil {
 		return PersonSummary{}, err
+	}
+
+	var passwordHash *string
+	if password != "" {
+		hashed, hashErr := auth.HashPassword(password)
+		if hashErr != nil {
+			return PersonSummary{}, hashErr
+		}
+		passwordHash = &hashed
 	}
 
 	svc := NewService(pool)
@@ -42,6 +56,15 @@ func BootstrapAdmin(ctx context.Context, pool *pgxpool.Pool, name, email string)
 			Role:     string(auth.RoleAdmin),
 		}); err != nil {
 			return fmt.Errorf("grant ADMIN role: %w", err)
+		}
+
+		if passwordHash != nil {
+			if err := qtx.UpdatePersonPasswordHash(ctx, db.UpdatePersonPasswordHashParams{
+				ID:           personPGID,
+				PasswordHash: passwordHash,
+			}); err != nil {
+				return fmt.Errorf("set bootstrap admin password: %w", err)
+			}
 		}
 
 		personID, err := uuidFromPG(personPGID)

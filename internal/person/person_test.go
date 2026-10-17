@@ -46,6 +46,13 @@ func TestBootstrapAdminIdempotencyAndValidation(t *testing.T) {
 	if second.ID != first.ID || second.AccountStatus != "ACTIVE" || second.Name != "Root Admin Renamed" {
 		t.Fatalf("expected idempotent update of same admin, got %+v", second)
 	}
+
+	if _, err := person.BootstrapAdminWithPassword(ctx, pool, "Root Admin Renamed", "admin@example.edu", "too-short"); err == nil {
+		t.Fatalf("expected weak password rejection for BootstrapAdminWithPassword")
+	}
+	if _, err := person.BootstrapAdminWithPassword(ctx, pool, "Root Admin Renamed", "admin@example.edu", "correct-horse-battery"); err != nil {
+		t.Fatalf("BootstrapAdminWithPassword failed: %v", err)
+	}
 }
 
 func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/migrations"
+	"github.com/joho/godotenv"
 )
 
 func main() {
@@ -24,8 +25,24 @@ func main() {
 }
 
 func run() error {
-	nameFlag := flag.String("name", os.Getenv("BOOTSTRAP_ADMIN_NAME"), "Full name for the initial ADMIN person")
-	emailFlag := flag.String("email", os.Getenv("BOOTSTRAP_ADMIN_EMAIL"), "Institutional email for the initial ADMIN person")
+	dotEnvVals := map[string]string{}
+	if _, statErr := os.Stat(".env"); statErr == nil {
+		loaded, readErr := godotenv.Read(".env")
+		if readErr != nil {
+			return fmt.Errorf("parse .env: %w", readErr)
+		}
+		dotEnvVals = loaded
+	}
+	lookupEnv := func(key string) string {
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		return dotEnvVals[key]
+	}
+
+	nameFlag := flag.String("name", lookupEnv("BOOTSTRAP_ADMIN_NAME"), "Full name for the initial ADMIN person")
+	emailFlag := flag.String("email", lookupEnv("BOOTSTRAP_ADMIN_EMAIL"), "Institutional email for the initial ADMIN person")
+	passwordFlag := flag.String("password", lookupEnv("BOOTSTRAP_ADMIN_PASSWORD"), "Optional Argon2id password (>= 12 chars) for local sign-in")
 	flag.Parse()
 
 	name := strings.TrimSpace(*nameFlag)
@@ -56,7 +73,7 @@ func run() error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
-	admin, err := person.BootstrapAdmin(ctx, pool, name, email)
+	admin, err := person.BootstrapAdminWithPassword(ctx, pool, name, email, *passwordFlag)
 	if err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)
 	}
