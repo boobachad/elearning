@@ -1,58 +1,599 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "./App";
+import { AppShell } from "./App";
+import {
+  apiClient,
+  type CurrentPersonResponse,
+  type PersonDashboard,
+  type PersonSummary,
+} from "./api/client";
+
+function makeCurrentPerson(
+  overrides: Partial<CurrentPersonResponse> = {},
+): CurrentPersonResponse {
+  return {
+    id: "11111111-1111-1111-1111-111111111111",
+    name: "Asha Mehta",
+    email: "asha@inst.edu",
+    phone: null,
+    account_status: "ACTIVE",
+    roles: ["ADMIN", "FACULTY"],
+    active_role: "ADMIN",
+    has_password: false,
+    google_linked: true,
+    enrollment_number: null,
+    employee_id: "EMP-100",
+    created_at: "2026-01-01T00:00:00Z",
+    academic_group_count: 1,
+    special_group_count: 0,
+    academic_groups: [],
+    special_groups: [],
+    session_activity: [],
+    ...overrides,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-describe("App", () => {
-  it("renders the institutional shell and reports ready when /api/v1/health succeeds", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "ready",
-          database: "ok",
-          timestamp: "2026-12-01T15:00:00Z",
-        }),
-        {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
+describe("App shell, routing, role switching, and password settings", () => {
+  it("redirects unauthenticated visitors to /login", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(
+          { code: "UNAUTHORIZED", message: "Authentication required" },
+          401,
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/people"]}>
+        <AppShell />
+      </MemoryRouter>,
     );
 
-    render(<App />);
-
-    expect(screen.getByText("elearning")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
-
     await waitFor(() => {
-      expect(screen.getByText("Service ready")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Sign in" }),
+      ).toBeInTheDocument();
     });
-    expect(screen.getByText("DB: ok")).toBeInTheDocument();
   });
 
-  it("reports unavailable when /api/v1/health returns 503", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          code: "DATABASE_UNAVAILABLE",
-          message: "Database check failed",
-        }),
-        {
-          status: 503,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
+  it("renders role-filtered Sidebar for ADMIN vs STUDENT and switches active role with CSRF header", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-token-app",
     );
 
-    render(<App />);
+    let currentPerson = makeCurrentPerson({
+      roles: ["ADMIN", "STUDENT"],
+      active_role: "ADMIN",
+      has_password: false,
+    });
+
+    const recordedRequests: Array<{
+      method: string;
+      pathname: string;
+      csrfHeader: string | null;
+      body: string | null;
+    }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      const bodyText =
+        req.method === "GET" || req.method === "HEAD"
+          ? null
+          : await req.clone().text();
+      recordedRequests.push({
+        method: req.method,
+        pathname: url.pathname,
+        csrfHeader: req.headers.get("X-CSRF-Token"),
+        body: bodyText,
+      });
+
+      if (url.pathname === "/api/v1/persons/me" && req.method === "GET") {
+        return jsonResponse(currentPerson);
+      }
+      if (url.pathname === "/api/v1/people" && req.method === "GET") {
+        return jsonResponse({ items: [currentPerson] });
+      }
+      if (
+        url.pathname === "/api/v1/auth/switch-context" &&
+        req.method === "POST"
+      ) {
+        const parsed = bodyText
+          ? (JSON.parse(bodyText) as {
+              role: CurrentPersonResponse["active_role"];
+            })
+          : null;
+        currentPerson = makeCurrentPerson({
+          ...currentPerson,
+          active_role: parsed?.role ?? "STUDENT",
+        });
+        return jsonResponse(currentPerson);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/manage/people"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
-      expect(screen.getByText("Service unavailable")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Manage people" }),
+      ).toBeInTheDocument();
     });
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Primary navigation",
+    });
+    expect(sidebar).toHaveTextContent("Manage People");
+    expect(sidebar).toHaveTextContent("People");
+    expect(sidebar).toHaveTextContent("Settings");
+
+    // Switch role from ADMIN to STUDENT while on /manage/people
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "STUDENT" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: `Welcome, ${currentPerson.name}` }),
+      ).toBeInTheDocument();
+    });
+
+    expect(sidebar).not.toHaveTextContent("Manage People");
+    const switchCall = recordedRequests.find(
+      (r) => r.pathname === "/api/v1/auth/switch-context",
+    );
+    expect(switchCall).toBeDefined();
+    expect(switchCall?.csrfHeader).toBe("csrf-token-app");
+    expect(JSON.parse(switchCall?.body ?? "{}")).toEqual({ role: "STUDENT" });
+  });
+
+  it("allows setting a password on SettingsPage when has_password is false and sends X-CSRF-Token", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-settings-99",
+    );
+
+    let currentPerson = makeCurrentPerson({ has_password: false });
+    let capturedPasswordRequest: {
+      csrf: string | null;
+      body: Record<string, unknown>;
+    } | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(currentPerson);
+      }
+      if (url.pathname === "/api/v1/auth/password" && req.method === "PUT") {
+        capturedPasswordRequest = {
+          csrf: req.headers.get("X-CSRF-Token"),
+          body: JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        };
+        currentPerson = makeCurrentPerson({ has_password: true });
+        return jsonResponse({ status: "ok" });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Set password" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    expect(screen.getByText("At least 12 characters.")).toBeInTheDocument();
+
+    const newPasswordInput = screen.getByLabelText("New password");
+    fireEvent.change(newPasswordInput, {
+      target: { value: "correct-horse-battery-staple" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save password" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Password saved.")).toBeInTheDocument();
+    });
+
+    expect(capturedPasswordRequest).toEqual({
+      csrf: "csrf-settings-99",
+      body: {
+        current_password: null,
+        new_password: "correct-horse-battery-staple",
+      },
+    });
+  });
+
+  it("blocks STUDENT navigating directly to /manage/people via RequireManagementRole", async () => {
+    const student = makeCurrentPerson({
+      name: "Student Maya",
+      email: "maya@inst.edu",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-2026-101",
+      employee_id: null,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/manage/people"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: `Welcome, ${student.name}` }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("heading", { name: "Manage people" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("supports search, status filter, Clear filters, and profile links on PeopleDirectoryPage", async () => {
+    const viewer = makeCurrentPerson({
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    const directoryPeople: PersonSummary[] = [
+      {
+        id: "11111111-1111-1111-1111-111111111111",
+        name: "Asha Mehta",
+        email: "asha@inst.edu",
+        phone: null,
+        account_status: "ACTIVE",
+        roles: ["FACULTY"],
+        enrollment_number: null,
+        employee_id: "EMP-100",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "22222222-2222-2222-2222-222222222222",
+        name: "Vikram Sen",
+        email: "vikram@inst.edu",
+        phone: null,
+        account_status: "DEACTIVATED",
+        roles: ["STUDENT"],
+        enrollment_number: "ENR-2026-404",
+        employee_id: null,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+
+    const vikramDashboard: PersonDashboard = {
+      id: "22222222-2222-2222-2222-222222222222",
+      name: "Vikram Sen",
+      email: "vikram@inst.edu",
+      phone: null,
+      account_status: "DEACTIVATED",
+      roles: ["STUDENT"],
+      enrollment_number: "ENR-2026-404",
+      employee_id: null,
+      created_at: "2026-01-01T00:00:00Z",
+      academic_group_count: 0,
+      special_group_count: 0,
+      academic_groups: [],
+      special_groups: [],
+    };
+
+    const recordedQueries: Array<{ q: string | null; status: string | null }> =
+      [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(viewer);
+      }
+      if (url.pathname === "/api/v1/people") {
+        const q = url.searchParams.get("q");
+        const status = url.searchParams.get("status");
+        recordedQueries.push({ q, status });
+        const filtered = directoryPeople.filter((person) => {
+          const matchesQ =
+            !q ||
+            person.name.toLowerCase().includes(q.toLowerCase()) ||
+            person.email.toLowerCase().includes(q.toLowerCase());
+          const matchesStatus = !status || person.account_status === status;
+          return matchesQ && matchesStatus;
+        });
+        return jsonResponse({ items: filtered });
+      }
+      if (
+        url.pathname === "/api/v1/persons/22222222-2222-2222-2222-222222222222"
+      ) {
+        return jsonResponse(vikramDashboard);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/people"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Vikram Sen")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("link", { name: "Asha Mehta" }),
+    ).toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText("Search by name, email, or ID");
+    fireEvent.change(searchInput, { target: { value: "Vikram" } });
+
+    await waitFor(() => {
+      expect(recordedQueries.some((entry) => entry.q === "Vikram")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("link", { name: "Asha Mehta" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Vikram Sen")).toBeInTheDocument();
+
+    const statusSelect = screen.getByLabelText("Status");
+    fireEvent.change(statusSelect, { target: { value: "DEACTIVATED" } });
+
+    await waitFor(() => {
+      expect(
+        recordedQueries.some(
+          (entry) => entry.q === "Vikram" && entry.status === "DEACTIVATED",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    await waitFor(() => {
+      expect(searchInput).toHaveValue("");
+      expect(statusSelect).toHaveValue("ALL");
+      expect(
+        screen.getByRole("link", { name: "Asha Mehta" }),
+      ).toBeInTheDocument();
+    });
+
+    const vikramLink = screen.getByRole("link", { name: "Vikram Sen" });
+    expect(vikramLink).toHaveAttribute(
+      "href",
+      "/persons/22222222-2222-2222-2222-222222222222",
+    );
+    fireEvent.click(vikramLink);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Vikram Sen" }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText("ENR-2026-404")).toBeInTheDocument();
+  });
+
+  it("validates current password, minimum 12-char length, and handles INVALID_CREDENTIALS on SettingsPage when has_password is true", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-change-pw",
+    );
+
+    const viewer = makeCurrentPerson({ has_password: true });
+    let passwordPutCalls = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(viewer);
+      }
+      if (url.pathname === "/api/v1/auth/password" && req.method === "PUT") {
+        passwordPutCalls += 1;
+        return jsonResponse(
+          {
+            code: "INVALID_CREDENTIALS",
+            message: "Current password is wrong",
+          },
+          401,
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Change password" }),
+      ).toBeInTheDocument();
+    });
+
+    const currentPasswordInput = screen.getByLabelText("Current password");
+    const newPasswordInput = screen.getByLabelText("New password");
+    const saveButton = screen.getByRole("button", { name: "Save password" });
+
+    expect(currentPasswordInput).toBeRequired();
+
+    // Missing current password
+    fireEvent.change(newPasswordInput, {
+      target: { value: "valid-new-password-123" },
+    });
+    fireEvent.click(saveButton);
+    expect(
+      screen.getByText("Enter your current password."),
+    ).toBeInTheDocument();
+    expect(passwordPutCalls).toBe(0);
+
+    // Password shorter than 12 characters
+    fireEvent.change(currentPasswordInput, {
+      target: { value: "old-secret-password" },
+    });
+    fireEvent.change(newPasswordInput, { target: { value: "too-short" } });
+    fireEvent.click(saveButton);
+    expect(
+      screen.getByText("Password must be at least 12 characters."),
+    ).toBeInTheDocument();
+    expect(passwordPutCalls).toBe(0);
+
+    // Server INVALID_CREDENTIALS error
+    fireEvent.change(newPasswordInput, {
+      target: { value: "valid-new-password-123" },
+    });
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Current password is incorrect."),
+      ).toBeInTheDocument();
+    });
+    expect(passwordPutCalls).toBe(1);
+  });
+
+  it("omits Switch role in TopBar when roles.length <= 1 and Sign out calls POST /api/v1/auth/logout", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-logout-token",
+    );
+
+    let signedOut = false;
+    let logoutCsrfHeader: string | null = null;
+    let logoutCalled = false;
+
+    const singleRolePerson = makeCurrentPerson({
+      name: "Dr. Single Role",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return signedOut
+          ? jsonResponse(
+              { code: "UNAUTHORIZED", message: "Authentication required" },
+              401,
+            )
+          : jsonResponse(singleRolePerson);
+      }
+      if (url.pathname === "/api/v1/auth/logout" && req.method === "POST") {
+        logoutCalled = true;
+        signedOut = true;
+        logoutCsrfHeader = req.headers.get("X-CSRF-Token");
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: `Welcome, ${singleRolePerson.name}`,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole("button", { name: /Switch role/i }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: new RegExp(singleRolePerson.name) }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Sign in" }),
+      ).toBeInTheDocument();
+    });
+    expect(logoutCalled).toBe(true);
+    expect(logoutCsrfHeader).toBe("csrf-logout-token");
+  });
+
+  it("does not send X-CSRF-Token on /api/v1/auth/login or /api/v1/auth/google even when elearning_csrf cookie is present", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-present-token",
+    );
+
+    const capturedHeaders: Array<{
+      pathname: string;
+      csrfHeader: string | null;
+    }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      capturedHeaders.push({
+        pathname: url.pathname,
+        csrfHeader: req.headers.get("X-CSRF-Token"),
+      });
+      return jsonResponse({ status: "ok" });
+    });
+
+    await apiClient.POST("/api/v1/auth/login", {
+      body: {
+        email: "user@inst.edu",
+        password: "password-123456",
+        force: false,
+      },
+    });
+    await apiClient.POST("/api/v1/auth/google", {
+      body: { credential: "jwt-cred", g_csrf_token: "gis-csrf", force: false },
+    });
+    await apiClient.POST("/api/v1/auth/logout");
+
+    expect(capturedHeaders).toEqual([
+      { pathname: "/api/v1/auth/login", csrfHeader: null },
+      { pathname: "/api/v1/auth/google", csrfHeader: null },
+      { pathname: "/api/v1/auth/logout", csrfHeader: "csrf-present-token" },
+    ]);
   });
 });

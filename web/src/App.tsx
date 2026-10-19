@@ -1,57 +1,100 @@
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { apiClient } from "./api/client";
+import {
+  BrowserRouter,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+} from "react-router-dom";
+import { Toaster } from "sonner";
+import { AuthProvider, useAuth } from "./auth/AuthProvider";
+import { canManagePeople } from "./auth/roles";
+import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
 import "./index.css";
+import { HomePage } from "./pages/HomePage";
+import { LoginPage } from "./pages/LoginPage";
+import { ManagePeoplePage } from "./pages/ManagePeoplePage";
+import { PeopleDirectoryPage } from "./pages/PeopleDirectoryPage";
+import { PersonDashboardPage } from "./pages/PersonDashboardPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
-interface ServiceStatusProps {
-  queryKey?: string[];
+function LoadingScreen() {
+  return (
+    <section
+      className="min-h-screen bg-canvas flex items-center justify-center p-6"
+      aria-busy="true"
+      aria-label="Loading workspace"
+    >
+      <div className="w-full max-w-md space-y-3 rounded-md border border-border-hairline bg-surface p-6">
+        <div className="h-5 w-32 rounded-xs bg-surface-muted animate-pulse" />
+        <div className="h-4 w-full rounded-xs bg-surface-muted animate-pulse" />
+        <div className="h-4 w-2/3 rounded-xs bg-surface-muted animate-pulse" />
+      </div>
+    </section>
+  );
 }
 
-function ServiceStatus({ queryKey = ["health"] }: ServiceStatusProps) {
-  const { data, isPending, isError } = useQuery({
-    queryKey,
-    queryFn: async () => {
-      const response = await apiClient.GET("/api/v1/health");
-      if (response.error || !response.data) {
-        throw new Error(response.error?.message ?? "Service unavailable");
-      }
-      return response.data;
-    },
-    retry: false,
-  });
-
-  if (isPending) {
-    return (
-      <div className="inline-flex items-center gap-2 rounded-xs border border-status-slate-border bg-status-slate-soft px-3 py-1 text-sm font-medium text-status-slate-text">
-        <span>Checking service</span>
-      </div>
-    );
+function RequireAuth() {
+  const { isLoading, isAuthenticated } = useAuth();
+  if (isLoading) {
+    return <LoadingScreen />;
   }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return <Outlet />;
+}
 
-  if (isError || !data) {
-    return (
-      <div className="inline-flex items-center gap-2 rounded-xs border border-status-red-border bg-status-red-soft px-3 py-1 text-sm font-medium text-status-red-text">
-        <span>Service unavailable</span>
-      </div>
-    );
+function RequireManagementRole() {
+  const { person } = useAuth();
+  if (!person || !canManagePeople(person.active_role)) {
+    return <Navigate to="/" replace />;
+  }
+  return <Outlet />;
+}
+
+function AuthenticatedLayout() {
+  const { person, switchRole, logout } = useAuth();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  if (!person) {
+    return <Navigate to="/login" replace />;
   }
 
   return (
-    <div className="inline-flex items-center gap-2 rounded-xs border border-status-green-border bg-status-green-soft px-3 py-1 text-sm font-medium text-status-green-text">
-      <span>Service ready</span>
-      <span className="font-mono text-xs tabular-nums">
-        DB: {data.database}
-      </span>
+    <div className="min-h-screen bg-canvas text-ink-body flex">
+      <Sidebar
+        person={person}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+      />
+
+      <div className="min-w-0 flex-1 flex flex-col">
+        <TopBar
+          person={person}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onSwitchRole={switchRole}
+          onLogout={logout}
+        />
+
+        <main className="flex-1 p-4 md:p-6">
+          <div className="mx-auto w-full max-w-7xl">
+            <Outlet />
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
 
-export function App() {
+/** Router-agnostic shell root containing QueryClientProvider, AuthProvider, Toaster, and Routes. */
+export function AppShell() {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -65,51 +108,34 @@ export function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="min-h-screen bg-canvas text-ink-body flex flex-col md:flex-row">
-        <aside
-          aria-label="Primary navigation"
-          className="w-full md:w-60 shrink-0 bg-rail-navy text-surface flex flex-col border-b md:border-b-0 md:border-r border-border-hairline"
-        >
-          <div className="px-5 py-4 border-b border-rail-navy-hover">
-            <span className="text-base font-bold tracking-tight text-surface">
-              elearning
-            </span>
-          </div>
-          <nav className="p-3">
-            <a
-              href="/"
-              className="block rounded-xs bg-rail-navy-hover px-3 py-2 text-sm font-medium text-surface"
-            >
-              Home
-            </a>
-          </nav>
-        </aside>
-
-        <main className="flex-1 p-6 md:p-8">
-          <div className="mx-auto max-w-4xl space-y-6">
-            <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-hairline pb-4">
-              <h1 className="text-2xl font-bold tracking-tight text-ink-strong">
-                Home
-              </h1>
-              <ServiceStatus />
-            </header>
-
-            <section className="rounded-md border border-border-hairline bg-surface p-6">
-              <h2 className="text-lg font-semibold text-ink-strong">
-                Platform status
-              </h2>
-              <p className="mt-2 text-sm text-ink-muted">
-                Backend API and database readiness are monitored at{" "}
-                <code className="rounded-xs bg-surface-muted px-1.5 py-0.5 font-mono text-xs text-ink-strong">
-                  /api/v1/health
-                </code>
-                .
-              </p>
-            </section>
-          </div>
-        </main>
-      </div>
+      <AuthProvider>
+        <Toaster position="bottom-right" />
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route element={<RequireAuth />}>
+            <Route element={<AuthenticatedLayout />}>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/persons/:id" element={<PersonDashboardPage />} />
+              <Route path="/people" element={<PeopleDirectoryPage />} />
+              <Route element={<RequireManagementRole />}>
+                <Route path="/manage/people" element={<ManagePeoplePage />} />
+              </Route>
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
     </QueryClientProvider>
+  );
+}
+
+/** Production SPA entrypoint wrapped in BrowserRouter. */
+export function App() {
+  return (
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
   );
 }
 
