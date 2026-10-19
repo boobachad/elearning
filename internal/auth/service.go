@@ -40,6 +40,33 @@ func NewService(pool *pgxpool.Pool, cfg Config) *Service {
 	}
 }
 
+// GoogleClientID returns the configured Google Identity Services OAuth client ID.
+func (s *Service) GoogleClientID() string {
+	return strings.TrimSpace(s.cfg.GoogleClientID)
+}
+
+// EnsureGoogleCSRFCookie sets a non-empty g_csrf_token cookie when absent so GIS callback requests
+// carry a verifiable double-submit token to POST /api/v1/auth/google.
+func (s *Service) EnsureGoogleCSRFCookie(w http.ResponseWriter, r *http.Request) error {
+	if existing, err := r.Cookie(GoogleCSRFCookieName); err == nil && existing.Value != "" {
+		return nil
+	}
+	token, err := generateOpaqueToken()
+	if err != nil {
+		return fmt.Errorf("generate google csrf token: %w", err)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     GoogleCSRFCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int((15 * time.Minute).Seconds()),
+		HttpOnly: false,
+		Secure:   s.cfg.SessionCookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return nil
+}
+
 // AuthenticateGoogle verifies g_csrf_token and the Google ID token, binds google_sub on first login,
 // enforces single-active-session semantics, and issues a new opaque session.
 func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF, bodyCSRF string, force bool) (IssuedSession, error) {

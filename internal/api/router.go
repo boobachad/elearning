@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
 
 type bridgeContextKey string
 
@@ -42,6 +42,7 @@ var publicRoutes = map[string]bool{
 	"GET /health/live":        true,
 	"GET /health/ready":       true,
 	"GET /api/v1/health":      true,
+	"GET /api/v1/auth/config": true,
 	"POST /api/v1/auth/login": true,
 	"POST /api/v1/auth/google": true,
 }

@@ -30,6 +30,9 @@ const dummyArgon2Hash = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$A
 
 // HashPassword hashes password using OWASP-compliant Argon2id parameters and a CSPRNG salt.
 func HashPassword(password string) (string, error) {
+	if strings.TrimSpace(password) == "" {
+		return "", badRequestError(ErrCodeWeakPassword, fmt.Sprintf("Password must be at least %d characters", MinPasswordLength))
+	}
 	length := utf8.RuneCountInString(password)
 	if length < MinPasswordLength {
 		return "", badRequestError(ErrCodeWeakPassword, fmt.Sprintf("Password must be at least %d characters", MinPasswordLength))

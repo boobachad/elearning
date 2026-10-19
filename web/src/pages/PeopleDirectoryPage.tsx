@@ -141,7 +141,10 @@ export function PeopleDirectoryPage() {
         </h1>
       </header>
 
-      <search className="rounded-md border border-border-hairline bg-surface p-4">
+      <section
+        aria-label="Search people"
+        className="rounded-md border border-border-hairline bg-surface p-4"
+      >
         <form
           onSubmit={(event) => event.preventDefault()}
           className="flex flex-col gap-4 sm:flex-row sm:items-end"
@@ -206,7 +209,7 @@ export function PeopleDirectoryPage() {
             </button>
           ) : null}
         </form>
-      </search>
+      </section>
 
       {error ? (
         <AlertBanner

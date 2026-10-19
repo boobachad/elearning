@@ -220,8 +220,7 @@ describe("LoginPage", () => {
     });
   });
 
-  it("handles 409 SESSION_ALREADY_ACTIVE for Google GIS login and retains credential for force=true takeover", async () => {
-    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "test-google-client-id");
+  it("handles 409 SESSION_ALREADY_ACTIVE for Google GIS login using runtime /api/v1/auth/config and retains credential for force=true takeover", async () => {
     const googleBodies: Array<Record<string, unknown>> = [];
     let authenticated = false;
     let gisCallback: ((response: { credential: string }) => void) | null = null;
@@ -256,6 +255,9 @@ describe("LoginPage", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/auth/config") {
+        return jsonResponse({ google_client_id: "runtime-google-client-id" });
+      }
       if (url.pathname === "/api/v1/persons/me") {
         return authenticated
           ? jsonResponse(makeCurrentPerson())
@@ -292,13 +294,14 @@ describe("LoginPage", () => {
       ).toBeInTheDocument();
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continue with Google" }),
-    );
-
-    expect(initializeSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ client_id: "test-google-client-id" }),
-    );
+    await waitFor(() => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue with Google" }),
+      );
+      expect(initializeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ client_id: "runtime-google-client-id" }),
+      );
+    });
 
     await waitFor(() => {
       expect(

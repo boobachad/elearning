@@ -58,7 +58,7 @@ func (c Config) LogValue() slog.Value {
 // Load reads an optional .env file strictly when present, overlays process environment variables,
 // and fails fast if any required field is missing or any typed field is invalid.
 func Load() (Config, error) {
-	dotEnvValues, err := readOptionalDotEnv(dotEnvFile)
+	dotEnvValues, err := ReadOptionalDotEnv(dotEnvFile)
 	if err != nil {
 		return Config{}, err
 	}
@@ -132,7 +132,8 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-func readOptionalDotEnv(path string) (map[string]string, error) {
+// ReadOptionalDotEnv parses an optional dotenv file strictly if present and non-directory.
+func ReadOptionalDotEnv(path string) (map[string]string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

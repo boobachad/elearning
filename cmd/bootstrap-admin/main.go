@@ -14,7 +14,6 @@ import (
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/migrations"
-	"github.com/joho/godotenv"
 )
 
 func main() {
@@ -25,19 +24,9 @@ func main() {
 }
 
 func run() error {
-	dotEnvVals := map[string]string{}
-	info, statErr := os.Stat(".env")
-	if statErr == nil {
-		if info.IsDir() {
-			return errors.New(".env is a directory, expected a file")
-		}
-		loaded, readErr := godotenv.Read(".env")
-		if readErr != nil {
-			return fmt.Errorf("parse .env: %w", readErr)
-		}
-		dotEnvVals = loaded
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("stat .env: %w", statErr)
+	dotEnvVals, err := config.ReadOptionalDotEnv(".env")
+	if err != nil {
+		return err
 	}
 	lookupEnv := func(key string) string {
 		if v := os.Getenv(key); v != "" {

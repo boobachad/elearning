@@ -90,6 +90,23 @@ func (s *Server) GetAPIHealth(ctx context.Context, _ GetAPIHealthRequestObject) 
 	}, nil
 }
 
+func (s *Server) GetAuthConfig(ctx context.Context, _ GetAuthConfigRequestObject) (GetAuthConfigResponseObject, error) {
+	req, ok := httpRequestFromContext(ctx)
+	if !ok {
+		return nil, errors.New("missing http request in context")
+	}
+	w, ok := responseWriterFromContext(ctx)
+	if !ok {
+		return nil, errors.New("missing response writer in context")
+	}
+	if err := s.auth.EnsureGoogleCSRFCookie(w, req); err != nil {
+		return nil, err
+	}
+	return GetAuthConfig200JSONResponse{
+		GoogleClientId: s.auth.GoogleClientID(),
+	}, nil
+}
+
 func (s *Server) PostAuthGoogle(ctx context.Context, request PostAuthGoogleRequestObject) (PostAuthGoogleResponseObject, error) {
 	if request.Body == nil {
 		return PostAuthGoogle400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil

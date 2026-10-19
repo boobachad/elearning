@@ -1,8 +1,12 @@
-import { type FormEvent, useCallback, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { ApiRequestError, readCookie } from "../api/client";
+import { ApiRequestError, apiClient, readCookie } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { AlertBanner } from "../components/AlertBanner";
+
+const GIS_SCRIPT_ID = "google-gsi-client";
+const GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
 
 interface GoogleCredentialResponse {
   credential: string;
@@ -77,6 +81,42 @@ export function LoginPage() {
   const [pendingTakeover, setPendingTakeover] =
     useState<PendingTakeover | null>(null);
 
+  const { data: authConfig } = useQuery({
+    queryKey: ["auth", "config"],
+    queryFn: async () => {
+      const res = await apiClient.GET("/api/v1/auth/config");
+      if (res.error || !res.data) {
+        return null;
+      }
+      return res.data;
+    },
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const googleClientId = (
+    authConfig?.google_client_id ??
+    import.meta.env.VITE_GOOGLE_CLIENT_ID ??
+    ""
+  ).trim();
+
+  useEffect(() => {
+    if (!googleClientId || typeof document === "undefined") {
+      return;
+    }
+    if ((window as GoogleWindow).google?.accounts?.id) {
+      return;
+    }
+    if (document.getElementById(GIS_SCRIPT_ID)) {
+      return;
+    }
+    const script = document.createElement("script");
+    script.id = GIS_SCRIPT_ID;
+    script.src = GIS_SCRIPT_SRC;
+    script.async = true;
+    document.head.appendChild(script);
+  }, [googleClientId]);
+
   const submitGoogleCredential = useCallback(
     async (credential: string, gCsrfToken: string, force: boolean) => {
       setSubmitting(true);
@@ -107,8 +147,7 @@ export function LoginPage() {
   const handleGoogleSignIn = () => {
     setErrorMessage(null);
     setInfoMessage(null);
-    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "").trim();
-    if (!clientId) {
+    if (!googleClientId) {
       setInfoMessage(
         "Google sign-in is not configured in this build. Use your email and password below.",
       );
@@ -126,7 +165,7 @@ export function LoginPage() {
     const gCsrfToken = readCookie("g_csrf_token") ?? "";
 
     gis.initialize({
-      client_id: clientId,
+      client_id: googleClientId,
       callback: (response) => {
         const tokenFromCookie = readCookie("g_csrf_token") ?? gCsrfToken;
         void submitGoogleCredential(

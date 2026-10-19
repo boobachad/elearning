@@ -596,4 +596,52 @@ describe("App shell, routing, role switching, and password settings", () => {
       { pathname: "/api/v1/auth/logout", csrfHeader: "csrf-present-token" },
     ]);
   });
+
+  it("surfaces error feedback when TopBar role switch fails", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-switch-err",
+    );
+
+    const multiRolePerson = makeCurrentPerson({
+      roles: ["ADMIN", "FACULTY"],
+      active_role: "ADMIN",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(multiRolePerson);
+      }
+      if (
+        url.pathname === "/api/v1/auth/switch-context" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse(
+          { code: "UNAUTHORIZED", message: "Session revoked" },
+          401,
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Switch role/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "FACULTY" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Session revoked")).toBeInTheDocument();
+    });
+  });
 });

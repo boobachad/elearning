@@ -139,6 +139,11 @@ type AddRoleRequest struct {
 	Role             Role    `json:"role"`
 }
 
+// AuthConfigResponse defines model for AuthConfigResponse.
+type AuthConfigResponse struct {
+	GoogleClientId string `json:"google_client_id"`
+}
+
 // CreatePersonRequest defines model for CreatePersonRequest.
 type CreatePersonRequest struct {
 	Email            openapi_types.Email `json:"email"`
@@ -317,6 +322,9 @@ type AddPersonRoleJSONRequestBody = AddRoleRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+	// (GET /api/v1/auth/config)
+	GetAuthConfig(w http.ResponseWriter, r *http.Request)
 	// PostAuthGoogle Sign in with Google Identity Services ID token
 	// (POST /api/v1/auth/google)
 	PostAuthGoogle(w http.ResponseWriter, r *http.Request)
@@ -372,6 +380,12 @@ type ServerInterface interface {
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 type Unimplemented struct{}
+
+// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+// (GET /api/v1/auth/config)
+func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // PostAuthGoogle Sign in with Google Identity Services ID token
 // (POST /api/v1/auth/google)
@@ -483,6 +497,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAuthConfig operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthConfig(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // PostAuthGoogle operation middleware
 func (siw *ServerInterfaceWrapper) PostAuthGoogle(w http.ResponseWriter, r *http.Request) {
@@ -950,6 +978,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/health", wrapper.GetAPIHealth)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/auth/config", wrapper.GetAuthConfig)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/auth/google", wrapper.PostAuthGoogle)
 	})
 	r.Group(func(r chi.Router) {
@@ -990,6 +1021,27 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 
 	return r
+}
+
+type GetAuthConfigRequestObject struct {
+}
+
+type GetAuthConfigResponseObject interface {
+	VisitGetAuthConfigResponse(w http.ResponseWriter) error
+}
+
+type GetAuthConfig200JSONResponse AuthConfigResponse
+
+func (response GetAuthConfig200JSONResponse) VisitGetAuthConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type PostAuthGoogleRequestObject struct {
@@ -1980,6 +2032,9 @@ func (response GetHealthReady503JSONResponse) VisitGetHealthReadyResponse(w http
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+	// (GET /api/v1/auth/config)
+	GetAuthConfig(ctx context.Context, request GetAuthConfigRequestObject) (GetAuthConfigResponseObject, error)
 	// PostAuthGoogle Sign in with Google Identity Services ID token
 	// (POST /api/v1/auth/google)
 	PostAuthGoogle(ctx context.Context, request PostAuthGoogleRequestObject) (PostAuthGoogleResponseObject, error)
@@ -2073,6 +2128,30 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetAuthConfig operation middleware
+func (sh *strictHandler) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
+	var request GetAuthConfigRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAuthConfig(ctx, request.(GetAuthConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAuthConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAuthConfigResponseObject); ok {
+		if err := validResponse.VisitGetAuthConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // PostAuthGoogle operation middleware

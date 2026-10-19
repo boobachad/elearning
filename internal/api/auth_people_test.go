@@ -185,6 +185,25 @@ func TestFullAuthAndSessionTakeoverHTTPFlow(t *testing.T) {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
 
+	// Public /api/v1/auth/config exposes runtime google_client_id and sets g_csrf_token cookie.
+	cfgRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/auth/config", nil, nil)
+	if cfgRes.status != http.StatusOK {
+		t.Fatalf("expected 200 for /api/v1/auth/config, got %d (%s)", cfgRes.status, cfgRes.body)
+	}
+	var authCfg api.AuthConfigResponse
+	if err := json.Unmarshal(cfgRes.body, &authCfg); err != nil || authCfg.GoogleClientId != "test-google-client" {
+		t.Fatalf("expected google_client_id=test-google-client, got %s (err=%v)", cfgRes.body, err)
+	}
+	var gCsrfCookieVal string
+	for _, c := range cfgRes.cookies {
+		if c.Name == auth.GoogleCSRFCookieName {
+			gCsrfCookieVal = c.Value
+		}
+	}
+	if gCsrfCookieVal == "" {
+		t.Fatalf("expected /api/v1/auth/config to set g_csrf_token cookie")
+	}
+
 	// Unauthenticated /persons/me fails 401.
 	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/persons/me", nil, nil)
 	if res.status != http.StatusUnauthorized {

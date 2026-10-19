@@ -72,6 +72,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/auth/config": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get public authentication configuration and ensure Google CSRF cookie */
+    get: operations["getAuthConfig"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/google": {
     parameters: {
       query?: never;
@@ -304,6 +321,9 @@ export interface components {
     StatusResponse: {
       /** @enum {string} */
       status: "ok";
+    };
+    AuthConfigResponse: {
+      google_client_id: string;
     };
     GoogleAuthRequest: {
       credential: string;
@@ -548,6 +568,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getAuthConfig: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Public authentication configuration */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuthConfigResponse"];
         };
       };
     };

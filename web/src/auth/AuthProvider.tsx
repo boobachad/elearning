@@ -138,8 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           "Unable to switch role",
         );
       }
-      queryClient.setQueryData(AUTH_ME_QUERY_KEY, res.data);
-      await queryClient.invalidateQueries();
+      await applyAuthenticatedPerson(res.data);
       if (
         location.pathname.startsWith("/manage/people") &&
         !canManagePeople(res.data.active_role)
@@ -148,7 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return res.data;
     },
-    [location.pathname, navigate, queryClient],
+    [applyAuthenticatedPerson, location.pathname, navigate],
   );
 
   const logout = useCallback(async (): Promise<void> => {

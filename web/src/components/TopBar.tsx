@@ -8,7 +8,12 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import type { CurrentPersonResponse, Role } from "../api/client";
+import { toast } from "sonner";
+import {
+  ApiRequestError,
+  type CurrentPersonResponse,
+  type Role,
+} from "../api/client";
 
 interface TopBarProps {
   person: CurrentPersonResponse;
@@ -112,6 +117,12 @@ export function TopBar({
     setSwitchingRole(true);
     try {
       await onSwitchRole(nextRole);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to switch role. Please try again.",
+      );
     } finally {
       setSwitchingRole(false);
     }
@@ -125,6 +136,10 @@ export function TopBar({
     setSigningOut(true);
     try {
       await onLogout();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiRequestError ? err.message : "Unable to sign out.",
+      );
     } finally {
       setSigningOut(false);
     }

@@ -48,6 +48,9 @@ func TestArgon2idPasswordHashAndVerify(t *testing.T) {
 	if _, err := auth.HashPassword("short"); err == nil {
 		t.Fatalf("expected error for password < 12 chars")
 	}
+	if _, err := auth.HashPassword("            "); err == nil {
+		t.Fatalf("expected error for whitespace-only password")
+	}
 
 	hash, err := auth.HashPassword("correct-horse-battery-staple")
 	if err != nil {
