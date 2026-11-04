@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
@@ -23,24 +24,26 @@ const (
 
 // Server implements StrictServerInterface over concrete PostgreSQL and domain services.
 type Server struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	auth    *auth.Service
-	person  *person.Service
-	logger  *slog.Logger
+	pool     *pgxpool.Pool
+	queries  *db.Queries
+	auth     *auth.Service
+	person   *person.Service
+	academic *academic.Service
+	logger   *slog.Logger
 }
 
 // NewServer constructs an API strict-server handler.
-func NewServer(pool *pgxpool.Pool, authSvc *auth.Service, personSvc *person.Service, logger *slog.Logger) *Server {
+func NewServer(pool *pgxpool.Pool, authSvc *auth.Service, personSvc *person.Service, academicSvc *academic.Service, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Server{
-		pool:    pool,
-		queries: db.New(pool),
-		auth:    authSvc,
-		person:  personSvc,
-		logger:  logger,
+		pool:     pool,
+		queries:  db.New(pool),
+		auth:     authSvc,
+		person:   personSvc,
+		academic: academicSvc,
+		logger:   logger,
 	}
 }
 
@@ -522,6 +525,12 @@ func mapDomainError(err error) (int, ErrorResponse, bool) {
 		return pErr.Status, ErrorResponse{
 			Code:    pErr.Code,
 			Message: pErr.Message,
+		}, true
+	}
+	if acErr, ok := academic.AsError(err); ok {
+		return acErr.Status, ErrorResponse{
+			Code:    acErr.Code,
+			Message: acErr.Message,
 		}, true
 	}
 	return 0, ErrorResponse{}, false

@@ -575,6 +575,1209 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/academic-hierarchy:
+    get:
+      operationId: getAcademicHierarchy
+      summary: Get university academic hierarchy levels and structural lock status
+      responses:
+        "200":
+          description: Configured academic hierarchy levels
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicHierarchyResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    put:
+      operationId: putAcademicHierarchy
+      summary: Configure or rename academic hierarchy levels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAcademicHierarchyRequest"
+      responses:
+        "200":
+          description: Updated academic hierarchy levels
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicHierarchyResponse"
+        "400":
+          description: Validation error or missing required batch tier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Structural hierarchy is locked once academic groups exist
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups:
+    get:
+      operationId: listAcademicGroups
+      summary: Query academic groups using faceted context prefix filters and role-scoped visibility
+      parameters:
+        - name: tier
+          in: query
+          required: false
+          description: Tier filters in key:value format (use __none__ or (None) for omitted optional tiers)
+          schema:
+            type: array
+            items:
+              type: string
+        - name: lifecycle
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/GroupLifecycleFilter"
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Matching academic groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicGroupListResponse"
+        "400":
+          description: Invalid query filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createAcademicGroup
+      summary: Create an academic group across configured hierarchy levels
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAcademicGroupRequest"
+      responses:
+        "201":
+          description: Academic group created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicGroup"
+        "400":
+          description: Validation error or missing required tier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Academic group with same canonical tiers already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/tier-options:
+    get:
+      operationId: getAcademicGroupTierOptions
+      summary: Get live distinct tier options filtered by other active tier selections
+      parameters:
+        - name: tier
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: lifecycle
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/GroupLifecycleFilter"
+      responses:
+        "200":
+          description: Distinct values and null availability per configured tier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TierOptionsResponse"
+        "400":
+          description: Invalid filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-close:
+    post:
+      operationId: bulkCloseAcademicGroups
+      summary: Close multiple OPEN academic groups by setting effective_to
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkCloseAcademicGroupsRequest"
+      responses:
+        "200":
+          description: Bulk close summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkCloseAcademicGroupsResponse"
+        "400":
+          description: Invalid date range or empty selection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-assign-instructors:
+    post:
+      operationId: bulkAssignAcademicInstructors
+      summary: Allocate active GUEST_INSTRUCTOR persons across explicit academic groups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkAssignInstructorsRequest"
+      responses:
+        "200":
+          description: Allocations applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkAssignInstructorsResponse"
+        "400":
+          description: Invalid instructor role, deactivated person, or empty input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Group or instructor not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/placements:
+    post:
+      operationId: createInitialPlacement
+      summary: Place an active student into an OPEN academic group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInitialPlacementRequest"
+      responses:
+        "201":
+          description: Student placement created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentPlacement"
+        "400":
+          description: Validation error or target group not OPEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Student or academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Active placement already exists or interval overlaps history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/placements/transition:
+    post:
+      operationId: transitionPlacement
+      summary: Progression transition closing active placement and opening target placement atomically
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlacementTransitionRequest"
+      responses:
+        "200":
+          description: New active placement created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentPlacement"
+        "400":
+          description: Invalid timestamp or target group not OPEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Student or target group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: No active placement, same group, or overlapping interval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/placements/correction:
+    post:
+      operationId: correctionPlacement
+      summary: In-place correction of active student placement preserving started_at
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlacementCorrectionRequest"
+      responses:
+        "200":
+          description: Active placement corrected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentPlacement"
+        "400":
+          description: Invalid input or target group not OPEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Student or target group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Student has no active placement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/placements/conclude:
+    post:
+      operationId: concludePlacement
+      summary: Conclude active student placement without opening a new academic group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlacementConcludeRequest"
+      responses:
+        "200":
+          description: Active placement concluded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentPlacement"
+        "400":
+          description: Invalid effective_at timestamp
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Student not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: No active placement or overlapping interval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}:
+    get:
+      operationId: getAcademicGroupBySlug
+      summary: Get academic group detail by canonical slug or anchor_id
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Academic group detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicGroupDetail"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient role visibility or missing allocation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/roster:
+    get:
+      operationId: getAcademicGroupRoster
+      summary: Get current and historical student roster for an academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Academic group roster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicGroupRosterResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient role visibility or missing allocation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: addAcademicGroupRosterMember
+      summary: Place an active student into this OPEN academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddRosterMemberRequest"
+      responses:
+        "201":
+          description: Student placement created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentPlacement"
+        "400":
+          description: Invalid input or group not OPEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group or student not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Active placement already exists or interval overlaps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/instructors/{instructorId}:
+    delete:
+      operationId: revokeAcademicGroupInstructor
+      summary: Revoke an instructor allocation from an academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: instructorId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Instructor allocation revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups:
+    get:
+      operationId: listSpecialGroups
+      summary: List special groups scoped by caller visibility
+      parameters:
+        - name: lifecycle
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/GroupLifecycleFilter"
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Matching special groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroupListResponse"
+        "400":
+          description: Invalid query filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createSpecialGroup
+      summary: Create a non-academic special group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSpecialGroupRequest"
+      responses:
+        "201":
+          description: Special group created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroup"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Special group name already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}:
+    get:
+      operationId: getSpecialGroupBySlug
+      summary: Get special group detail with members and allocated instructors
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Special group detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroupDetail"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient role visibility or missing allocation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateSpecialGroup
+      summary: Update special group metadata or lifecycle dates
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSpecialGroupRequest"
+      responses:
+        "200":
+          description: Special group updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroup"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Special group name already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}/close:
+    post:
+      operationId: closeSpecialGroup
+      summary: Close a special group by setting effective_to
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CloseSpecialGroupRequest"
+      responses:
+        "200":
+          description: Special group closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroup"
+        "400":
+          description: Invalid effective_to date
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}/members:
+    post:
+      operationId: addSpecialGroupMembers
+      summary: Add active persons to a special group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddSpecialGroupMembersRequest"
+      responses:
+        "200":
+          description: Updated special group detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroupDetail"
+        "400":
+          description: Deactivated person or empty list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group or person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}/members/{personId}:
+    delete:
+      operationId: removeSpecialGroupMember
+      summary: Remove a person from a special group immediately revoking access
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Member removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}/instructors:
+    post:
+      operationId: addSpecialGroupInstructors
+      summary: Allocate active FACULTY or GUEST_INSTRUCTOR persons to a special group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddSpecialGroupInstructorsRequest"
+      responses:
+        "200":
+          description: Updated special group detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecialGroupDetail"
+        "400":
+          description: Invalid role or deactivated person
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group or instructor not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/{slug}/instructors/{instructorId}:
+    delete:
+      operationId: revokeSpecialGroupInstructor
+      summary: Revoke an instructor allocation from a special group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: instructorId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Instructor allocation revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/subjects:
+    get:
+      operationId: listSubjects
+      summary: List globally defined subjects scoped by caller visibility
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: academic_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subjects list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubjectListResponse"
+        "400":
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createSubject
+      summary: Create a globally unique subject keyed by lower(subject_code)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubjectRequest"
+      responses:
+        "201":
+          description: Subject created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subject"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate subject_code or SUBJECT_NAME_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/subjects/{id}:
+    patch:
+      operationId: updateSubject
+      summary: Update canonical subject name
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubjectRequest"
+      responses:
+        "200":
+          description: Subject updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subject"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Subject not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/subjects/{id}/map-groups:
+    post:
+      operationId: mapSubjectToGroups
+      summary: Idempotently map a global subject onto explicit academic_group_ids
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MapSubjectGroupsRequest"
+      responses:
+        "200":
+          description: Subject mapping result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapSubjectGroupsResponse"
+        "400":
+          description: Empty academic_group_ids
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Subject or academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     Role:
@@ -1004,3 +2207,820 @@ components:
           type: object
           additionalProperties: true
           nullable: true
+
+    GroupLifecycleState:
+      type: string
+      enum:
+        - NOT_STARTED
+        - OPEN
+        - CLOSED
+
+    GroupLifecycleFilter:
+      type: string
+      enum:
+        - ALL
+        - NOT_STARTED
+        - OPEN
+        - CLOSED
+
+    AcademicHierarchyLevel:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - position
+        - key
+        - label
+        - is_required
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+        key:
+          type: string
+        label:
+          type: string
+        is_required:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    AcademicHierarchyLevelInput:
+      type: object
+      additionalProperties: false
+      required:
+        - position
+        - key
+        - label
+        - is_required
+      properties:
+        position:
+          type: integer
+          minimum: 1
+        key:
+          type: string
+        label:
+          type: string
+        is_required:
+          type: boolean
+
+    AcademicHierarchyResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - locked
+        - levels
+      properties:
+        locked:
+          type: boolean
+        levels:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicHierarchyLevel"
+
+    UpdateAcademicHierarchyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - levels
+      properties:
+        levels:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/AcademicHierarchyLevelInput"
+
+    TierValueMap:
+      type: object
+      additionalProperties:
+        type: string
+        nullable: true
+
+    AcademicGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - label
+        - canonical_key
+        - tiers
+        - effective_from
+        - lifecycle_state
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        label:
+          type: string
+        canonical_key:
+          type: string
+        tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        lifecycle_state:
+          $ref: "#/components/schemas/GroupLifecycleState"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AcademicGroupListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+
+    CreateAcademicGroupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tiers
+        - effective_from
+      properties:
+        tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+
+    TierLevelOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+        - label
+        - position
+        - is_required
+        - has_none
+        - values
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        position:
+          type: integer
+        is_required:
+          type: boolean
+        has_none:
+          type: boolean
+        values:
+          type: array
+          items:
+            type: string
+
+    TierOptionsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - levels
+      properties:
+        levels:
+          type: array
+          items:
+            $ref: "#/components/schemas/TierLevelOptions"
+
+    AllocatedInstructor:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - email
+        - allocated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        employee_id:
+          type: string
+          nullable: true
+        allocated_at:
+          type: string
+          format: date-time
+
+    GroupSubjectSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - subject_code
+        - name
+        - mapped_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject_code:
+          type: string
+        name:
+          type: string
+        mapped_at:
+          type: string
+          format: date-time
+
+    AcademicGroupDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - label
+        - canonical_key
+        - tiers
+        - effective_from
+        - lifecycle_state
+        - created_at
+        - updated_at
+        - instructors
+        - subjects
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        label:
+          type: string
+        canonical_key:
+          type: string
+        tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        lifecycle_state:
+          $ref: "#/components/schemas/GroupLifecycleState"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        instructors:
+          type: array
+          items:
+            $ref: "#/components/schemas/AllocatedInstructor"
+        subjects:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupSubjectSummary"
+
+    BulkCloseAcademicGroupsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_ids
+        - effective_to
+      properties:
+        academic_group_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        effective_to:
+          type: string
+          format: date
+
+    BulkCloseAcademicGroupsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - updated_count
+        - skipped_ids
+      properties:
+        updated_count:
+          type: integer
+        skipped_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    BulkAssignInstructorsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_ids
+        - instructor_ids
+      properties:
+        academic_group_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        instructor_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+
+    BulkAssignInstructorsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - assigned_count
+      properties:
+        assigned_count:
+          type: integer
+
+    RosterMember:
+      type: object
+      additionalProperties: false
+      required:
+        - membership_id
+        - student_id
+        - name
+        - email
+        - enrollment_number
+        - started_at
+        - is_active
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        student_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        enrollment_number:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        is_active:
+          type: boolean
+
+    AcademicGroupRosterResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group
+        - members
+      properties:
+        academic_group:
+          $ref: "#/components/schemas/AcademicGroup"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/RosterMember"
+
+    AddRosterMemberRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateInitialPlacementRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - academic_group_id
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        academic_group_id:
+          type: string
+          format: uuid
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PlacementTransitionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - target_academic_group_id
+        - effective_at
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        target_academic_group_id:
+          type: string
+          format: uuid
+        effective_at:
+          type: string
+          format: date-time
+
+    PlacementCorrectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - target_academic_group_id
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        target_academic_group_id:
+          type: string
+          format: uuid
+
+    PlacementConcludeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - effective_at
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        effective_at:
+          type: string
+          format: date-time
+
+    StudentPlacement:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - academic_group_id
+        - student_id
+        - started_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        academic_group_id:
+          type: string
+          format: uuid
+        student_id:
+          type: string
+          format: uuid
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    SpecialGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - name
+        - effective_from
+        - lifecycle_state
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        lifecycle_state:
+          $ref: "#/components/schemas/GroupLifecycleState"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SpecialGroupListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroup"
+
+    SpecialGroupMember:
+      type: object
+      additionalProperties: false
+      required:
+        - person_id
+        - name
+        - email
+        - joined_at
+      properties:
+        person_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+        joined_at:
+          type: string
+          format: date-time
+
+    SpecialGroupDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - name
+        - effective_from
+        - lifecycle_state
+        - created_at
+        - updated_at
+        - members
+        - instructors
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        lifecycle_state:
+          $ref: "#/components/schemas/GroupLifecycleState"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupMember"
+        instructors:
+          type: array
+          items:
+            $ref: "#/components/schemas/AllocatedInstructor"
+
+    CreateSpecialGroupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - effective_from
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+
+    UpdateSpecialGroupRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        clear_description:
+          type: boolean
+        effective_from:
+          type: string
+          format: date
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        clear_effective_to:
+          type: boolean
+
+    CloseSpecialGroupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - effective_to
+      properties:
+        effective_to:
+          type: string
+          format: date
+
+    AddSpecialGroupMembersRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - person_ids
+      properties:
+        person_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+
+    AddSpecialGroupInstructorsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - instructor_ids
+      properties:
+        instructor_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+
+    Subject:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - subject_code
+        - name
+        - academic_group_ids
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject_code:
+          type: string
+        name:
+          type: string
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SubjectListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subject"
+
+    CreateSubjectRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - subject_code
+        - name
+      properties:
+        subject_code:
+          type: string
+        name:
+          type: string
+
+    UpdateSubjectRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+
+    MapSubjectGroupsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_ids
+      properties:
+        academic_group_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+
+    MapSubjectGroupsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - subject_id
+        - mapped_count
+        - total_group_count
+      properties:
+        subject_id:
+          type: string
+          format: uuid
+        mapped_count:
+          type: integer
+        total_group_count:
+          type: integer

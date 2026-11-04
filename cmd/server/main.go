@@ -11,10 +11,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
 	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/migrations"
 	"github.com/boobachad/elearning/web"
 )
@@ -51,15 +53,17 @@ func run() error {
 	}
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:   pool,
-		WebFS:  web.DistFS,
-		Logger: logger,
-		AuthConfig: auth.Config{
+		Pool:            pool,
+		WebFS:           web.DistFS,
+		Logger:          logger,
+		AuthService:     auth.NewService(pool, auth.Config{
 			GoogleClientID:      cfg.GoogleClientID,
 			SessionCookieSecure: cfg.SessionCookieSecure,
 			SessionIdleTTL:      cfg.SessionIdleTTL,
 			SessionMaxTTL:       cfg.SessionMaxTTL,
-		},
+		}),
+		PersonService:   person.NewService(pool),
+		AcademicService: academic.NewService(pool),
 	})
 
 	srv := &http.Server{

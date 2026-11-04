@@ -1,0 +1,1119 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+)
+
+func (s *Server) GetAcademicHierarchy(ctx context.Context, _ GetAcademicHierarchyRequestObject) (GetAcademicHierarchyResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return GetAcademicHierarchy401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	cfg, err := s.academic.GetHierarchy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return GetAcademicHierarchy200JSONResponse(toAPIAcademicHierarchyResponse(cfg)), nil
+}
+
+func (s *Server) PutAcademicHierarchy(ctx context.Context, request PutAcademicHierarchyRequestObject) (PutAcademicHierarchyResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return PutAcademicHierarchy401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return PutAcademicHierarchy400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	inputs := make([]academic.HierarchyLevelInput, 0, len(request.Body.Levels))
+	for _, lvl := range request.Body.Levels {
+		inputs = append(inputs, academic.HierarchyLevelInput{
+			Position:   lvl.Position,
+			Key:        lvl.Key,
+			Label:      lvl.Label,
+			IsRequired: lvl.IsRequired,
+		})
+	}
+
+	cfg, err := s.academic.PutHierarchy(ctx, inputs)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return PutAcademicHierarchy400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return PutAcademicHierarchy403JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return PutAcademicHierarchy409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return PutAcademicHierarchy200JSONResponse(toAPIAcademicHierarchyResponse(cfg)), nil
+}
+
+func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGroupsRequestObject) (ListAcademicGroupsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ListAcademicGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	tierFilters, err := extractTierFilters(ctx, request.Params.Tier)
+	if err != nil {
+		return ListAcademicGroups400JSONResponse{Code: academic.ErrCodeBadRequest, Message: err.Error()}, nil
+	}
+
+	lifecycle := ""
+	if request.Params.Lifecycle != nil {
+		lifecycle = string(*request.Params.Lifecycle)
+	}
+	q := ""
+	if request.Params.Q != nil {
+		q = *request.Params.Q
+	}
+
+	groups, err := s.academic.ListAcademicGroups(ctx, session, academic.ListAcademicGroupsFilter{
+		Tiers:     tierFilters,
+		Lifecycle: lifecycle,
+		Query:     q,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return ListAcademicGroups400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	items := make([]AcademicGroup, 0, len(groups))
+	for _, g := range groups {
+		items = append(items, toAPIAcademicGroup(g))
+	}
+	return ListAcademicGroups200JSONResponse{Items: items}, nil
+}
+
+func (s *Server) CreateAcademicGroup(ctx context.Context, request CreateAcademicGroupRequestObject) (CreateAcademicGroupResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CreateAcademicGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CreateAcademicGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	var effTo *time.Time
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+
+	created, err := s.academic.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string(request.Body.Tiers),
+		EffectiveFrom: request.Body.EffectiveFrom.Time,
+		EffectiveTo:   effTo,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CreateAcademicGroup400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CreateAcademicGroup403JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return CreateAcademicGroup409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CreateAcademicGroup201JSONResponse(toAPIAcademicGroup(created)), nil
+}
+
+func (s *Server) GetAcademicGroupTierOptions(ctx context.Context, request GetAcademicGroupTierOptionsRequestObject) (GetAcademicGroupTierOptionsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetAcademicGroupTierOptions401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	tierFilters, err := extractTierFilters(ctx, request.Params.Tier)
+	if err != nil {
+		return GetAcademicGroupTierOptions400JSONResponse{Code: academic.ErrCodeBadRequest, Message: err.Error()}, nil
+	}
+
+	lifecycle := ""
+	if request.Params.Lifecycle != nil {
+		lifecycle = string(*request.Params.Lifecycle)
+	}
+
+	opts, err := s.academic.GetAcademicGroupTierOptions(ctx, session, academic.ListAcademicGroupsFilter{
+		Tiers:     tierFilters,
+		Lifecycle: lifecycle,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return GetAcademicGroupTierOptions400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	levels := make([]TierLevelOptions, 0, len(opts))
+	for _, o := range opts {
+		levels = append(levels, TierLevelOptions{
+			Key:        o.Key,
+			Label:      o.Label,
+			Position:   o.Position,
+			IsRequired: o.IsRequired,
+			HasNone:    o.HasNone,
+			Values:     o.Values,
+		})
+	}
+	return GetAcademicGroupTierOptions200JSONResponse{Levels: levels}, nil
+}
+
+func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseAcademicGroupsRequestObject) (BulkCloseAcademicGroupsResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return BulkCloseAcademicGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BulkCloseAcademicGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.BulkCloseAcademicGroups(ctx, toUUIDSlice(request.Body.AcademicGroupIds), request.Body.EffectiveTo.Time)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BulkCloseAcademicGroups400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BulkCloseAcademicGroups403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return BulkCloseAcademicGroups404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	return BulkCloseAcademicGroups200JSONResponse{
+		UpdatedCount: res.UpdatedCount,
+		SkippedIds:   toAPIUUIDSlice(res.SkippedIDs),
+	}, nil
+}
+
+func (s *Server) BulkAssignAcademicInstructors(ctx context.Context, request BulkAssignAcademicInstructorsRequestObject) (BulkAssignAcademicInstructorsResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return BulkAssignAcademicInstructors401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BulkAssignAcademicInstructors400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	count, err := s.academic.BulkAssignInstructors(
+		ctx,
+		toUUIDSlice(request.Body.AcademicGroupIds),
+		toUUIDSlice(request.Body.InstructorIds),
+	)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BulkAssignAcademicInstructors400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BulkAssignAcademicInstructors403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return BulkAssignAcademicInstructors404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return BulkAssignAcademicInstructors200JSONResponse{AssignedCount: count}, nil
+}
+
+func (s *Server) GetAcademicGroupBySlug(ctx context.Context, request GetAcademicGroupBySlugRequestObject) (GetAcademicGroupBySlugResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetAcademicGroupBySlug401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	detail, err := s.academic.GetAcademicGroupBySlug(ctx, session, request.Slug)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusForbidden:
+			return GetAcademicGroupBySlug403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return GetAcademicGroupBySlug404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	instructors := toAPIAllocatedInstructors(detail.Instructors)
+	subjects := make([]GroupSubjectSummary, 0, len(detail.Subjects))
+	for _, subj := range detail.Subjects {
+		subjects = append(subjects, GroupSubjectSummary{
+			Id:          openapi_types.UUID(subj.ID),
+			SubjectCode: subj.SubjectCode,
+			Name:        subj.Name,
+			MappedAt:    subj.MappedAt,
+		})
+	}
+
+	base := toAPIAcademicGroup(detail.AcademicGroup)
+	return GetAcademicGroupBySlug200JSONResponse{
+		Id:             base.Id,
+		AnchorId:       base.AnchorId,
+		Slug:           base.Slug,
+		Label:          base.Label,
+		CanonicalKey:   base.CanonicalKey,
+		Tiers:          base.Tiers,
+		EffectiveFrom:  base.EffectiveFrom,
+		EffectiveTo:    base.EffectiveTo,
+		LifecycleState: base.LifecycleState,
+		CreatedAt:      base.CreatedAt,
+		UpdatedAt:      base.UpdatedAt,
+		Instructors:    instructors,
+		Subjects:       subjects,
+	}, nil
+}
+
+func (s *Server) GetAcademicGroupRoster(ctx context.Context, request GetAcademicGroupRosterRequestObject) (GetAcademicGroupRosterResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetAcademicGroupRoster401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	roster, err := s.academic.GetAcademicGroupRoster(ctx, session, request.Slug)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusForbidden:
+			return GetAcademicGroupRoster403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return GetAcademicGroupRoster404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	members := make([]RosterMember, 0, len(roster.Members))
+	for _, m := range roster.Members {
+		members = append(members, RosterMember{
+			MembershipId:     openapi_types.UUID(m.MembershipID),
+			StudentId:        openapi_types.UUID(m.StudentID),
+			Name:             m.Name,
+			Email:            openapi_types.Email(m.Email),
+			EnrollmentNumber: m.EnrollmentNumber,
+			StartedAt:        m.StartedAt,
+			EndedAt:          m.EndedAt,
+			IsActive:         m.IsActive,
+		})
+	}
+
+	return GetAcademicGroupRoster200JSONResponse{
+		AcademicGroup: toAPIAcademicGroup(roster.Group),
+		Members:       members,
+	}, nil
+}
+
+func (s *Server) AddAcademicGroupRosterMember(ctx context.Context, request AddAcademicGroupRosterMemberRequestObject) (AddAcademicGroupRosterMemberResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return AddAcademicGroupRosterMember401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return AddAcademicGroupRosterMember400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	detail, err := s.academic.GetAcademicGroupBySlug(ctx, session, request.Slug)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusForbidden:
+			return AddAcademicGroupRosterMember403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return AddAcademicGroupRosterMember404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	startedAt := time.Now().UTC()
+	if request.Body.StartedAt != nil {
+		startedAt = *request.Body.StartedAt
+	}
+
+	placement, err := s.academic.CreateInitialPlacement(ctx, uuid.UUID(request.Body.StudentId), detail.ID, startedAt)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return AddAcademicGroupRosterMember400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return AddAcademicGroupRosterMember403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return AddAcademicGroupRosterMember404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return AddAcademicGroupRosterMember409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return AddAcademicGroupRosterMember201JSONResponse(toAPIStudentPlacement(placement)), nil
+}
+
+func (s *Server) RevokeAcademicGroupInstructor(ctx context.Context, request RevokeAcademicGroupInstructorRequestObject) (RevokeAcademicGroupInstructorResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return RevokeAcademicGroupInstructor401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	if err := s.academic.RevokeAcademicGroupInstructor(ctx, request.Slug, uuid.UUID(request.InstructorId)); err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return RevokeAcademicGroupInstructor400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return RevokeAcademicGroupInstructor403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return RevokeAcademicGroupInstructor404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return RevokeAcademicGroupInstructor200JSONResponse{Status: StatusResponseStatusOk}, nil
+}
+
+func (s *Server) CreateInitialPlacement(ctx context.Context, request CreateInitialPlacementRequestObject) (CreateInitialPlacementResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CreateInitialPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CreateInitialPlacement400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	startedAt := time.Now().UTC()
+	if request.Body.StartedAt != nil {
+		startedAt = *request.Body.StartedAt
+	}
+
+	placement, err := s.academic.CreateInitialPlacement(
+		ctx,
+		uuid.UUID(request.Body.StudentId),
+		uuid.UUID(request.Body.AcademicGroupId),
+		startedAt,
+	)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CreateInitialPlacement400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CreateInitialPlacement403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return CreateInitialPlacement404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return CreateInitialPlacement409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CreateInitialPlacement201JSONResponse(toAPIStudentPlacement(placement)), nil
+}
+
+func (s *Server) TransitionPlacement(ctx context.Context, request TransitionPlacementRequestObject) (TransitionPlacementResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return TransitionPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return TransitionPlacement400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	placement, err := s.academic.TransitionPlacement(
+		ctx,
+		uuid.UUID(request.Body.StudentId),
+		uuid.UUID(request.Body.TargetAcademicGroupId),
+		request.Body.EffectiveAt,
+	)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return TransitionPlacement400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return TransitionPlacement403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return TransitionPlacement404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return TransitionPlacement409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return TransitionPlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
+}
+
+func (s *Server) CorrectionPlacement(ctx context.Context, request CorrectionPlacementRequestObject) (CorrectionPlacementResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CorrectionPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CorrectionPlacement400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	placement, err := s.academic.CorrectionPlacement(
+		ctx,
+		uuid.UUID(request.Body.StudentId),
+		uuid.UUID(request.Body.TargetAcademicGroupId),
+	)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CorrectionPlacement400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CorrectionPlacement403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return CorrectionPlacement404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return CorrectionPlacement409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CorrectionPlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
+}
+
+func (s *Server) ConcludePlacement(ctx context.Context, request ConcludePlacementRequestObject) (ConcludePlacementResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return ConcludePlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return ConcludePlacement400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	placement, err := s.academic.ConcludePlacement(ctx, uuid.UUID(request.Body.StudentId), request.Body.EffectiveAt)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return ConcludePlacement400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return ConcludePlacement403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return ConcludePlacement404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return ConcludePlacement409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return ConcludePlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
+}
+
+func (s *Server) ListSpecialGroups(ctx context.Context, request ListSpecialGroupsRequestObject) (ListSpecialGroupsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ListSpecialGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	lifecycle := ""
+	if request.Params.Lifecycle != nil {
+		lifecycle = string(*request.Params.Lifecycle)
+	}
+	q := ""
+	if request.Params.Q != nil {
+		q = *request.Params.Q
+	}
+
+	groups, err := s.academic.ListSpecialGroups(ctx, session, lifecycle, q)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return ListSpecialGroups400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	items := make([]SpecialGroup, 0, len(groups))
+	for _, g := range groups {
+		items = append(items, toAPISpecialGroup(g))
+	}
+	return ListSpecialGroups200JSONResponse{Items: items}, nil
+}
+
+func (s *Server) CreateSpecialGroup(ctx context.Context, request CreateSpecialGroupRequestObject) (CreateSpecialGroupResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CreateSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CreateSpecialGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	var effTo *time.Time
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+
+	created, err := s.academic.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          request.Body.Name,
+		Description:   request.Body.Description,
+		EffectiveFrom: request.Body.EffectiveFrom.Time,
+		EffectiveTo:   effTo,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CreateSpecialGroup400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CreateSpecialGroup403JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return CreateSpecialGroup409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CreateSpecialGroup201JSONResponse(toAPISpecialGroup(created)), nil
+}
+
+func (s *Server) GetSpecialGroupBySlug(ctx context.Context, request GetSpecialGroupBySlugRequestObject) (GetSpecialGroupBySlugResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetSpecialGroupBySlug401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	detail, err := s.academic.GetSpecialGroupBySlug(ctx, session, request.Slug)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusForbidden:
+			return GetSpecialGroupBySlug403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return GetSpecialGroupBySlug404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return GetSpecialGroupBySlug200JSONResponse(toAPISpecialGroupDetail(detail)), nil
+}
+
+func (s *Server) UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGroupRequestObject) (UpdateSpecialGroupResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return UpdateSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return UpdateSpecialGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	var effFrom, effTo *time.Time
+	if request.Body.EffectiveFrom != nil {
+		t := request.Body.EffectiveFrom.Time
+		effFrom = &t
+	}
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+
+	updated, err := s.academic.UpdateSpecialGroup(ctx, request.Slug, academic.UpdateSpecialGroupInput{
+		Name:             request.Body.Name,
+		Description:      request.Body.Description,
+		ClearDescription: request.Body.ClearDescription != nil && *request.Body.ClearDescription,
+		EffectiveFrom:    effFrom,
+		EffectiveTo:      effTo,
+		ClearEffectiveTo: request.Body.ClearEffectiveTo != nil && *request.Body.ClearEffectiveTo,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return UpdateSpecialGroup400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return UpdateSpecialGroup403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return UpdateSpecialGroup404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return UpdateSpecialGroup409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return UpdateSpecialGroup200JSONResponse(toAPISpecialGroup(updated)), nil
+}
+
+func (s *Server) CloseSpecialGroup(ctx context.Context, request CloseSpecialGroupRequestObject) (CloseSpecialGroupResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CloseSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CloseSpecialGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	closed, err := s.academic.CloseSpecialGroup(ctx, request.Slug, request.Body.EffectiveTo.Time)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CloseSpecialGroup400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CloseSpecialGroup403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return CloseSpecialGroup404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CloseSpecialGroup200JSONResponse(toAPISpecialGroup(closed)), nil
+}
+
+func (s *Server) AddSpecialGroupMembers(ctx context.Context, request AddSpecialGroupMembersRequestObject) (AddSpecialGroupMembersResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return AddSpecialGroupMembers401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return AddSpecialGroupMembers400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	detail, err := s.academic.AddSpecialGroupMembers(ctx, request.Slug, toUUIDSlice(request.Body.PersonIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return AddSpecialGroupMembers400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return AddSpecialGroupMembers403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return AddSpecialGroupMembers404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return AddSpecialGroupMembers200JSONResponse(toAPISpecialGroupDetail(detail)), nil
+}
+
+func (s *Server) RemoveSpecialGroupMember(ctx context.Context, request RemoveSpecialGroupMemberRequestObject) (RemoveSpecialGroupMemberResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return RemoveSpecialGroupMember401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	if err := s.academic.RemoveSpecialGroupMember(ctx, request.Slug, uuid.UUID(request.PersonId)); err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return RemoveSpecialGroupMember400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return RemoveSpecialGroupMember403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return RemoveSpecialGroupMember404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return RemoveSpecialGroupMember200JSONResponse{Status: StatusResponseStatusOk}, nil
+}
+
+func (s *Server) AddSpecialGroupInstructors(ctx context.Context, request AddSpecialGroupInstructorsRequestObject) (AddSpecialGroupInstructorsResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return AddSpecialGroupInstructors401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return AddSpecialGroupInstructors400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	detail, err := s.academic.AddSpecialGroupInstructors(ctx, request.Slug, toUUIDSlice(request.Body.InstructorIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return AddSpecialGroupInstructors400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return AddSpecialGroupInstructors403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return AddSpecialGroupInstructors404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return AddSpecialGroupInstructors200JSONResponse(toAPISpecialGroupDetail(detail)), nil
+}
+
+func (s *Server) RevokeSpecialGroupInstructor(ctx context.Context, request RevokeSpecialGroupInstructorRequestObject) (RevokeSpecialGroupInstructorResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return RevokeSpecialGroupInstructor401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	if err := s.academic.RevokeSpecialGroupInstructor(ctx, request.Slug, uuid.UUID(request.InstructorId)); err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return RevokeSpecialGroupInstructor400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return RevokeSpecialGroupInstructor403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return RevokeSpecialGroupInstructor404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return RevokeSpecialGroupInstructor200JSONResponse{Status: StatusResponseStatusOk}, nil
+}
+
+func (s *Server) ListSubjects(ctx context.Context, request ListSubjectsRequestObject) (ListSubjectsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ListSubjects401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	q := ""
+	if request.Params.Q != nil {
+		q = *request.Params.Q
+	}
+	var groupID *uuid.UUID
+	if request.Params.AcademicGroupId != nil {
+		id := uuid.UUID(*request.Params.AcademicGroupId)
+		groupID = &id
+	}
+
+	subjects, err := s.academic.ListSubjects(ctx, session, q, groupID)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return ListSubjects400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	items := make([]Subject, 0, len(subjects))
+	for _, subj := range subjects {
+		items = append(items, toAPISubject(subj))
+	}
+	return ListSubjects200JSONResponse{Items: items}, nil
+}
+
+func (s *Server) CreateSubject(ctx context.Context, request CreateSubjectRequestObject) (CreateSubjectResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return CreateSubject401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return CreateSubject400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	created, err := s.academic.CreateSubject(ctx, request.Body.SubjectCode, request.Body.Name)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return CreateSubject400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return CreateSubject403JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return CreateSubject409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return CreateSubject201JSONResponse(toAPISubject(created)), nil
+}
+
+func (s *Server) UpdateSubject(ctx context.Context, request UpdateSubjectRequestObject) (UpdateSubjectResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return UpdateSubject401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return UpdateSubject400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	updated, err := s.academic.UpdateSubject(ctx, uuid.UUID(request.Id), request.Body.Name)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return UpdateSubject400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return UpdateSubject403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return UpdateSubject404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	return UpdateSubject200JSONResponse(toAPISubject(updated)), nil
+}
+
+func (s *Server) MapSubjectToGroups(ctx context.Context, request MapSubjectToGroupsRequestObject) (MapSubjectToGroupsResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return MapSubjectToGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return MapSubjectToGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.MapSubjectToGroups(ctx, uuid.UUID(request.Id), toUUIDSlice(request.Body.AcademicGroupIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return MapSubjectToGroups400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return MapSubjectToGroups403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return MapSubjectToGroups404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	return MapSubjectToGroups200JSONResponse{
+		SubjectId:       openapi_types.UUID(res.SubjectID),
+		MappedCount:     res.MappedCount,
+		TotalGroupCount: res.TotalGroupCount,
+	}, nil
+}
+
+func extractTierFilters(ctx context.Context, rawParams *[]string) (map[string]string, error) {
+	filters := make(map[string]string)
+	if rawParams != nil {
+		for _, entry := range *rawParams {
+			sep := strings.IndexAny(entry, ":=")
+			if sep <= 0 {
+				return nil, fmt.Errorf("invalid tier filter %q: expected key:value", entry)
+			}
+			key := strings.TrimSpace(entry[:sep])
+			val := strings.TrimSpace(entry[sep+1:])
+			if key == "" {
+				return nil, fmt.Errorf("invalid tier filter %q: expected key:value", entry)
+			}
+			filters[key] = val
+		}
+	}
+
+	if req, ok := httpRequestFromContext(ctx); ok {
+		for paramKey, vals := range req.URL.Query() {
+			if strings.HasPrefix(paramKey, "tiers[") && strings.HasSuffix(paramKey, "]") && len(vals) > 0 {
+				tierKey := strings.TrimSpace(paramKey[len("tiers[") : len(paramKey)-1])
+				if tierKey != "" {
+					filters[tierKey] = strings.TrimSpace(vals[0])
+				}
+			}
+		}
+	}
+	return filters, nil
+}
+
+func toAPIAcademicHierarchyResponse(cfg academic.HierarchyConfig) AcademicHierarchyResponse {
+	levels := make([]AcademicHierarchyLevel, 0, len(cfg.Levels))
+	for _, l := range cfg.Levels {
+		levels = append(levels, AcademicHierarchyLevel{
+			Id:         openapi_types.UUID(l.ID),
+			Position:   l.Position,
+			Key:        l.Key,
+			Label:      l.Label,
+			IsRequired: l.IsRequired,
+			CreatedAt:  l.CreatedAt,
+		})
+	}
+	return AcademicHierarchyResponse{
+		Locked: cfg.Locked,
+		Levels: levels,
+	}
+}
+
+func toAPIAcademicGroup(g academic.AcademicGroup) AcademicGroup {
+	var effTo *openapi_types.Date
+	if g.EffectiveTo != nil {
+		d := openapi_types.Date{Time: *g.EffectiveTo}
+		effTo = &d
+	}
+	return AcademicGroup{
+		Id:             openapi_types.UUID(g.ID),
+		AnchorId:       g.AnchorID,
+		Slug:           g.Slug,
+		Label:          g.Label,
+		CanonicalKey:   g.CanonicalKey,
+		Tiers:          TierValueMap(g.Tiers),
+		EffectiveFrom:  openapi_types.Date{Time: g.EffectiveFrom},
+		EffectiveTo:    effTo,
+		LifecycleState: GroupLifecycleState(g.LifecycleState),
+		CreatedAt:      g.CreatedAt,
+		UpdatedAt:      g.UpdatedAt,
+	}
+}
+
+func toAPIAllocatedInstructors(items []academic.AllocatedInstructor) []AllocatedInstructor {
+	out := make([]AllocatedInstructor, 0, len(items))
+	for _, item := range items {
+		out = append(out, AllocatedInstructor{
+			Id:          openapi_types.UUID(item.ID),
+			Name:        item.Name,
+			Email:       openapi_types.Email(item.Email),
+			EmployeeId:  item.EmployeeID,
+			AllocatedAt: item.AllocatedAt,
+		})
+	}
+	return out
+}
+
+func toAPIStudentPlacement(p academic.StudentPlacement) StudentPlacement {
+	return StudentPlacement{
+		Id:              openapi_types.UUID(p.ID),
+		AcademicGroupId: openapi_types.UUID(p.AcademicGroupID),
+		StudentId:       openapi_types.UUID(p.StudentID),
+		StartedAt:       p.StartedAt,
+		EndedAt:         p.EndedAt,
+		CreatedAt:       p.CreatedAt,
+	}
+}
+
+func toAPISpecialGroup(g academic.SpecialGroup) SpecialGroup {
+	var effTo *openapi_types.Date
+	if g.EffectiveTo != nil {
+		d := openapi_types.Date{Time: *g.EffectiveTo}
+		effTo = &d
+	}
+	return SpecialGroup{
+		Id:             openapi_types.UUID(g.ID),
+		AnchorId:       g.AnchorID,
+		Slug:           g.Slug,
+		Name:           g.Name,
+		Description:    g.Description,
+		EffectiveFrom:  openapi_types.Date{Time: g.EffectiveFrom},
+		EffectiveTo:    effTo,
+		LifecycleState: GroupLifecycleState(g.LifecycleState),
+		CreatedAt:      g.CreatedAt,
+		UpdatedAt:      g.UpdatedAt,
+	}
+}
+
+func toAPISpecialGroupDetail(d academic.SpecialGroupDetail) SpecialGroupDetail {
+	base := toAPISpecialGroup(d.SpecialGroup)
+	members := make([]SpecialGroupMember, 0, len(d.Members))
+	for _, m := range d.Members {
+		members = append(members, SpecialGroupMember{
+			PersonId:         openapi_types.UUID(m.PersonID),
+			Name:             m.Name,
+			Email:            openapi_types.Email(m.Email),
+			EnrollmentNumber: m.EnrollmentNumber,
+			EmployeeId:       m.EmployeeID,
+			JoinedAt:         m.JoinedAt,
+		})
+	}
+	return SpecialGroupDetail{
+		Id:             base.Id,
+		AnchorId:       base.AnchorId,
+		Slug:           base.Slug,
+		Name:           base.Name,
+		Description:    base.Description,
+		EffectiveFrom:  base.EffectiveFrom,
+		EffectiveTo:    base.EffectiveTo,
+		LifecycleState: base.LifecycleState,
+		CreatedAt:      base.CreatedAt,
+		UpdatedAt:      base.UpdatedAt,
+		Members:        members,
+		Instructors:    toAPIAllocatedInstructors(d.Instructors),
+	}
+}
+
+func toAPISubject(s academic.Subject) Subject {
+	return Subject{
+		Id:               openapi_types.UUID(s.ID),
+		SubjectCode:      s.SubjectCode,
+		Name:             s.Name,
+		AcademicGroupIds: toAPIUUIDSlice(s.AcademicGroupIDs),
+		CreatedAt:        s.CreatedAt,
+		UpdatedAt:        s.UpdatedAt,
+	}
+}
+
+func toUUIDSlice(in []openapi_types.UUID) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(in))
+	for _, id := range in {
+		out = append(out, uuid.UUID(id))
+	}
+	return out
+}
+
+func toAPIUUIDSlice(in []uuid.UUID) []openapi_types.UUID {
+	out := make([]openapi_types.UUID, 0, len(in))
+	for _, id := range in {
+		out = append(out, openapi_types.UUID(id))
+	}
+	return out
+}

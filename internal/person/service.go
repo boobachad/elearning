@@ -2,11 +2,13 @@ package person
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/mail"
 	"strings"
 
+	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/google/uuid"
@@ -86,6 +88,10 @@ func (s *Service) GetPersonDashboard(ctx context.Context, viewerID, targetID, cu
 	if err != nil {
 		return PersonDashboard{}, err
 	}
+	academicGroups, specialGroups, err := s.loadPersonGroups(ctx, targetID)
+	if err != nil {
+		return PersonDashboard{}, err
+	}
 
 	dash := PersonDashboard{
 		PersonSummary: PersonSummary{
@@ -99,10 +105,10 @@ func (s *Service) GetPersonDashboard(ctx context.Context, viewerID, targetID, cu
 			EmployeeID:       details.EmployeeID,
 			CreatedAt:        details.CreatedAt.Time.UTC(),
 		},
-		AcademicGroupCount: 0,
-		SpecialGroupCount:  0,
-		AcademicGroups:     []AcademicGroupSummary{},
-		SpecialGroups:      []SpecialGroupSummary{},
+		AcademicGroupCount: len(academicGroups),
+		SpecialGroupCount:  len(specialGroups),
+		AcademicGroups:     academicGroups,
+		SpecialGroups:      specialGroups,
 	}
 
 	if viewerID == targetID {
@@ -119,6 +125,10 @@ func (s *Service) GetPersonDashboard(ctx context.Context, viewerID, targetID, cu
 // GetMe returns the authenticated caller's profile, active_role, auth capabilities, and dashboard.
 func (s *Service) GetMe(ctx context.Context, session auth.SessionPrincipal) (CurrentPerson, error) {
 	details, roles, err := s.loadPersonDetails(ctx, s.queries, session.PersonID)
+	if err != nil {
+		return CurrentPerson{}, err
+	}
+	academicGroups, specialGroups, err := s.loadPersonGroups(ctx, session.PersonID)
 	if err != nil {
 		return CurrentPerson{}, err
 	}
@@ -140,10 +150,10 @@ func (s *Service) GetMe(ctx context.Context, session auth.SessionPrincipal) (Cur
 				EmployeeID:       details.EmployeeID,
 				CreatedAt:        details.CreatedAt.Time.UTC(),
 			},
-			AcademicGroupCount: 0,
-			SpecialGroupCount:  0,
-			AcademicGroups:     []AcademicGroupSummary{},
-			SpecialGroups:      []SpecialGroupSummary{},
+			AcademicGroupCount: len(academicGroups),
+			SpecialGroupCount:  len(specialGroups),
+			AcademicGroups:     academicGroups,
+			SpecialGroups:      specialGroups,
 			SessionActivity:    &activity,
 		},
 		ActiveRole:   session.ActiveRole,
@@ -487,6 +497,74 @@ func (s *Service) loadPersonSummary(ctx context.Context, q *db.Queries, personID
 		EmployeeID:       details.EmployeeID,
 		CreatedAt:        details.CreatedAt.Time.UTC(),
 	}, nil
+}
+
+func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]AcademicGroupSummary, []SpecialGroupSummary, error) {
+	agRows, err := s.queries.ListPersonDashboardAcademicGroups(ctx, pgUUID(personID))
+	if err != nil {
+		return nil, nil, fmt.Errorf("list person academic groups: %w", err)
+	}
+
+	var levels []academic.HierarchyLevel
+	if len(agRows) > 0 {
+		lvlRows, lvlErr := s.queries.ListAcademicHierarchyLevels(ctx)
+		if lvlErr != nil {
+			return nil, nil, fmt.Errorf("list academic hierarchy levels: %w", lvlErr)
+		}
+		levels = make([]academic.HierarchyLevel, 0, len(lvlRows))
+		for _, lr := range lvlRows {
+			levels = append(levels, academic.HierarchyLevel{
+				Position:   int(lr.Position),
+				Key:        lr.Key,
+				Label:      lr.Label,
+				IsRequired: lr.IsRequired,
+			})
+		}
+	}
+
+	academicGroups := make([]AcademicGroupSummary, 0, len(agRows))
+	for _, row := range agRows {
+		id, idErr := uuidFromPG(row.ID)
+		if idErr != nil {
+			return nil, nil, fmt.Errorf("decode academic group id: %w", idErr)
+		}
+		var tiers map[string]*string
+		if len(row.Tiers) > 0 {
+			if decErr := json.Unmarshal(row.Tiers, &tiers); decErr != nil {
+				return nil, nil, fmt.Errorf("decode academic group tiers: %w", decErr)
+			}
+		}
+		label := academic.FormatGroupLabel(levels, tiers)
+		if label == "" {
+			label = row.CanonicalKey
+		}
+		academicGroups = append(academicGroups, AcademicGroupSummary{
+			ID:             id,
+			AnchorID:       row.AnchorID,
+			Label:          label,
+			LifecycleState: row.LifecycleState,
+		})
+	}
+
+	sgRows, err := s.queries.ListPersonDashboardSpecialGroups(ctx, pgUUID(personID))
+	if err != nil {
+		return nil, nil, fmt.Errorf("list person special groups: %w", err)
+	}
+	specialGroups := make([]SpecialGroupSummary, 0, len(sgRows))
+	for _, row := range sgRows {
+		id, idErr := uuidFromPG(row.ID)
+		if idErr != nil {
+			return nil, nil, fmt.Errorf("decode special group id: %w", idErr)
+		}
+		specialGroups = append(specialGroups, SpecialGroupSummary{
+			ID:             id,
+			AnchorID:       row.AnchorID,
+			Name:           row.Name,
+			LifecycleState: row.LifecycleState,
+		})
+	}
+
+	return academicGroups, specialGroups, nil
 }
 
 func (s *Service) loadSessionActivity(ctx context.Context, personID, currentSessionID uuid.UUID) ([]SessionActivityItem, error) {

@@ -1,0 +1,285 @@
+package academic
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Domain error codes returned by academic cohort, placement, special group, and subject operations.
+const (
+	ErrCodeBadRequest                 = "BAD_REQUEST"
+	ErrCodeForbidden                  = "FORBIDDEN"
+	ErrCodeNotFound                   = "NOT_FOUND"
+	ErrCodeHierarchyLocked            = "HIERARCHY_LOCKED"
+	ErrCodeHierarchyNotConfigured     = "HIERARCHY_NOT_CONFIGURED"
+	ErrCodeBatchTierRequired          = "BATCH_TIER_REQUIRED"
+	ErrCodeRequiredTierMissing        = "REQUIRED_TIER_MISSING"
+	ErrCodeInvalidTierKey             = "INVALID_TIER_KEY"
+	ErrCodeAcademicGroupAlreadyExists = "ACADEMIC_GROUP_ALREADY_EXISTS"
+	ErrCodeSpecialGroupAlreadyExists  = "SPECIAL_GROUP_ALREADY_EXISTS"
+	ErrCodeSubjectAlreadyExists       = "SUBJECT_ALREADY_EXISTS"
+	ErrCodeSubjectNameMismatch        = "SUBJECT_NAME_MISMATCH"
+	ErrCodeGroupNotOpen               = "GROUP_NOT_OPEN"
+	ErrCodeNoActivePlacement          = "NO_ACTIVE_PLACEMENT"
+	ErrCodeAlreadyInTargetGroup       = "ALREADY_IN_TARGET_GROUP"
+	ErrCodeActivePlacementExists      = "ACTIVE_PLACEMENT_EXISTS"
+	ErrCodePlacementOverlap           = "PLACEMENT_OVERLAP"
+	ErrCodeInvalidPlacementInterval   = "INVALID_PLACEMENT_INTERVAL"
+	ErrCodeInvalidDateRange           = "INVALID_DATE_RANGE"
+	ErrCodeInvalidRole                = "INVALID_ROLE"
+	ErrCodePersonDeactivated          = "PERSON_DEACTIVATED"
+)
+
+// Lifecycle states for AcademicGroup and SpecialGroup.
+const (
+	LifecycleAll        = "ALL"
+	LifecycleNotStarted = "NOT_STARTED"
+	LifecycleOpen       = "OPEN"
+	LifecycleClosed     = "CLOSED"
+)
+
+// NoneTierSentinel represents an explicit filter for omitted optional tiers.
+const NoneTierSentinel = "__none__"
+
+// Error represents a domain error in academic operations mapped to an HTTP status.
+type Error struct {
+	Status  int
+	Code    string
+	Message string
+	Err     error
+}
+
+func (e *Error) Error() string {
+	if e.Err != nil {
+		return e.Code + ": " + e.Message + ": " + e.Err.Error()
+	}
+	return e.Code + ": " + e.Message
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
+
+// AsError extracts an *academic.Error from err if present.
+func AsError(err error) (*Error, bool) {
+	var target *Error
+	if errors.As(err, &target) {
+		return target, true
+	}
+	return nil, false
+}
+
+func newError(status int, code, message string, cause error) *Error {
+	return &Error{
+		Status:  status,
+		Code:    code,
+		Message: message,
+		Err:     cause,
+	}
+}
+
+func badRequestError(code, message string) *Error {
+	return newError(http.StatusBadRequest, code, message, nil)
+}
+
+func forbiddenError(message string) *Error {
+	return newError(http.StatusForbidden, ErrCodeForbidden, message, nil)
+}
+
+func notFoundError(message string) *Error {
+	return newError(http.StatusNotFound, ErrCodeNotFound, message, nil)
+}
+
+func conflictError(code, message string) *Error {
+	return newError(http.StatusConflict, code, message, nil)
+}
+
+// HierarchyLevel describes a configured tier in academic_hierarchy_levels.
+type HierarchyLevel struct {
+	ID         uuid.UUID
+	Position   int
+	Key        string
+	Label      string
+	IsRequired bool
+	CreatedAt  time.Time
+}
+
+// HierarchyLevelInput describes an ordered tier definition submitted to PUT /academic-hierarchy.
+type HierarchyLevelInput struct {
+	Position   int
+	Key        string
+	Label      string
+	IsRequired bool
+}
+
+// HierarchyConfig contains the university's ordered tiers and whether structural edits are locked.
+type HierarchyConfig struct {
+	Locked bool
+	Levels []HierarchyLevel
+}
+
+// AcademicGroup represents a cohort across configured academic hierarchy tiers.
+type AcademicGroup struct {
+	ID             uuid.UUID
+	AnchorID       string
+	Slug           string
+	Label          string
+	CanonicalKey   string
+	Tiers          map[string]*string
+	EffectiveFrom  time.Time
+	EffectiveTo    *time.Time
+	LifecycleState string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// AllocatedInstructor represents an actively allocated instructor on a group.
+type AllocatedInstructor struct {
+	ID          uuid.UUID
+	Name        string
+	Email       string
+	EmployeeID  *string
+	AllocatedAt time.Time
+}
+
+// GroupSubjectSummary represents a Subject mapped to an AcademicGroup.
+type GroupSubjectSummary struct {
+	ID          uuid.UUID
+	SubjectCode string
+	Name        string
+	MappedAt    time.Time
+}
+
+// AcademicGroupDetail includes full group details, allocated instructors, and mapped subjects.
+type AcademicGroupDetail struct {
+	AcademicGroup
+	Instructors []AllocatedInstructor
+	Subjects    []GroupSubjectSummary
+}
+
+// CreateAcademicGroupInput holds inputs for creating a new AcademicGroup.
+type CreateAcademicGroupInput struct {
+	Tiers         map[string]*string
+	EffectiveFrom time.Time
+	EffectiveTo   *time.Time
+}
+
+// ListAcademicGroupsFilter holds faceted prefix query parameters for listing AcademicGroups.
+type ListAcademicGroupsFilter struct {
+	Tiers     map[string]string
+	Lifecycle string
+	Query     string
+}
+
+// TierLevelOptions holds live filtered values for a single hierarchy tier combobox.
+type TierLevelOptions struct {
+	Key        string
+	Label      string
+	Position   int
+	IsRequired bool
+	HasNone    bool
+	Values     []string
+}
+
+// BulkCloseResult reports updated and skipped AcademicGroups from a bulk-close operation.
+type BulkCloseResult struct {
+	UpdatedCount int
+	SkippedIDs   []uuid.UUID
+}
+
+// RosterMember represents a current or historical student placement in an AcademicGroup roster.
+type RosterMember struct {
+	MembershipID     uuid.UUID
+	StudentID        uuid.UUID
+	Name             string
+	Email            string
+	EnrollmentNumber string
+	StartedAt        time.Time
+	EndedAt          *time.Time
+	IsActive         bool
+}
+
+// AcademicGroupRoster bundles an AcademicGroup and its student membership roster.
+type AcademicGroupRoster struct {
+	Group   AcademicGroup
+	Members []RosterMember
+}
+
+// StudentPlacement represents an academic_group_memberships row.
+type StudentPlacement struct {
+	ID              uuid.UUID
+	AcademicGroupID uuid.UUID
+	StudentID       uuid.UUID
+	StartedAt       time.Time
+	EndedAt         *time.Time
+	CreatedAt       time.Time
+}
+
+// SpecialGroup represents a non-academic cohort.
+type SpecialGroup struct {
+	ID             uuid.UUID
+	AnchorID       string
+	Slug           string
+	Name           string
+	Description    *string
+	EffectiveFrom  time.Time
+	EffectiveTo    *time.Time
+	LifecycleState string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// SpecialGroupMember represents a Person currently in a SpecialGroup.
+type SpecialGroupMember struct {
+	PersonID         uuid.UUID
+	Name             string
+	Email            string
+	EnrollmentNumber *string
+	EmployeeID       *string
+	JoinedAt         time.Time
+}
+
+// SpecialGroupDetail includes full SpecialGroup details, members, and allocated instructors.
+type SpecialGroupDetail struct {
+	SpecialGroup
+	Members     []SpecialGroupMember
+	Instructors []AllocatedInstructor
+}
+
+// CreateSpecialGroupInput holds inputs for creating a SpecialGroup.
+type CreateSpecialGroupInput struct {
+	Name          string
+	Description   *string
+	EffectiveFrom time.Time
+	EffectiveTo   *time.Time
+}
+
+// UpdateSpecialGroupInput holds optional patch fields for updating a SpecialGroup.
+type UpdateSpecialGroupInput struct {
+	Name             *string
+	Description      *string
+	ClearDescription bool
+	EffectiveFrom    *time.Time
+	EffectiveTo      *time.Time
+	ClearEffectiveTo bool
+}
+
+// Subject represents a globally unique Subject and its mapped AcademicGroup IDs.
+type Subject struct {
+	ID               uuid.UUID
+	SubjectCode      string
+	Name             string
+	AcademicGroupIDs []uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// MapSubjectGroupsResult reports newly mapped and total mapped groups for a Subject.
+type MapSubjectGroupsResult struct {
+	SubjectID       uuid.UUID
+	MappedCount     int
+	TotalGroupCount int
+}

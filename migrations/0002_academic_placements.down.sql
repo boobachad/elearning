@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS subject_academic_groups;
+DROP TABLE IF EXISTS subjects;
+DROP TABLE IF EXISTS special_group_instructor_allocations;
+DROP TABLE IF EXISTS special_group_memberships;
+DROP TABLE IF EXISTS special_groups;
+DROP TABLE IF EXISTS academic_group_instructor_allocations;
+DROP TABLE IF EXISTS academic_group_memberships;
+DROP TABLE IF EXISTS academic_groups;
+DROP TABLE IF EXISTS academic_hierarchy_levels;

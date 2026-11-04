@@ -73,32 +73,74 @@ func ResolveHighestRole(roles []Role) (Role, bool) {
 type Capability string
 
 const (
-	CapPersonRead           Capability = "person.read"
-	CapPersonCreate         Capability = "person.create"
-	CapPersonDeactivate     Capability = "person.deactivate"
-	CapPersonRolesAdd       Capability = "person.roles.add"
-	CapPersonRolesRemove    Capability = "person.roles.remove"
-	CapPersonEmployeeCreate Capability = "person.employee.create"
-	CapPersonGoogleUnlink   Capability = "person.google.unlink"
+	CapPersonRead                    Capability = "person.read"
+	CapPersonCreate                  Capability = "person.create"
+	CapPersonDeactivate              Capability = "person.deactivate"
+	CapPersonRolesAdd                Capability = "person.roles.add"
+	CapPersonRolesRemove             Capability = "person.roles.remove"
+	CapPersonEmployeeCreate          Capability = "person.employee.create"
+	CapPersonGoogleUnlink            Capability = "person.google.unlink"
+	CapAcademicHierarchyManage       Capability = "academic_hierarchy.manage"
+	CapAcademicGroupCreate           Capability = "academic_group.create"
+	CapAcademicGroupUpdate           Capability = "academic_group.update"
+	CapSpecialGroupCreate            Capability = "special_group.create"
+	CapSpecialGroupUpdate            Capability = "special_group.update"
+	CapSpecialGroupClose             Capability = "special_group.close"
+	CapSubjectCreate                 Capability = "subject.create"
+	CapSubjectUpdate                 Capability = "subject.update"
+	CapSubjectContextAssignmentAdd   Capability = "subject.context_assignment.add"
+	CapInstructorGroupAssign         Capability = "instructor.group.assign"
+	CapInstructorGroupRevoke         Capability = "instructor.group.revoke"
+	CapStudentAcademicGroupTransition  Capability = "student.academic_group.transition"
+	CapStudentAcademicGroupCorrection Capability = "student.academic_group.correction"
+	CapStudentAcademicGroupConclude  Capability = "student.academic_group.conclude"
 )
 
 var capabilityMatrix = map[Role]map[Capability]bool{
 	RoleAdmin: {
-		CapPersonRead:           true,
-		CapPersonCreate:         true,
-		CapPersonDeactivate:     true,
-		CapPersonRolesAdd:       true,
-		CapPersonRolesRemove:    true,
-		CapPersonEmployeeCreate: true,
-		CapPersonGoogleUnlink:   true,
+		CapPersonRead:                     true,
+		CapPersonCreate:                   true,
+		CapPersonDeactivate:               true,
+		CapPersonRolesAdd:                 true,
+		CapPersonRolesRemove:              true,
+		CapPersonEmployeeCreate:           true,
+		CapPersonGoogleUnlink:             true,
+		CapAcademicHierarchyManage:        true,
+		CapAcademicGroupCreate:            true,
+		CapAcademicGroupUpdate:            true,
+		CapSpecialGroupCreate:             true,
+		CapSpecialGroupUpdate:             true,
+		CapSpecialGroupClose:              true,
+		CapSubjectCreate:                  true,
+		CapSubjectUpdate:                  true,
+		CapSubjectContextAssignmentAdd:    true,
+		CapInstructorGroupAssign:          true,
+		CapInstructorGroupRevoke:          true,
+		CapStudentAcademicGroupTransition: true,
+		CapStudentAcademicGroupCorrection: true,
+		CapStudentAcademicGroupConclude:   true,
 	},
 	RoleManagement: {
-		CapPersonRead:           true,
-		CapPersonCreate:         true,
-		CapPersonDeactivate:     true,
-		CapPersonRolesAdd:       true,
-		CapPersonRolesRemove:    true,
-		CapPersonEmployeeCreate: true,
+		CapPersonRead:                     true,
+		CapPersonCreate:                   true,
+		CapPersonDeactivate:               true,
+		CapPersonRolesAdd:                 true,
+		CapPersonRolesRemove:              true,
+		CapPersonEmployeeCreate:           true,
+		CapAcademicHierarchyManage:        true,
+		CapAcademicGroupCreate:            true,
+		CapAcademicGroupUpdate:            true,
+		CapSpecialGroupCreate:             true,
+		CapSpecialGroupUpdate:             true,
+		CapSpecialGroupClose:              true,
+		CapSubjectCreate:                  true,
+		CapSubjectUpdate:                  true,
+		CapSubjectContextAssignmentAdd:    true,
+		CapInstructorGroupAssign:          true,
+		CapInstructorGroupRevoke:          true,
+		CapStudentAcademicGroupTransition: true,
+		CapStudentAcademicGroupCorrection: true,
+		CapStudentAcademicGroupConclude:   true,
 	},
 	RoleFaculty: {
 		CapPersonRead: true,

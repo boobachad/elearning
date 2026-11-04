@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/go-chi/chi/v5"
@@ -29,12 +30,13 @@ const (
 
 // RouterOptions configures the HTTP router, concrete domain services, embedded SPA, and logger.
 type RouterOptions struct {
-	Pool          *pgxpool.Pool
-	WebFS         fs.FS
-	Logger        *slog.Logger
-	AuthConfig    auth.Config
-	AuthService   *auth.Service
-	PersonService *person.Service
+	Pool            *pgxpool.Pool
+	WebFS           fs.FS
+	Logger          *slog.Logger
+	AuthConfig      auth.Config
+	AuthService     *auth.Service
+	PersonService   *person.Service
+	AcademicService *academic.Service
 }
 
 var publicRoutes = map[string]bool{
@@ -48,13 +50,33 @@ var publicRoutes = map[string]bool{
 }
 
 var routeCapabilities = map[string]auth.Capability{
-	"GET /api/v1/people":                   auth.CapPersonRead,
-	"GET /api/v1/persons/{id}":             auth.CapPersonRead,
-	"POST /api/v1/persons":                 auth.CapPersonCreate,
-	"POST /api/v1/persons/{id}/deactivate": auth.CapPersonDeactivate,
-	"POST /api/v1/persons/{id}/roles":      auth.CapPersonRolesAdd,
-	"DELETE /api/v1/persons/{id}/roles/{role}": auth.CapPersonRolesRemove,
-	"DELETE /api/v1/persons/{id}/google":   auth.CapPersonGoogleUnlink,
+	"GET /api/v1/people":                                                 auth.CapPersonRead,
+	"GET /api/v1/persons/{id}":                                           auth.CapPersonRead,
+	"POST /api/v1/persons":                                               auth.CapPersonCreate,
+	"POST /api/v1/persons/{id}/deactivate":                               auth.CapPersonDeactivate,
+	"POST /api/v1/persons/{id}/roles":                                    auth.CapPersonRolesAdd,
+	"DELETE /api/v1/persons/{id}/roles/{role}":                           auth.CapPersonRolesRemove,
+	"DELETE /api/v1/persons/{id}/google":                                 auth.CapPersonGoogleUnlink,
+	"PUT /api/v1/academic-hierarchy":                                     auth.CapAcademicHierarchyManage,
+	"POST /api/v1/academic-groups":                                       auth.CapAcademicGroupCreate,
+	"POST /api/v1/academic-groups/bulk-close":                            auth.CapAcademicGroupUpdate,
+	"POST /api/v1/academic-groups/bulk-assign-instructors":               auth.CapInstructorGroupAssign,
+	"DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId}":   auth.CapInstructorGroupRevoke,
+	"POST /api/v1/academic-groups/placements":                            auth.CapStudentAcademicGroupTransition,
+	"POST /api/v1/academic-groups/{slug}/roster":                         auth.CapStudentAcademicGroupTransition,
+	"POST /api/v1/academic-groups/placements/transition":                 auth.CapStudentAcademicGroupTransition,
+	"POST /api/v1/academic-groups/placements/correction":                 auth.CapStudentAcademicGroupCorrection,
+	"POST /api/v1/academic-groups/placements/conclude":                   auth.CapStudentAcademicGroupConclude,
+	"POST /api/v1/special-groups":                                        auth.CapSpecialGroupCreate,
+	"PATCH /api/v1/special-groups/{slug}":                                auth.CapSpecialGroupUpdate,
+	"POST /api/v1/special-groups/{slug}/close":                           auth.CapSpecialGroupClose,
+	"POST /api/v1/special-groups/{slug}/members":                         auth.CapSpecialGroupUpdate,
+	"DELETE /api/v1/special-groups/{slug}/members/{personId}":            auth.CapSpecialGroupUpdate,
+	"POST /api/v1/special-groups/{slug}/instructors":                     auth.CapInstructorGroupAssign,
+	"DELETE /api/v1/special-groups/{slug}/instructors/{instructorId}":    auth.CapInstructorGroupRevoke,
+	"POST /api/v1/subjects":                                              auth.CapSubjectCreate,
+	"PATCH /api/v1/subjects/{id}":                                        auth.CapSubjectUpdate,
+	"POST /api/v1/subjects/{id}/map-groups":                              auth.CapSubjectContextAssignmentAdd,
 }
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
@@ -78,6 +100,10 @@ func NewRouter(opts RouterOptions) http.Handler {
 	if personSvc == nil {
 		personSvc = person.NewService(opts.Pool)
 	}
+	academicSvc := opts.AcademicService
+	if academicSvc == nil {
+		academicSvc = academic.NewService(opts.Pool)
+	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -86,7 +112,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 	r.Use(securityHeadersMiddleware)
 	r.Use(authSvc.CSRFMiddleware)
 
-	server := NewServer(opts.Pool, authSvc, personSvc, logger)
+	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, logger)
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("invalid api request", "error", err)

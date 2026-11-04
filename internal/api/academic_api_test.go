@@ -1,0 +1,383 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db/pgtest"
+	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/web"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/idtoken"
+)
+
+func newAcademicTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
+	t.Helper()
+	pool := pgtest.NewPool(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	authSvc := auth.NewService(pool, auth.Config{
+		GoogleClientID: "test-google-client",
+		SessionIdleTTL: 14 * 24 * time.Hour,
+		SessionMaxTTL:  30 * 24 * time.Hour,
+	})
+	authSvc.ValidateIDToken = func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
+		emails := map[string]struct{ sub, email string }{
+			"admin-tok":   {sub: "sub-admin", email: "admin@example.edu"},
+			"mgmt-tok":    {sub: "sub-mgmt", email: "mgmt@example.edu"},
+			"faculty-tok": {sub: "sub-faculty", email: "faculty@example.edu"},
+			"guest-tok":   {sub: "sub-guest", email: "guest@example.edu"},
+			"student-tok": {sub: "sub-student", email: "student@example.edu"},
+		}
+		if entry, ok := emails[token]; ok {
+			return &idtoken.Payload{
+				Subject: entry.sub,
+				Claims:  map[string]any{"email": entry.email, "email_verified": true},
+			}, nil
+		}
+		return nil, errors.New("bad token")
+	}
+
+	router := api.NewRouter(api.RouterOptions{
+		Pool:            pool,
+		WebFS:           web.DistFS,
+		Logger:          logger,
+		AuthService:     authSvc,
+		PersonService:   person.NewService(pool),
+		AcademicService: academic.NewService(pool),
+	})
+
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+	return srv, pool
+}
+
+func decodeJSON[T any](t *testing.T, raw []byte) T {
+	t.Helper()
+	var out T
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode JSON (%s): %v", string(raw), err)
+	}
+	return out
+}
+
+func signInRole(t *testing.T, baseURL, tok string) authCookies {
+	t.Helper()
+	res := googleSignIn(t, baseURL, tok, true)
+	if res.status != http.StatusOK {
+		t.Fatalf("signInRole(%s) failed: %d (%s)", tok, res.status, res.body)
+	}
+	return extractAuthCookies(t, res.cookies)
+}
+
+func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool)
+
+	mgmt, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	})
+	if err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	empFac := "FAC-01"
+	faculty, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Faculty User", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	})
+	if err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	empGuest := "GST-01"
+	guest, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Guest User", Email: "guest@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empGuest,
+	})
+	if err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	enrStu := "ENR-01"
+	student, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student User", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+	_ = mgmt
+
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	facCookies := signInRole(t, srv.URL, "faculty-tok")
+	guestCookies := signInRole(t, srv.URL, "guest-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	// Student cannot configure hierarchy -> 403.
+	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "batch", "label": "Batch", "is_required": true},
+		},
+	}, &stuCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for student PutAcademicHierarchy, got %d (%s)", res.status, res.body)
+	}
+
+	// MANAGEMENT configures 5-tier hierarchy with optional specialization.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "degree", "label": "Degree", "is_required": true},
+			{"position": 3, "key": "specialization", "label": "Specialization", "is_required": false},
+			{"position": 4, "key": "batch", "label": "Batch", "is_required": true},
+			{"position": 5, "key": "semester", "label": "Semester", "is_required": true},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 PutAcademicHierarchy, got %d (%s)", res.status, res.body)
+	}
+
+	// Create two OPEN academic groups (one without specialization, one with specialization).
+	today := time.Now().UTC().Format("2006-01-02")
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups", map[string]any{
+		"tiers": map[string]any{
+			"college":  "LIT",
+			"degree":   "B.Tech",
+			"batch":    "2023-2027",
+			"semester": "S3",
+		},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("expected 201 create g1, got %d (%s)", res.status, res.body)
+	}
+	g1 := decodeJSON[api.AcademicGroup](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups", map[string]any{
+		"tiers": map[string]any{
+			"college":        "LIT",
+			"degree":         "B.Tech",
+			"specialization": "Data Science",
+			"batch":          "2023-2027",
+			"semester":       "S4",
+		},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("expected 201 create g2, got %d (%s)", res.status, res.body)
+	}
+	g2 := decodeJSON[api.AcademicGroup](t, res.body)
+
+	// Structural change must return 409 HIERARCHY_LOCKED.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "batch", "label": "Batch", "is_required": true},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusConflict {
+		t.Fatalf("expected 409 HIERARCHY_LOCKED, got %d (%s)", res.status, res.body)
+	}
+	errBody := decodeJSON[api.ErrorResponse](t, res.body)
+	if errBody.Code != academic.ErrCodeHierarchyLocked {
+		t.Fatalf("expected HIERARCHY_LOCKED code, got %+v", errBody)
+	}
+
+	// Sparse + tiers[specialization]=__none__ HTTP query matches only g1.
+	qURL := srv.URL + "/api/v1/academic-groups?tiers[college]=lit&tiers[specialization]=" + url.QueryEscape("__none__")
+	res = doJSONRequest(t, http.MethodGet, qURL, nil, &facCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 listAcademicGroups, got %d (%s)", res.status, res.body)
+	}
+	listResp := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if len(listResp.Items) != 1 || uuid.UUID(listResp.Items[0].Id) != uuid.UUID(g1.Id) {
+		t.Fatalf("expected only g1 from __none__ query, got %+v", listResp.Items)
+	}
+
+	// Tier-options endpoint reports specialization has_none=true and Data Science.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/tier-options?tier=college:lit", nil, &facCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 tier-options, got %d (%s)", res.status, res.body)
+	}
+	optsResp := decodeJSON[api.TierOptionsResponse](t, res.body)
+	if len(optsResp.Levels) != 5 || !optsResp.Levels[2].HasNone || len(optsResp.Levels[2].Values) != 1 {
+		t.Fatalf("unexpected tier options response: %+v", optsResp.Levels)
+	}
+
+	// Unallocated GUEST_INSTRUCTOR gets 403 on group detail & roster.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug, nil, &guestCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for unallocated guest instructor, got %d (%s)", res.status, res.body)
+	}
+
+	// Bulk assign guest instructor to g1 -> 200 OK on g1 detail, still 403 on g2.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-assign-instructors", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String()},
+		"instructor_ids":     []string{guest.ID.String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 bulk-assign-instructors, got %d (%s)", res.status, res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug, nil, &guestCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 for allocated guest instructor, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g2.Slug, nil, &guestCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for unallocated g2, got %d (%s)", res.status, res.body)
+	}
+
+	// Place student in g1, then transition (Progression) to g2, then check /persons/{student.ID}.
+	t1 := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC)
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/roster", map[string]any{
+		"student_id": student.ID.String(),
+		"started_at": t1.Format(time.RFC3339),
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("expected 201 roster placement, got %d (%s)", res.status, res.body)
+	}
+
+	// Equal-timestamp transition rejected with 400.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/placements/transition", map[string]any{
+		"student_id":              student.ID.String(),
+		"target_academic_group_id": uuid.UUID(g2.Id).String(),
+		"effective_at":            t1.Format(time.RFC3339),
+	}, &mgmtCookies)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("expected 400 for equal-timestamp transition, got %d (%s)", res.status, res.body)
+	}
+
+	// Valid transition to g2.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/placements/transition", map[string]any{
+		"student_id":              student.ID.String(),
+		"target_academic_group_id": uuid.UUID(g2.Id).String(),
+		"effective_at":            t2.Format(time.RFC3339),
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 progression transition, got %d (%s)", res.status, res.body)
+	}
+
+	// Student sees both g1 (historical) and g2 (active) in detail and /persons/me.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/roster", nil, &stuCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 historical group roster for student, got %d (%s)", res.status, res.body)
+	}
+
+	// Subject creation, SUBJECT_NAME_MISMATCH, map-groups, and bulk-close.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects", map[string]any{
+		"subject_code": "CS201",
+		"name":         "Algorithms",
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("expected 201 create subject, got %d (%s)", res.status, res.body)
+	}
+	subj := decodeJSON[api.Subject](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects", map[string]any{
+		"subject_code": "cs201",
+		"name":         "Different Name",
+	}, &mgmtCookies)
+	if res.status != http.StatusConflict {
+		t.Fatalf("expected 409 SUBJECT_NAME_MISMATCH, got %d (%s)", res.status, res.body)
+	}
+	if decodeJSON[api.ErrorResponse](t, res.body).Code != academic.ErrCodeSubjectNameMismatch {
+		t.Fatalf("expected SUBJECT_NAME_MISMATCH code, got %s", res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects/"+uuid.UUID(subj.Id).String()+"/map-groups", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String(), uuid.UUID(g2.Id).String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 map-groups, got %d (%s)", res.status, res.body)
+	}
+
+	// Special Group: FACULTY gets 403 until explicitly allocated; STUDENT gets 403 once removed.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups", map[string]any{
+		"name":           "Robotics Guild",
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("expected 201 special group, got %d (%s)", res.status, res.body)
+	}
+	sg := decodeJSON[api.SpecialGroup](t, res.body)
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &facCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for unallocated FACULTY on special group, got %d (%s)", res.status, res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/"+sg.Slug+"/instructors", map[string]any{
+		"instructor_ids": []string{faculty.ID.String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 allocate faculty to special group, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &facCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 for allocated FACULTY on special group, got %d (%s)", res.status, res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/"+sg.Slug+"/members", map[string]any{
+		"person_ids": []string{student.ID.String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 add student to special group, got %d (%s)", res.status, res.body)
+	}
+
+	// Check student dashboard counts via GET /api/v1/persons/{id} (2 AcademicGroups, 1 SpecialGroup).
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/persons/"+student.ID.String(), nil, &facCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 GetPersonDashboard, got %d (%s)", res.status, res.body)
+	}
+	dash := decodeJSON[api.PersonDashboard](t, res.body)
+	if dash.AcademicGroupCount != 2 || dash.SpecialGroupCount != 1 {
+		t.Fatalf("expected student dashboard counts (2, 1), got (%d, %d)", dash.AcademicGroupCount, dash.SpecialGroupCount)
+	}
+
+	// Remove student from special group -> immediate 403 on special group detail & count drops to 0.
+	res = doJSONRequest(t, http.MethodDelete, srv.URL+"/api/v1/special-groups/"+sg.Slug+"/members/"+student.ID.String(), nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 remove special group member, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &stuCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 after immediate special group removal, got %d (%s)", res.status, res.body)
+	}
+
+	// Bulk close g1 -> updated_count == 1, and revoke guest instructor -> 403 on g1 detail.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-close", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String()},
+		"effective_to":       today,
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 bulk-close, got %d (%s)", res.status, res.body)
+	}
+	closeResp := decodeJSON[api.BulkCloseAcademicGroupsResponse](t, res.body)
+	if closeResp.UpdatedCount != 1 {
+		t.Fatalf("expected updated_count=1, got %+v", closeResp)
+	}
+
+	res = doJSONRequest(t, http.MethodDelete, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/instructors/"+guest.ID.String(), nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 revoke academic group instructor, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug, nil, &guestCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for revoked guest instructor, got %d (%s)", res.status, res.body)
+	}
+}

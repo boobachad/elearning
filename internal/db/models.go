@@ -8,6 +8,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AcademicGroup struct {
+	ID            pgtype.UUID        `json:"id"`
+	AnchorID      string             `json:"anchor_id"`
+	CanonicalKey  string             `json:"canonical_key"`
+	Tiers         []byte             `json:"tiers"`
+	TiersLower    []byte             `json:"tiers_lower"`
+	EffectiveFrom pgtype.Date        `json:"effective_from"`
+	EffectiveTo   pgtype.Date        `json:"effective_to"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AcademicGroupInstructorAllocation struct {
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	InstructorID    pgtype.UUID        `json:"instructor_id"`
+	AllocatedAt     pgtype.Timestamptz `json:"allocated_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type AcademicGroupMembership struct {
+	ID              pgtype.UUID        `json:"id"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	StudentID       pgtype.UUID        `json:"student_id"`
+	StartedAt       pgtype.Timestamptz `json:"started_at"`
+	EndedAt         pgtype.Timestamptz `json:"ended_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AcademicHierarchyLevel struct {
+	ID         pgtype.UUID        `json:"id"`
+	Position   int32              `json:"position"`
+	Key        string             `json:"key"`
+	Label      string             `json:"label"`
+	IsRequired bool               `json:"is_required"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type EmployeeAffiliation struct {
 	PersonID   pgtype.UUID        `json:"person_id"`
 	EmployeeID string             `json:"employee_id"`
@@ -43,8 +80,46 @@ type PersonSession struct {
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
 }
 
+type SpecialGroup struct {
+	ID            pgtype.UUID        `json:"id"`
+	AnchorID      string             `json:"anchor_id"`
+	Name          string             `json:"name"`
+	Description   *string            `json:"description"`
+	EffectiveFrom pgtype.Date        `json:"effective_from"`
+	EffectiveTo   pgtype.Date        `json:"effective_to"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SpecialGroupInstructorAllocation struct {
+	SpecialGroupID pgtype.UUID        `json:"special_group_id"`
+	InstructorID   pgtype.UUID        `json:"instructor_id"`
+	AllocatedAt    pgtype.Timestamptz `json:"allocated_at"`
+	RevokedAt      pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type SpecialGroupMembership struct {
+	SpecialGroupID pgtype.UUID        `json:"special_group_id"`
+	PersonID       pgtype.UUID        `json:"person_id"`
+	JoinedAt       pgtype.Timestamptz `json:"joined_at"`
+}
+
 type StudentAffiliation struct {
 	PersonID         pgtype.UUID        `json:"person_id"`
 	EnrollmentNumber string             `json:"enrollment_number"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type Subject struct {
+	ID          pgtype.UUID        `json:"id"`
+	SubjectCode string             `json:"subject_code"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SubjectAcademicGroup struct {
+	SubjectID       pgtype.UUID        `json:"subject_id"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	MappedAt        pgtype.Timestamptz `json:"mapped_at"`
 }

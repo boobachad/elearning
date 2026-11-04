@@ -1,0 +1,621 @@
+package academic
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// CreateAcademicGroup validates tier values against academic_hierarchy_levels and creates a cohort.
+func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicGroupInput) (AcademicGroup, error) {
+	effFrom := normalizeDate(input.EffectiveFrom)
+	var effTo *time.Time
+	if input.EffectiveTo != nil {
+		d := normalizeDate(*input.EffectiveTo)
+		if d.Before(effFrom) {
+			return AcademicGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
+		}
+		effTo = &d
+	}
+
+	var created AcademicGroup
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
+			return fmt.Errorf("acquire hierarchy lock: %w", lockErr)
+		}
+		qtx := s.queries.WithTx(tx)
+
+		cfg, cfgErr := s.loadHierarchyConfig(ctx, qtx)
+		if cfgErr != nil {
+			return cfgErr
+		}
+		if len(cfg.Levels) == 0 {
+			return badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before creating academic groups")
+		}
+
+		tiersDisplay, tiersLower, canonicalKey, valErr := buildAcademicGroupTiers(cfg.Levels, input.Tiers)
+		if valErr != nil {
+			return valErr
+		}
+
+		tiersJSON, err := json.Marshal(tiersDisplay)
+		if err != nil {
+			return fmt.Errorf("marshal tiers: %w", err)
+		}
+		tiersLowerJSON, err := json.Marshal(tiersLower)
+		if err != nil {
+			return fmt.Errorf("marshal tiers_lower: %w", err)
+		}
+
+		for attempt := 0; attempt < 5; attempt++ {
+			anchorID, genErr := generateAnchorID()
+			if genErr != nil {
+				return genErr
+			}
+			row, insErr := qtx.CreateAcademicGroup(ctx, db.CreateAcademicGroupParams{
+				AnchorID:      anchorID,
+				CanonicalKey:  canonicalKey,
+				Tiers:         tiersJSON,
+				TiersLower:    tiersLowerJSON,
+				EffectiveFrom: pgDate(effFrom),
+				EffectiveTo:   pgOptionalDate(effTo),
+			})
+			if insErr != nil {
+				if isUniqueViolation(insErr, "academic_groups_canonical_key_key") {
+					return conflictError(ErrCodeAcademicGroupAlreadyExists, "An academic group with these tier values already exists")
+				}
+				if isUniqueViolation(insErr, "academic_groups_anchor_id_key") {
+					continue
+				}
+				return fmt.Errorf("create academic group: %w", insErr)
+			}
+
+			group, mapErr := toAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			if mapErr != nil {
+				return mapErr
+			}
+			created = group
+			return nil
+		}
+		return fmt.Errorf("failed to generate unique academic group anchor_id")
+	})
+	if err != nil {
+		return AcademicGroup{}, err
+	}
+	return created, nil
+}
+
+// ListAcademicGroups executes a role-scoped faceted prefix query over academic_groups.
+func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPrincipal, filter ListAcademicGroupsFilter) ([]AcademicGroup, error) {
+	if !isValidLifecycleFilter(filter.Lifecycle) {
+		return nil, badRequestError(ErrCodeBadRequest, "Invalid lifecycle filter")
+	}
+
+	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
+	if err != nil {
+		return nil, err
+	}
+
+	tiersContain, noneKeys, err := buildTierFilterArgs(filter.Tiers)
+	if err != nil {
+		return nil, err
+	}
+
+	var lifecycleArg *string
+	if trimmed := strings.TrimSpace(filter.Lifecycle); trimmed != "" && trimmed != LifecycleAll {
+		lifecycleArg = &trimmed
+	}
+	var searchArg *string
+	if trimmed := strings.TrimSpace(filter.Query); trimmed != "" {
+		pattern := escapeLikePattern(trimmed)
+		searchArg = &pattern
+	}
+
+	rows, err := s.queries.ListAcademicGroups(ctx, db.ListAcademicGroupsParams{
+		TiersContain: tiersContain,
+		NoneKeys:     noneKeys,
+		Lifecycle:    lifecycleArg,
+		SearchLike:   searchArg,
+		ViewerRole:   string(viewer.ActiveRole),
+		ViewerID:     pgUUID(viewer.PersonID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list academic groups: %w", err)
+	}
+
+	groups := make([]AcademicGroup, 0, len(rows))
+	for _, r := range rows {
+		g, mapErr := toAcademicGroup(cfg.Levels, r.ID, r.AnchorID, r.CanonicalKey, r.Tiers, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
+		if mapErr != nil {
+			return nil, mapErr
+		}
+		groups = append(groups, g)
+	}
+	return groups, nil
+}
+
+// GetAcademicGroupTierOptions computes live distinct tier values (plus has_none) per hierarchy level
+// filtered by all other active tier selections within the caller's role-scoped visibility.
+func (s *Service) GetAcademicGroupTierOptions(ctx context.Context, viewer auth.SessionPrincipal, filter ListAcademicGroupsFilter) ([]TierLevelOptions, error) {
+	if !isValidLifecycleFilter(filter.Lifecycle) {
+		return nil, badRequestError(ErrCodeBadRequest, "Invalid lifecycle filter")
+	}
+
+	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.Levels) == 0 {
+		return []TierLevelOptions{}, nil
+	}
+
+	var lifecycleArg *string
+	if trimmed := strings.TrimSpace(filter.Lifecycle); trimmed != "" && trimmed != LifecycleAll {
+		lifecycleArg = &trimmed
+	}
+
+	rows, err := s.queries.ListAcademicGroups(ctx, db.ListAcademicGroupsParams{
+		TiersContain: nil,
+		NoneKeys:     []string{},
+		Lifecycle:    lifecycleArg,
+		SearchLike:   nil,
+		ViewerRole:   string(viewer.ActiveRole),
+		ViewerID:     pgUUID(viewer.PersonID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list visible academic groups for tier options: %w", err)
+	}
+
+	type decodedGroup struct {
+		tiers      map[string]*string
+		tiersLower map[string]*string
+	}
+	decoded := make([]decodedGroup, 0, len(rows))
+	for _, r := range rows {
+		td, decErr := decodeTiersJSON(r.Tiers)
+		if decErr != nil {
+			return nil, decErr
+		}
+		tl, decErr := decodeTiersJSON(r.TiersLower)
+		if decErr != nil {
+			return nil, decErr
+		}
+		decoded = append(decoded, decodedGroup{tiers: td, tiersLower: tl})
+	}
+
+	normalizedFilters := normalizeFilterMap(filter.Tiers)
+
+	result := make([]TierLevelOptions, 0, len(cfg.Levels))
+	for _, lvl := range cfg.Levels {
+		distinctLower := make(map[string]string)
+		hasNone := false
+
+		for _, g := range decoded {
+			if !matchesOtherFilters(g.tiersLower, normalizedFilters, lvl.Key) {
+				continue
+			}
+			valPtr := g.tiers[lvl.Key]
+			if valPtr == nil || strings.TrimSpace(*valPtr) == "" {
+				hasNone = true
+				continue
+			}
+			val := strings.TrimSpace(*valPtr)
+			lower := strings.ToLower(val)
+			if _, exists := distinctLower[lower]; !exists {
+				distinctLower[lower] = val
+			}
+		}
+
+		values := make([]string, 0, len(distinctLower))
+		for _, displayVal := range distinctLower {
+			values = append(values, displayVal)
+		}
+		sort.Slice(values, func(i, j int) bool {
+			li, lj := strings.ToLower(values[i]), strings.ToLower(values[j])
+			if li == lj {
+				return values[i] < values[j]
+			}
+			return li < lj
+		})
+
+		result = append(result, TierLevelOptions{
+			Key:        lvl.Key,
+			Label:      lvl.Label,
+			Position:   lvl.Position,
+			IsRequired: lvl.IsRequired,
+			HasNone:    hasNone,
+			Values:     values,
+		})
+	}
+	return result, nil
+}
+
+// GetAcademicGroupBySlug resolves an AcademicGroup by trailing 8-char anchor_id (or UUID fallback)
+// and enforces role-scoped visibility (403 for unallocated GUEST_INSTRUCTOR or non-member STUDENT).
+func (s *Service) GetAcademicGroupBySlug(ctx context.Context, viewer auth.SessionPrincipal, slug string) (AcademicGroupDetail, error) {
+	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
+	if err != nil {
+		return AcademicGroupDetail{}, err
+	}
+
+	group, err := s.resolveAcademicGroup(ctx, s.queries, cfg.Levels, slug)
+	if err != nil {
+		return AcademicGroupDetail{}, err
+	}
+
+	if err := ensureAcademicGroupVisible(ctx, s.queries, group.ID, viewer); err != nil {
+		return AcademicGroupDetail{}, err
+	}
+
+	instRows, err := s.queries.ListAcademicGroupAllocatedInstructors(ctx, pgUUID(group.ID))
+	if err != nil {
+		return AcademicGroupDetail{}, fmt.Errorf("list academic group instructors: %w", err)
+	}
+	instructors := make([]AllocatedInstructor, 0, len(instRows))
+	for _, r := range instRows {
+		id, idErr := uuidFromPG(r.ID)
+		if idErr != nil {
+			return AcademicGroupDetail{}, fmt.Errorf("decode instructor id: %w", idErr)
+		}
+		instructors = append(instructors, AllocatedInstructor{
+			ID:          id,
+			Name:        r.Name,
+			Email:       r.Email,
+			EmployeeID:  r.EmployeeID,
+			AllocatedAt: r.AllocatedAt.Time.UTC(),
+		})
+	}
+
+	subjRows, err := s.queries.ListAcademicGroupSubjects(ctx, pgUUID(group.ID))
+	if err != nil {
+		return AcademicGroupDetail{}, fmt.Errorf("list academic group subjects: %w", err)
+	}
+	subjects := make([]GroupSubjectSummary, 0, len(subjRows))
+	for _, r := range subjRows {
+		id, idErr := uuidFromPG(r.ID)
+		if idErr != nil {
+			return AcademicGroupDetail{}, fmt.Errorf("decode subject id: %w", idErr)
+		}
+		subjects = append(subjects, GroupSubjectSummary{
+			ID:          id,
+			SubjectCode: r.SubjectCode,
+			Name:        r.Name,
+			MappedAt:    r.MappedAt.Time.UTC(),
+		})
+	}
+
+	return AcademicGroupDetail{
+		AcademicGroup: group,
+		Instructors:   instructors,
+		Subjects:      subjects,
+	}, nil
+}
+
+// BulkCloseAcademicGroups sets effective_to across OPEN academic_groups in explicit groupIDs.
+func (s *Service) BulkCloseAcademicGroups(ctx context.Context, groupIDs []uuid.UUID, effectiveTo time.Time) (BulkCloseResult, error) {
+	uniqueIDs := deduplicateUUIDs(groupIDs)
+	if len(uniqueIDs) == 0 {
+		return BulkCloseResult{}, badRequestError(ErrCodeBadRequest, "At least one academic_group_id is required")
+	}
+	effTo := normalizeDate(effectiveTo)
+
+	var result BulkCloseResult
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		locked, err := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(uniqueIDs))
+		if err != nil {
+			return fmt.Errorf("lock academic groups: %w", err)
+		}
+		if len(locked) != len(uniqueIDs) {
+			return notFoundError("One or more academic groups were not found")
+		}
+
+		byID := make(map[uuid.UUID]db.LockAcademicGroupsByIDsRow, len(locked))
+		for _, row := range locked {
+			id, idErr := uuidFromPG(row.ID)
+			if idErr != nil {
+				return fmt.Errorf("decode locked group id: %w", idErr)
+			}
+			byID[id] = row
+		}
+
+		skipped := make([]uuid.UUID, 0)
+		updated := 0
+		for _, gid := range uniqueIDs {
+			row := byID[gid]
+			if row.LifecycleState != LifecycleOpen {
+				skipped = append(skipped, gid)
+				continue
+			}
+			effFrom := normalizeDate(row.EffectiveFrom.Time)
+			if effTo.Before(effFrom) {
+				return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be before group effective_from")
+			}
+			if updErr := qtx.UpdateAcademicGroupEffectiveTo(ctx, db.UpdateAcademicGroupEffectiveToParams{
+				ID:          pgUUID(gid),
+				EffectiveTo: pgDate(effTo),
+			}); updErr != nil {
+				return fmt.Errorf("close academic group %s: %w", gid, updErr)
+			}
+			updated++
+		}
+		result = BulkCloseResult{
+			UpdatedCount: updated,
+			SkippedIDs:   skipped,
+		}
+		return nil
+	})
+	if err != nil {
+		return BulkCloseResult{}, err
+	}
+	return result, nil
+}
+
+// BulkAssignInstructors allocates ACTIVE GUEST_INSTRUCTOR persons across explicit academic_group_ids.
+func (s *Service) BulkAssignInstructors(ctx context.Context, groupIDs, instructorIDs []uuid.UUID) (int, error) {
+	uniqueGroups := deduplicateUUIDs(groupIDs)
+	uniqueInstructors := deduplicateUUIDs(instructorIDs)
+	if len(uniqueGroups) == 0 {
+		return 0, badRequestError(ErrCodeBadRequest, "At least one academic_group_id is required")
+	}
+	if len(uniqueInstructors) == 0 {
+		return 0, badRequestError(ErrCodeBadRequest, "At least one instructor_id is required")
+	}
+
+	assignedCount := 0
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		locked, err := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(uniqueGroups))
+		if err != nil {
+			return fmt.Errorf("lock academic groups: %w", err)
+		}
+		if len(locked) != len(uniqueGroups) {
+			return notFoundError("One or more academic groups were not found")
+		}
+
+		for _, instID := range uniqueInstructors {
+			if valErr := validatePersonHasActiveRole(ctx, qtx, instID, auth.RoleGuestInstructor); valErr != nil {
+				return valErr
+			}
+		}
+
+		for _, gid := range uniqueGroups {
+			for _, instID := range uniqueInstructors {
+				if upErr := qtx.UpsertAcademicGroupInstructorAllocation(ctx, db.UpsertAcademicGroupInstructorAllocationParams{
+					AcademicGroupID: pgUUID(gid),
+					InstructorID:    pgUUID(instID),
+				}); upErr != nil {
+					return fmt.Errorf("allocate instructor %s to group %s: %w", instID, gid, upErr)
+				}
+				assignedCount++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return assignedCount, nil
+}
+
+// RevokeAcademicGroupInstructor revokes an instructor's active allocation on the academic group.
+func (s *Service) RevokeAcademicGroupInstructor(ctx context.Context, slug string, instructorID uuid.UUID) error {
+	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
+	if err != nil {
+		return err
+	}
+	group, err := s.resolveAcademicGroup(ctx, s.queries, cfg.Levels, slug)
+	if err != nil {
+		return err
+	}
+	if err := s.queries.RevokeAcademicGroupInstructorAllocation(ctx, db.RevokeAcademicGroupInstructorAllocationParams{
+		AcademicGroupID: pgUUID(group.ID),
+		InstructorID:    pgUUID(instructorID),
+	}); err != nil {
+		return fmt.Errorf("revoke academic group instructor: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) resolveAcademicGroup(ctx context.Context, q *db.Queries, levels []HierarchyLevel, slug string) (AcademicGroup, error) {
+	if anchor, ok := extractTrailingAnchorID(slug); ok {
+		row, err := q.GetAcademicGroupByAnchorID(ctx, anchor)
+		if err == nil {
+			return toAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return AcademicGroup{}, fmt.Errorf("lookup academic group by anchor: %w", err)
+		}
+	}
+
+	if uid, parseErr := uuid.Parse(strings.TrimSpace(slug)); parseErr == nil {
+		row, err := q.GetAcademicGroupByID(ctx, pgUUID(uid))
+		if err == nil {
+			return toAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return AcademicGroup{}, fmt.Errorf("lookup academic group by id: %w", err)
+		}
+	}
+
+	return AcademicGroup{}, notFoundError("Academic group not found")
+}
+
+func ensureAcademicGroupVisible(ctx context.Context, q *db.Queries, groupID uuid.UUID, viewer auth.SessionPrincipal) error {
+	switch viewer.ActiveRole {
+	case auth.RoleAdmin, auth.RoleManagement, auth.RoleFaculty:
+		return nil
+	case auth.RoleGuestInstructor:
+		ok, err := q.HasActiveAcademicInstructorAllocation(ctx, db.HasActiveAcademicInstructorAllocationParams{
+			AcademicGroupID: pgUUID(groupID),
+			InstructorID:    pgUUID(viewer.PersonID),
+		})
+		if err != nil {
+			return fmt.Errorf("check academic group allocation: %w", err)
+		}
+		if !ok {
+			return forbiddenError("Instructor is not allocated to this academic group")
+		}
+		return nil
+	case auth.RoleStudent:
+		ok, err := q.HasAnyAcademicGroupMembership(ctx, db.HasAnyAcademicGroupMembershipParams{
+			AcademicGroupID: pgUUID(groupID),
+			StudentID:       pgUUID(viewer.PersonID),
+		})
+		if err != nil {
+			return fmt.Errorf("check academic group membership: %w", err)
+		}
+		if !ok {
+			return forbiddenError("Student is not a member of this academic group")
+		}
+		return nil
+	default:
+		return forbiddenError("Insufficient permissions")
+	}
+}
+
+func buildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (map[string]*string, map[string]*string, string, error) {
+	known := make(map[string]struct{}, len(levels))
+	normalizedIn := make(map[string]*string, len(raw))
+	for _, lvl := range levels {
+		known[lvl.Key] = struct{}{}
+	}
+	for k, v := range raw {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if _, ok := known[lk]; !ok {
+			return nil, nil, "", badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q", k))
+		}
+		normalizedIn[lk] = v
+	}
+
+	tiersDisplay := make(map[string]*string, len(levels))
+	tiersLower := make(map[string]*string, len(levels))
+	segments := make([]string, 0, len(levels))
+
+	for _, lvl := range levels {
+		trimmed := trimOptionalString(normalizedIn[lvl.Key])
+		if trimmed == nil {
+			if lvl.IsRequired {
+				return nil, nil, "", badRequestError(ErrCodeRequiredTierMissing, fmt.Sprintf("Required tier %q is missing", lvl.Key))
+			}
+			tiersDisplay[lvl.Key] = nil
+			tiersLower[lvl.Key] = nil
+			segments = append(segments, lvl.Key+"=")
+			continue
+		}
+		lower := strings.ToLower(*trimmed)
+		tiersDisplay[lvl.Key] = trimmed
+		tiersLower[lvl.Key] = &lower
+		segments = append(segments, encodeCanonicalSegment(lvl.Key, lower))
+	}
+
+	return tiersDisplay, tiersLower, strings.Join(segments, "|"), nil
+}
+
+func normalizeFilterMap(raw map[string]string) map[string]string {
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		tv := strings.TrimSpace(v)
+		if lk == "" || tv == "" {
+			continue
+		}
+		if strings.EqualFold(tv, NoneTierSentinel) || strings.EqualFold(tv, "(none)") {
+			out[lk] = NoneTierSentinel
+		} else {
+			out[lk] = strings.ToLower(tv)
+		}
+	}
+	return out
+}
+
+func buildTierFilterArgs(raw map[string]string) ([]byte, []string, error) {
+	norm := normalizeFilterMap(raw)
+	contain := make(map[string]string)
+	noneKeys := make([]string, 0)
+	for k, v := range norm {
+		if v == NoneTierSentinel {
+			noneKeys = append(noneKeys, k)
+		} else {
+			contain[k] = v
+		}
+	}
+	sort.Strings(noneKeys)
+
+	var containBytes []byte
+	if len(contain) > 0 {
+		rawBytes, err := json.Marshal(contain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal tier filter: %w", err)
+		}
+		containBytes = rawBytes
+	}
+	return containBytes, noneKeys, nil
+}
+
+func matchesOtherFilters(tiersLower map[string]*string, filters map[string]string, excludeKey string) bool {
+	for k, want := range filters {
+		if k == excludeKey {
+			continue
+		}
+		got := tiersLower[k]
+		if want == NoneTierSentinel {
+			if got != nil && strings.TrimSpace(*got) != "" {
+				return false
+			}
+			continue
+		}
+		if got == nil || *got != want {
+			return false
+		}
+	}
+	return true
+}
+
+func toAcademicGroup(
+	levels []HierarchyLevel,
+	pgID pgtype.UUID,
+	anchorID, canonicalKey string,
+	rawTiers []byte,
+	effFrom, effTo pgtype.Date,
+	lifecycleState string,
+	createdAt, updatedAt pgtype.Timestamptz,
+) (AcademicGroup, error) {
+	id, err := uuidFromPG(pgID)
+	if err != nil {
+		return AcademicGroup{}, fmt.Errorf("decode academic group id: %w", err)
+	}
+	tiers, err := decodeTiersJSON(rawTiers)
+	if err != nil {
+		return AcademicGroup{}, err
+	}
+	label := FormatGroupLabel(levels, tiers)
+	if label == "" {
+		label = canonicalKey
+	}
+	return AcademicGroup{
+		ID:             id,
+		AnchorID:       anchorID,
+		Slug:           FormatGroupSlug(levels, tiers, anchorID),
+		Label:          label,
+		CanonicalKey:   canonicalKey,
+		Tiers:          tiers,
+		EffectiveFrom:  normalizeDate(effFrom.Time),
+		EffectiveTo:    dateFromPG(effTo),
+		LifecycleState: lifecycleState,
+		CreatedAt:      createdAt.Time.UTC(),
+		UpdatedAt:      updatedAt.Time.UTC(),
+	}, nil
+}
