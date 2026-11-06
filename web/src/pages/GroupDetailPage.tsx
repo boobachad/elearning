@@ -1,0 +1,1150 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Plus, UserPlus, X } from "lucide-react";
+import { type FormEvent, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import {
+  type AcademicGroup,
+  type AcademicGroupDetail,
+  type AcademicGroupRosterResponse,
+  ApiRequestError,
+  apiClient,
+  type GroupLifecycleState,
+  type PersonSummary,
+  type RosterMember,
+  toApiRequestError,
+} from "../api/client";
+import { useAuth } from "../auth/AuthProvider";
+import { canManageAcademic } from "../auth/roles";
+import { AlertBanner } from "../components/AlertBanner";
+import { Combobox, type ComboboxOption } from "../components/Combobox";
+
+type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
+type PlacementModalState =
+  | { kind: "place" }
+  | { kind: "progression"; member: RosterMember }
+  | { kind: "correction"; member: RosterMember }
+  | { kind: "conclude"; member: RosterMember };
+
+const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
+  OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
+  NOT_STARTED:
+    "border-status-amber-border bg-status-amber-soft text-status-amber-text",
+  CLOSED:
+    "border-status-slate-border bg-status-slate-soft text-status-slate-text",
+};
+
+function modalDialogRef(dialog: HTMLDialogElement | null) {
+  if (!dialog) {
+    return;
+  }
+  if (!dialog.open) {
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+  return () => {
+    if (dialog.open) {
+      if (typeof dialog.close === "function") {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+      }
+    }
+  };
+}
+
+function nowDateTimeLocal(): string {
+  const now = new Date();
+  const offsetMs = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+function toIsoDateTime(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toISOString();
+}
+
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) {
+    return "—";
+  }
+  return iso.slice(0, 10);
+}
+
+function PlacementDialog({
+  state,
+  group,
+  onClose,
+  onSuccess,
+}: {
+  state: PlacementModalState;
+  group: AcademicGroupDetail;
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+}) {
+  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const [targetGroupId, setTargetGroupId] = useState("");
+  const [effectiveAt, setEffectiveAt] = useState(nowDateTimeLocal);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const needsStudentPicker = state.kind === "place";
+  const needsTargetGroup =
+    state.kind === "progression" || state.kind === "correction";
+  const needsDateTime =
+    state.kind === "place" ||
+    state.kind === "progression" ||
+    state.kind === "conclude";
+
+  const studentsQuery = useQuery({
+    queryKey: ["people", "students-for-placement"],
+    enabled: needsStudentPicker,
+    queryFn: async (): Promise<PersonSummary[]> => {
+      const res = await apiClient.GET("/api/v1/people", {
+        params: { query: { status: "ACTIVE" } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load students.",
+        );
+      }
+      return res.data.items.filter((p) => p.roles.includes("STUDENT"));
+    },
+    retry: false,
+  });
+
+  const openGroupsQuery = useQuery({
+    queryKey: ["academic-groups", "open-targets"],
+    enabled: needsTargetGroup,
+    queryFn: async (): Promise<AcademicGroup[]> => {
+      const res = await apiClient.GET("/api/v1/academic-groups", {
+        params: { query: { lifecycle: "OPEN" } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load OPEN academic groups.",
+        );
+      }
+      return res.data.items.filter((g) => g.id !== group.id);
+    },
+    retry: false,
+  });
+
+  const studentOptions = useMemo<ComboboxOption[]>(() => {
+    return (studentsQuery.data ?? []).map((s) => ({
+      value: s.id,
+      label: s.name,
+      hint: s.enrollment_number ?? s.email,
+    }));
+  }, [studentsQuery.data]);
+
+  const targetGroupOptions = useMemo<ComboboxOption[]>(() => {
+    return (openGroupsQuery.data ?? []).map((g) => ({
+      value: g.id,
+      label: g.label,
+      hint: g.anchor_id,
+    }));
+  }, [openGroupsQuery.data]);
+
+  const title =
+    state.kind === "place"
+      ? `Place student in ${group.label}`
+      : state.kind === "progression"
+        ? `Progression for ${state.member.name}`
+        : state.kind === "correction"
+          ? `Correct placement for ${state.member.name}`
+          : `Conclude placement for ${state.member.name}`;
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (needsDateTime && !effectiveAt.trim()) {
+      setErrorMessage("Effective date and time is required.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (state.kind === "place") {
+        if (!selectedStudentId) {
+          setErrorMessage("Select a student.");
+          setSubmitting(false);
+          return;
+        }
+        const res = await apiClient.POST("/api/v1/academic-groups/placements", {
+          body: {
+            student_id: selectedStudentId,
+            academic_group_id: group.id,
+            started_at: toIsoDateTime(effectiveAt),
+          },
+        });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to place student.",
+          );
+        }
+        toast.success("Student placed in cohort.");
+      } else if (state.kind === "progression") {
+        if (!targetGroupId) {
+          setErrorMessage("Select a target OPEN academic group.");
+          setSubmitting(false);
+          return;
+        }
+        const res = await apiClient.POST(
+          "/api/v1/academic-groups/placements/transition",
+          {
+            body: {
+              student_id: state.member.student_id,
+              target_academic_group_id: targetGroupId,
+              effective_at: toIsoDateTime(effectiveAt),
+            },
+          },
+        );
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to run progression.",
+          );
+        }
+        toast.success(`Progressed ${state.member.name}.`);
+      } else if (state.kind === "correction") {
+        if (!targetGroupId) {
+          setErrorMessage("Select a target OPEN academic group.");
+          setSubmitting(false);
+          return;
+        }
+        const res = await apiClient.POST(
+          "/api/v1/academic-groups/placements/correction",
+          {
+            body: {
+              student_id: state.member.student_id,
+              target_academic_group_id: targetGroupId,
+            },
+          },
+        );
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to correct placement.",
+          );
+        }
+        toast.success(`Corrected placement for ${state.member.name}.`);
+      } else {
+        const res = await apiClient.POST(
+          "/api/v1/academic-groups/placements/conclude",
+          {
+            body: {
+              student_id: state.member.student_id,
+              effective_at: toIsoDateTime(effectiveAt),
+            },
+          },
+        );
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to conclude placement.",
+          );
+        }
+        toast.success(`Concluded placement for ${state.member.name}.`);
+      }
+
+      await onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to update student placement.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      aria-labelledby="placement-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+          <h2
+            id="placement-dialog-title"
+            className="text-lg font-semibold text-ink-strong"
+          >
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {state.kind === "correction" ? (
+          <AlertBanner
+            variant="info"
+            message={`Reassigns the current placement in place while keeping started_at (${formatDate(state.member.started_at)}).`}
+          />
+        ) : null}
+
+        {state.kind === "conclude" ? (
+          <AlertBanner
+            variant="warning"
+            message="Closes the current placement without opening a new academic group (graduation or exit)."
+          />
+        ) : null}
+
+        {errorMessage ? (
+          <AlertBanner variant="error" message={errorMessage} />
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          {needsStudentPicker ? (
+            <Combobox
+              id="placement-student-select"
+              label="Student"
+              value={selectedStudentId}
+              options={studentOptions}
+              onChange={setSelectedStudentId}
+              placeholder="Search student name or enrollment ID"
+              required={true}
+            />
+          ) : null}
+
+          {needsTargetGroup ? (
+            <Combobox
+              id="placement-target-group"
+              label="Target academic group"
+              value={targetGroupId}
+              options={targetGroupOptions}
+              onChange={setTargetGroupId}
+              placeholder="Select OPEN target group"
+              required={true}
+            />
+          ) : null}
+
+          {needsDateTime ? (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="placement-effective-at"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                {state.kind === "place"
+                  ? "Placement start date and time"
+                  : "Effective date and time"}
+              </label>
+              <input
+                id="placement-effective-at"
+                type="datetime-local"
+                required
+                value={effectiveAt}
+                onChange={(event) => setEffectiveAt(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+              />
+              <p className="text-xs text-ink-muted">
+                Must not overlap earlier placement intervals for this student.
+              </p>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className={`inline-flex h-10 items-center justify-center rounded-sm px-4 text-sm font-medium text-surface disabled:opacity-60 ${
+                state.kind === "conclude"
+                  ? "bg-status-red-text hover:opacity-90"
+                  : "bg-primary hover:bg-primary-hover"
+              }`}
+            >
+              {state.kind === "place"
+                ? "Place student"
+                : state.kind === "progression"
+                  ? "Run progression"
+                  : state.kind === "correction"
+                    ? "Apply correction"
+                    : "Conclude placement"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+function AssignGuestInstructorDialog({
+  group,
+  existingIds,
+  onClose,
+  onSuccess,
+}: {
+  group: AcademicGroupDetail;
+  existingIds: ReadonlySet<string>;
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const instructorsQuery = useQuery({
+    queryKey: ["people", "guest-instructors-for-group", group.id],
+    queryFn: async (): Promise<PersonSummary[]> => {
+      const res = await apiClient.GET("/api/v1/people", {
+        params: { query: { status: "ACTIVE" } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load guest instructors.",
+        );
+      }
+      return res.data.items.filter(
+        (p) => p.roles.includes("GUEST_INSTRUCTOR") && !existingIds.has(p.id),
+      );
+    },
+    retry: false,
+  });
+
+  const options = useMemo<ComboboxOption[]>(() => {
+    return (instructorsQuery.data ?? []).map((p) => ({
+      value: p.id,
+      label: `${p.name} (${p.email})`,
+      hint: p.employee_id ?? undefined,
+    }));
+  }, [instructorsQuery.data]);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+    if (!selectedId) {
+      setErrorMessage("Select a guest instructor.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/academic-groups/bulk-assign-instructors",
+        {
+          body: {
+            academic_group_ids: [group.id],
+            instructor_ids: [selectedId],
+          },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to assign guest instructor.",
+        );
+      }
+      toast.success("Guest instructor assigned.");
+      await onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to assign guest instructor.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      aria-labelledby="assign-instructor-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+          <h2
+            id="assign-instructor-title"
+            className="text-lg font-semibold text-ink-strong"
+          >
+            Assign guest instructor
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {errorMessage ? (
+          <AlertBanner variant="error" message={errorMessage} />
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <Combobox
+            id="group-guest-instructor-select"
+            label="Guest instructor"
+            value={selectedId}
+            options={options}
+            onChange={setSelectedId}
+            placeholder="Search guest instructor"
+            required={true}
+          />
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+            >
+              Assign instructor
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+/** Academic group detail page with canonical link, Sessions, Subjects, Roster, and Instructors tabs. */
+export function GroupDetailPage() {
+  const { slug = "" } = useParams<{ slug: string }>();
+  const { person } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [activeTab, setActiveTab] = useState<GroupTab>("sessions");
+  const [placementModal, setPlacementModal] =
+    useState<PlacementModalState | null>(null);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+
+  const canManage = person ? canManageAcademic(person.active_role) : false;
+
+  const detailQuery = useQuery({
+    queryKey: ["academic-group", slug],
+    enabled: Boolean(slug),
+    queryFn: async (): Promise<AcademicGroupDetail> => {
+      const res = await apiClient.GET("/api/v1/academic-groups/{slug}", {
+        params: { path: { slug } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load academic group.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const rosterQuery = useQuery({
+    queryKey: ["academic-group", slug, "roster"],
+    enabled: Boolean(slug),
+    queryFn: async (): Promise<AcademicGroupRosterResponse> => {
+      const res = await apiClient.GET("/api/v1/academic-groups/{slug}/roster", {
+        params: { path: { slug } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load academic group roster.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const refreshGroup = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["academic-group", slug] }),
+      queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
+    ]);
+  };
+
+  const handleCopyCanonicalLink = async (groupSlug: string) => {
+    const canonicalUrl = `${window.location.origin}/groups/${groupSlug}`;
+    try {
+      if (
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === "function"
+      ) {
+        await navigator.clipboard.writeText(canonicalUrl);
+      }
+      toast.success("Canonical link copied.");
+    } catch {
+      toast.error("Unable to copy link.");
+    }
+  };
+
+  const handleRevokeInstructor = async (instructorId: string, name: string) => {
+    setRevokingId(instructorId);
+    setActionError(null);
+    try {
+      const res = await apiClient.DELETE(
+        "/api/v1/academic-groups/{slug}/instructors/{instructorId}",
+        {
+          params: { path: { slug, instructorId } },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to revoke instructor.",
+        );
+      }
+      toast.success(`Revoked ${name}.`);
+      await refreshGroup();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to revoke instructor.",
+      );
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  if (detailQuery.isPending) {
+    return (
+      <div className="space-y-4" aria-busy="true">
+        <div className="h-8 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
+        <div className="h-40 w-full rounded-md bg-surface-muted animate-pulse" />
+      </div>
+    );
+  }
+
+  if (detailQuery.error || !detailQuery.data) {
+    return (
+      <AlertBanner
+        variant="error"
+        title="Academic group unavailable"
+        message={
+          detailQuery.error instanceof ApiRequestError
+            ? detailQuery.error.message
+            : "Unable to load academic group."
+        }
+        action={
+          <Link
+            to="/groups"
+            className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+          >
+            Back to Academic Groups
+          </Link>
+        }
+      />
+    );
+  }
+
+  const group = detailQuery.data;
+  const members = rosterQuery.data?.members ?? [];
+  const allocatedIds = new Set(group.instructors.map((inst) => inst.id));
+
+  const tabs: Array<{ id: GroupTab; label: string; count?: number }> = [
+    { id: "sessions", label: "Sessions" },
+    { id: "subjects", label: "Subjects", count: group.subjects.length },
+    { id: "roster", label: "Roster", count: members.length },
+    {
+      id: "instructors",
+      label: "Instructors",
+      count: group.instructors.length,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <header className="space-y-3 border-b border-border-hairline pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
+              {group.label}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2.5 text-sm">
+              <span
+                className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[group.lifecycle_state]}`}
+              >
+                {group.lifecycle_state}
+              </span>
+              <span className="tabular-nums text-ink-muted">
+                {group.effective_from} – {group.effective_to ?? "Ongoing"}
+              </span>
+              <span className="font-mono text-xs text-ink-muted">
+                {group.anchor_id}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              void handleCopyCanonicalLink(group.slug);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            <span>Copy link</span>
+          </button>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Academic group sections"
+          className="flex flex-wrap gap-1 border-t border-border-hairline pt-3"
+        >
+          {tabs.map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`tab-${tab.id}`}
+                aria-selected={selected}
+                aria-controls={`panel-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex h-9 items-center gap-2 rounded-sm px-3 text-sm font-medium transition-colors duration-150 ${
+                  selected
+                    ? "bg-primary text-surface"
+                    : "text-ink-strong hover:bg-surface-muted"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === "number" ? (
+                  <span
+                    className={`rounded-xs px-1.5 py-0.5 text-xs tabular-nums ${
+                      selected
+                        ? "bg-surface/20 text-surface"
+                        : "bg-surface-muted text-ink-muted"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {actionError ? (
+        <AlertBanner variant="error" message={actionError} />
+      ) : null}
+
+      {activeTab === "sessions" ? (
+        <section
+          role="tabpanel"
+          id="panel-sessions"
+          aria-labelledby="tab-sessions"
+          className="space-y-4"
+        >
+          <div className="rounded-md border border-border-hairline bg-surface p-5 space-y-2">
+            <h2 className="text-base font-semibold text-ink-strong">
+              Teaching sessions
+            </h2>
+            <p className="text-sm text-ink-muted">
+              No teaching sessions recorded for this cohort.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-border-hairline bg-surface p-5 space-y-3">
+            <h2 className="text-base font-semibold text-ink-strong">
+              Cohort tiers
+            </h2>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {Object.entries(group.tiers).map(([key, value]) => (
+                <div
+                  key={key}
+                  className="rounded-sm border border-border-hairline bg-canvas px-3 py-2"
+                >
+                  <dt className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+                    {key}
+                  </dt>
+                  <dd className="mt-0.5 text-sm font-medium text-ink-strong">
+                    {value ?? "(None)"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "subjects" ? (
+        <section
+          role="tabpanel"
+          id="panel-subjects"
+          aria-labelledby="tab-subjects"
+          className="rounded-md border border-border-hairline bg-surface"
+        >
+          {group.subjects.length === 0 ? (
+            <p className="p-6 text-sm text-ink-muted">
+              No subjects mapped to this cohort.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-4 py-3">
+                      Code
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Subject
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Mapped on
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {group.subjects.map((subject) => (
+                    <tr key={subject.id} className="hover:bg-canvas">
+                      <td className="px-4 py-3 font-mono text-xs font-medium text-ink-strong">
+                        <Link
+                          to={`/groups/${group.slug}/subjects/${encodeURIComponent(subject.subject_code)}`}
+                          className="text-primary hover:underline"
+                        >
+                          {subject.subject_code}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-ink-strong">
+                        <Link
+                          to={`/groups/${group.slug}/subjects/${encodeURIComponent(subject.subject_code)}`}
+                          className="hover:text-primary hover:underline"
+                        >
+                          {subject.name}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-ink-muted">
+                        {formatDate(subject.mapped_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "roster" ? (
+        <section
+          role="tabpanel"
+          id="panel-roster"
+          aria-labelledby="tab-roster"
+          className="rounded-md border border-border-hairline bg-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+            <h2 className="text-base font-semibold text-ink-strong">
+              Student placements
+            </h2>
+
+            {canManage ? (
+              <button
+                type="button"
+                disabled={group.lifecycle_state !== "OPEN"}
+                onClick={() => setPlacementModal({ kind: "place" })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Place student</span>
+              </button>
+            ) : null}
+          </div>
+
+          {rosterQuery.isPending ? (
+            <p className="p-6 text-sm text-ink-muted">Loading roster...</p>
+          ) : rosterQuery.error ? (
+            <div className="p-4">
+              <AlertBanner
+                variant="error"
+                message={
+                  rosterQuery.error instanceof ApiRequestError
+                    ? rosterQuery.error.message
+                    : "Unable to load roster."
+                }
+              />
+            </div>
+          ) : members.length === 0 ? (
+            <p className="p-6 text-sm text-ink-muted">
+              No student placements recorded in this group.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-4 py-3">
+                      Student
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Enrollment ID
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Started
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Ended
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Status
+                    </th>
+                    {canManage ? (
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Actions
+                      </th>
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {members.map((member) => (
+                    <tr key={member.membership_id} className="hover:bg-canvas">
+                      <td className="px-4 py-3">
+                        <Link
+                          to={`/persons/${member.student_id}`}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          {member.name}
+                        </Link>
+                        <p className="text-xs text-ink-muted">{member.email}</p>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-ink-strong">
+                        {member.enrollment_number}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-ink-body">
+                        {formatDate(member.started_at)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-ink-muted">
+                        {formatDate(member.ended_at)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${
+                            member.is_active
+                              ? "border-status-green-border bg-status-green-soft text-status-green-text"
+                              : "border-status-slate-border bg-status-slate-soft text-status-slate-text"
+                          }`}
+                        >
+                          {member.is_active ? "Current" : "Historical"}
+                        </span>
+                      </td>
+                      {canManage ? (
+                        <td className="px-4 py-3 text-right">
+                          {member.is_active ? (
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlacementModal({
+                                    kind: "progression",
+                                    member,
+                                  })
+                                }
+                                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                              >
+                                Progression
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlacementModal({
+                                    kind: "correction",
+                                    member,
+                                  })
+                                }
+                                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                              >
+                                Correction
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlacementModal({
+                                    kind: "conclude",
+                                    member,
+                                  })
+                                }
+                                className="inline-flex h-8 items-center rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft"
+                              >
+                                Conclude
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-ink-muted">—</span>
+                          )}
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "instructors" ? (
+        <section
+          role="tabpanel"
+          id="panel-instructors"
+          aria-labelledby="tab-instructors"
+          className="rounded-md border border-border-hairline bg-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+            <h2 className="text-base font-semibold text-ink-strong">
+              Allocated guest instructors
+            </h2>
+
+            {canManage ? (
+              <button
+                type="button"
+                onClick={() => setAssignModalOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                <span>Assign guest instructor</span>
+              </button>
+            ) : null}
+          </div>
+
+          {group.instructors.length === 0 ? (
+            <p className="p-6 text-sm text-ink-muted">
+              No guest instructors explicitly allocated to this cohort.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-4 py-3">
+                      Instructor
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Employee ID
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Allocated on
+                    </th>
+                    {canManage ? (
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Actions
+                      </th>
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {group.instructors.map((inst) => (
+                    <tr key={inst.id} className="hover:bg-canvas">
+                      <td className="px-4 py-3">
+                        <Link
+                          to={`/persons/${inst.id}`}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          {inst.name}
+                        </Link>
+                        <p className="text-xs text-ink-muted">{inst.email}</p>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-ink-strong">
+                        {inst.employee_id ?? "—"}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-ink-muted">
+                        {formatDate(inst.allocated_at)}
+                      </td>
+                      {canManage ? (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={revokingId === inst.id}
+                            aria-label={`Revoke ${inst.name}`}
+                            onClick={() => {
+                              void handleRevokeInstructor(inst.id, inst.name);
+                            }}
+                            className="inline-flex h-8 items-center rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
+                          >
+                            Revoke
+                          </button>
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {placementModal ? (
+        <PlacementDialog
+          state={placementModal}
+          group={group}
+          onClose={() => setPlacementModal(null)}
+          onSuccess={refreshGroup}
+        />
+      ) : null}
+
+      {assignModalOpen ? (
+        <AssignGuestInstructorDialog
+          group={group}
+          existingIds={allocatedIds}
+          onClose={() => setAssignModalOpen(false)}
+          onSuccess={refreshGroup}
+        />
+      ) : null}
+    </div>
+  );
+}

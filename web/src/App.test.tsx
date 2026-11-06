@@ -644,4 +644,76 @@ describe("App shell, routing, role switching, and password settings", () => {
       expect(screen.getByText("Session revoked")).toBeInTheDocument();
     });
   });
+
+  it("renders Slice 2 role-filtered Sidebar links and redirects GUEST_INSTRUCTOR away from /subjects", async () => {
+    const student = makeCurrentPerson({
+      roles: ["STUDENT", "GUEST_INSTRUCTOR"],
+      active_role: "STUDENT",
+    });
+
+    let activePerson = student;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(activePerson);
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({ locked: false, levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [] });
+      }
+      if (
+        url.pathname === "/api/v1/auth/switch-context" &&
+        req.method === "POST"
+      ) {
+        activePerson = makeCurrentPerson({
+          ...student,
+          active_role: "GUEST_INSTRUCTOR",
+        });
+        return jsonResponse(activePerson);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/subjects"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Subjects" }),
+      ).toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Primary navigation",
+    });
+    expect(sidebar).toHaveTextContent("Academic Cohort");
+    expect(sidebar).toHaveTextContent("Subjects");
+    expect(sidebar).toHaveTextContent("Special Groups");
+
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "GUEST_INSTRUCTOR" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Academic groups" }),
+      ).toBeInTheDocument();
+    });
+    expect(sidebar).toHaveTextContent("Academic Groups");
+    expect(sidebar).not.toHaveTextContent("Subjects");
+  });
 });

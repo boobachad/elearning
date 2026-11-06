@@ -10,16 +10,21 @@ import {
 } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
-import { canManagePeople } from "./auth/roles";
+import { canManagePeople, canViewSubjects } from "./auth/roles";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import "./index.css";
+import { GroupDetailPage } from "./pages/GroupDetailPage";
+import { GroupSubjectPage } from "./pages/GroupSubjectPage";
+import { GroupsPage } from "./pages/GroupsPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { ManagePeoplePage } from "./pages/ManagePeoplePage";
 import { PeopleDirectoryPage } from "./pages/PeopleDirectoryPage";
 import { PersonDashboardPage } from "./pages/PersonDashboardPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SpecialGroupsPage } from "./pages/SpecialGroupsPage";
+import { SubjectsPage } from "./pages/SubjectsPage";
 
 function LoadingScreen() {
   return (
@@ -52,6 +57,14 @@ function RequireManagementRole() {
   const { person } = useAuth();
   if (!person || !canManagePeople(person.active_role)) {
     return <Navigate to="/" replace />;
+  }
+  return <Outlet />;
+}
+
+function RequireSubjectsRole() {
+  const { person } = useAuth();
+  if (!person || !canViewSubjects(person.active_role)) {
+    return <Navigate to="/groups" replace />;
   }
   return <Outlet />;
 }
@@ -115,6 +128,20 @@ export function AppShell() {
           <Route element={<RequireAuth />}>
             <Route element={<AuthenticatedLayout />}>
               <Route path="/" element={<HomePage />} />
+              <Route path="/groups" element={<GroupsPage />} />
+              <Route path="/groups/:slug" element={<GroupDetailPage />} />
+              <Route
+                path="/groups/:slug/subjects/:code"
+                element={<GroupSubjectPage />}
+              />
+              <Route path="/special-groups" element={<SpecialGroupsPage />} />
+              <Route
+                path="/special-groups/:slug"
+                element={<SpecialGroupsPage />}
+              />
+              <Route element={<RequireSubjectsRole />}>
+                <Route path="/subjects" element={<SubjectsPage />} />
+              </Route>
               <Route path="/persons/:id" element={<PersonDashboardPage />} />
               <Route path="/people" element={<PeopleDirectoryPage />} />
               <Route element={<RequireManagementRole />}>

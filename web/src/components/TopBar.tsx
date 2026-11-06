@@ -31,6 +31,40 @@ function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
   if (pathname === "/") {
     return [{ label: "Home" }];
   }
+  if (pathname === "/groups") {
+    return [{ label: "Home", to: "/" }, { label: "Academic Groups" }];
+  }
+  if (pathname.startsWith("/groups/")) {
+    const rest = pathname.slice("/groups/".length).split("/").filter(Boolean);
+    if (rest.length === 1) {
+      return [
+        { label: "Home", to: "/" },
+        { label: "Academic Groups", to: "/groups" },
+        { label: "Group" },
+      ];
+    }
+    if (rest.length >= 3 && rest[1] === "subjects") {
+      return [
+        { label: "Home", to: "/" },
+        { label: "Academic Groups", to: "/groups" },
+        { label: "Group", to: `/groups/${rest[0]}` },
+        { label: decodeURIComponent(rest[2]) },
+      ];
+    }
+  }
+  if (pathname === "/special-groups") {
+    return [{ label: "Home", to: "/" }, { label: "Special Groups" }];
+  }
+  if (pathname.startsWith("/special-groups/")) {
+    return [
+      { label: "Home", to: "/" },
+      { label: "Special Groups", to: "/special-groups" },
+      { label: "Special Group" },
+    ];
+  }
+  if (pathname === "/subjects") {
+    return [{ label: "Home", to: "/" }, { label: "Subjects" }];
+  }
   if (pathname === "/people") {
     return [{ label: "Home", to: "/" }, { label: "People" }];
   }

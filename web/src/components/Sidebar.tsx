@@ -1,4 +1,7 @@
 import {
+  BookOpen,
+  FolderKanban,
+  GraduationCap,
   Home,
   PanelLeftClose,
   PanelLeftOpen,
@@ -11,7 +14,7 @@ import {
 import { type ComponentType, useCallback } from "react";
 import { NavLink } from "react-router-dom";
 import type { CurrentPersonResponse } from "../api/client";
-import { canManagePeople } from "../auth/roles";
+import { canManageAcademic, canManagePeople } from "../auth/roles";
 
 interface SidebarProps {
   person: CurrentPersonResponse;
@@ -29,6 +32,7 @@ interface NavItem {
 }
 
 function buildNavItems(person: CurrentPersonResponse): NavItem[] {
+  const role = person.active_role;
   const items: NavItem[] = [
     { to: "/", label: "Home", icon: Home, end: true },
     {
@@ -37,10 +41,30 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
       icon: User,
       end: true,
     },
-    { to: "/people", label: "People", icon: Users, end: true },
   ];
 
-  if (canManagePeople(person.active_role)) {
+  if (role === "STUDENT") {
+    items.push(
+      { to: "/groups", label: "Academic Cohort", icon: GraduationCap },
+      { to: "/subjects", label: "Subjects", icon: BookOpen },
+      { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
+    );
+  } else if (canManageAcademic(role)) {
+    items.push(
+      { to: "/groups", label: "Academic Groups", icon: GraduationCap },
+      { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
+      { to: "/subjects", label: "Subjects", icon: BookOpen },
+    );
+  } else {
+    items.push(
+      { to: "/groups", label: "Academic Groups", icon: GraduationCap },
+      { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
+    );
+  }
+
+  items.push({ to: "/people", label: "People", icon: Users, end: true });
+
+  if (canManagePeople(role)) {
     items.push({
       to: "/manage/people",
       label: "Manage People",

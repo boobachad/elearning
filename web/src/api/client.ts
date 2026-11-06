@@ -13,6 +13,78 @@ export type SpecialGroupSummary = components["schemas"]["SpecialGroupSummary"];
 export type SessionActivityItem = components["schemas"]["SessionActivityItem"];
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
 
+export type GroupLifecycleState = components["schemas"]["GroupLifecycleState"];
+export type GroupLifecycleFilter =
+  components["schemas"]["GroupLifecycleFilter"];
+export type AcademicHierarchyLevel =
+  components["schemas"]["AcademicHierarchyLevel"];
+export type AcademicHierarchyLevelInput =
+  components["schemas"]["AcademicHierarchyLevelInput"];
+export type AcademicHierarchyResponse =
+  components["schemas"]["AcademicHierarchyResponse"];
+export type UpdateAcademicHierarchyRequest =
+  components["schemas"]["UpdateAcademicHierarchyRequest"];
+export type TierValueMap = components["schemas"]["TierValueMap"];
+export type AcademicGroup = components["schemas"]["AcademicGroup"];
+export type AcademicGroupDetail = components["schemas"]["AcademicGroupDetail"];
+export type AcademicGroupListResponse =
+  components["schemas"]["AcademicGroupListResponse"];
+export type CreateAcademicGroupRequest =
+  components["schemas"]["CreateAcademicGroupRequest"];
+export type TierLevelOptions = components["schemas"]["TierLevelOptions"];
+export type TierOptionsResponse = components["schemas"]["TierOptionsResponse"];
+export type AllocatedInstructor = components["schemas"]["AllocatedInstructor"];
+export type GroupSubjectSummary = components["schemas"]["GroupSubjectSummary"];
+export type BulkCloseAcademicGroupsRequest =
+  components["schemas"]["BulkCloseAcademicGroupsRequest"];
+export type BulkCloseAcademicGroupsResponse =
+  components["schemas"]["BulkCloseAcademicGroupsResponse"];
+export type BulkAssignInstructorsRequest =
+  components["schemas"]["BulkAssignInstructorsRequest"];
+export type BulkAssignInstructorsResponse =
+  components["schemas"]["BulkAssignInstructorsResponse"];
+export type RosterMember = components["schemas"]["RosterMember"];
+export type AcademicGroupRosterResponse =
+  components["schemas"]["AcademicGroupRosterResponse"];
+export type AddRosterMemberRequest =
+  components["schemas"]["AddRosterMemberRequest"];
+export type CreateInitialPlacementRequest =
+  components["schemas"]["CreateInitialPlacementRequest"];
+export type PlacementTransitionRequest =
+  components["schemas"]["PlacementTransitionRequest"];
+export type PlacementCorrectionRequest =
+  components["schemas"]["PlacementCorrectionRequest"];
+export type PlacementConcludeRequest =
+  components["schemas"]["PlacementConcludeRequest"];
+export type StudentPlacement = components["schemas"]["StudentPlacement"];
+export type SpecialGroup = components["schemas"]["SpecialGroup"];
+export type SpecialGroupDetail = components["schemas"]["SpecialGroupDetail"];
+export type SpecialGroupListResponse =
+  components["schemas"]["SpecialGroupListResponse"];
+export type SpecialGroupMember = components["schemas"]["SpecialGroupMember"];
+export type CreateSpecialGroupRequest =
+  components["schemas"]["CreateSpecialGroupRequest"];
+export type UpdateSpecialGroupRequest =
+  components["schemas"]["UpdateSpecialGroupRequest"];
+export type CloseSpecialGroupRequest =
+  components["schemas"]["CloseSpecialGroupRequest"];
+export type AddSpecialGroupMembersRequest =
+  components["schemas"]["AddSpecialGroupMembersRequest"];
+export type AddSpecialGroupInstructorsRequest =
+  components["schemas"]["AddSpecialGroupInstructorsRequest"];
+export type Subject = components["schemas"]["Subject"];
+export type SubjectListResponse = components["schemas"]["SubjectListResponse"];
+export type CreateSubjectRequest =
+  components["schemas"]["CreateSubjectRequest"];
+export type UpdateSubjectRequest =
+  components["schemas"]["UpdateSubjectRequest"];
+export type MapSubjectGroupsRequest =
+  components["schemas"]["MapSubjectGroupsRequest"];
+export type MapSubjectGroupsResponse =
+  components["schemas"]["MapSubjectGroupsResponse"];
+
+export const NONE_TIER_VALUE = "__none__";
+
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set([
   "/api/v1/auth/login",

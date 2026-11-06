@@ -15,6 +15,21 @@ export function canManagePeople(activeRole: Role): boolean {
   return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
 }
 
+/** Returns true when activeRole grants academic hierarchy, group, subject, and placement management. */
+export function canManageAcademic(activeRole: Role): boolean {
+  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+}
+
+/** Returns true when activeRole can browse the global Subjects directory (/subjects). */
+export function canViewSubjects(activeRole: Role): boolean {
+  return (
+    activeRole === "ADMIN" ||
+    activeRole === "MANAGEMENT" ||
+    activeRole === "FACULTY" ||
+    activeRole === "STUDENT"
+  );
+}
+
 /** Returns true when activeRole can unlink Google SSO identities. */
 export function canUnlinkGoogle(activeRole: Role): boolean {
   return activeRole === "ADMIN";
