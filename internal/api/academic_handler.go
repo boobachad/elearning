@@ -340,15 +340,14 @@ func (s *Server) GetAcademicGroupRoster(ctx context.Context, request GetAcademic
 }
 
 func (s *Server) AddAcademicGroupRosterMember(ctx context.Context, request AddAcademicGroupRosterMemberRequestObject) (AddAcademicGroupRosterMemberResponseObject, error) {
-	session, ok := auth.SessionFromContext(ctx)
-	if !ok {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
 		return AddAcademicGroupRosterMember401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
 		return AddAcademicGroupRosterMember400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
 
-	detail, err := s.academic.GetAcademicGroupBySlug(ctx, session, request.Slug)
+	groupID, err := s.academic.ResolveAcademicGroupIDBySlug(ctx, request.Slug)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -369,7 +368,7 @@ func (s *Server) AddAcademicGroupRosterMember(ctx context.Context, request AddAc
 		startedAt = *request.Body.StartedAt
 	}
 
-	placement, err := s.academic.CreateInitialPlacement(ctx, uuid.UUID(request.Body.StudentId), detail.ID, startedAt)
+	placement, err := s.academic.CreateInitialPlacement(ctx, uuid.UUID(request.Body.StudentId), groupID, startedAt)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {

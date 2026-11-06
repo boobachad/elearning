@@ -331,6 +331,7 @@ WHERE (
   AND (
       sqlc.narg(search_like)::text IS NULL
       OR sg.name ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sg.description, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
   )
   AND (
       sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
@@ -622,16 +623,20 @@ SELECT
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM special_groups sg
-WHERE EXISTS (
-    SELECT 1
-    FROM special_group_memberships sgm
-    WHERE sgm.special_group_id = sg.id
-      AND sgm.person_id = $1
-) OR EXISTS (
-    SELECT 1
-    FROM special_group_instructor_allocations sgia
-    WHERE sgia.special_group_id = sg.id
-      AND sgia.instructor_id = $1
-      AND sgia.revoked_at IS NULL
+WHERE sg.effective_from <= CURRENT_DATE
+  AND (sg.effective_to IS NULL OR CURRENT_DATE <= sg.effective_to)
+  AND (
+    EXISTS (
+        SELECT 1
+        FROM special_group_memberships sgm
+        WHERE sgm.special_group_id = sg.id
+          AND sgm.person_id = $1
+    ) OR EXISTS (
+        SELECT 1
+        FROM special_group_instructor_allocations sgia
+        WHERE sgia.special_group_id = sg.id
+          AND sgia.instructor_id = $1
+          AND sgia.revoked_at IS NULL
+    )
 )
 ORDER BY lower(sg.name) ASC;

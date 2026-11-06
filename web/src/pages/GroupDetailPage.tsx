@@ -767,7 +767,7 @@ export function GroupDetailPage() {
                   <span
                     className={`rounded-xs px-1.5 py-0.5 text-xs tabular-nums ${
                       selected
-                        ? "bg-surface/20 text-surface"
+                        ? "bg-surface text-primary"
                         : "bg-surface-muted text-ink-muted"
                     }`}
                   >

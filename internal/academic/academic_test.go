@@ -3,6 +3,7 @@ package academic_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -414,6 +416,10 @@ func testInsertOverlappingMembership(ctx context.Context, pool *pgxpool.Pool, st
 	if err == nil {
 		return errors.New("expected PG 23P01 exclusion error, insert succeeded")
 	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23P01" {
+		return fmt.Errorf("expected PG 23P01 exclusion_violation, got %w", err)
+	}
 	return nil
 }
 
@@ -519,5 +525,32 @@ func TestSubjectsSpecialGroupsAndPersonCounts(t *testing.T) {
 	_, err = svc.GetSpecialGroupBySlug(ctx, auth.SessionPrincipal{PersonID: student.ID, ActiveRole: auth.RoleStudent}, sg.Slug)
 	if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusForbidden {
 		t.Fatalf("expected 403 after immediate special group removal, got %v", err)
+	}
+
+	// Special group search matches description as well as name.
+	descMatches, err := svc.ListSpecialGroups(ctx, auth.SessionPrincipal{PersonID: guest.ID, ActiveRole: auth.RoleAdmin}, "", "ICPC prep")
+	if err != nil || len(descMatches) != 1 || descMatches[0].ID != sg.ID {
+		t.Fatalf("expected ListSpecialGroups to match description, got %+v err=%v", descMatches, err)
+	}
+
+	// Closed special groups must be excluded from person dashboard Active Special Groups count/list.
+	yesterday := today.AddDate(0, 0, -1)
+	closedSG, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Past Workshop",
+		EffectiveFrom: today.AddDate(0, -2, 0),
+		EffectiveTo:   &yesterday,
+	})
+	if err != nil {
+		t.Fatalf("create closed special group: %v", err)
+	}
+	if _, err := svc.AddSpecialGroupMembers(ctx, closedSG.Slug, []uuid.UUID{student.ID}); err != nil {
+		t.Fatalf("add student to closed special group: %v", err)
+	}
+	studentDash, err := pSvc.GetPersonDashboard(ctx, student.ID, student.ID, uuid.Nil)
+	if err != nil {
+		t.Fatalf("student GetPersonDashboard failed: %v", err)
+	}
+	if studentDash.SpecialGroupCount != 0 || len(studentDash.SpecialGroups) != 0 {
+		t.Fatalf("expected 0 active special groups for student in closed group, got count=%d groups=%+v", studentDash.SpecialGroupCount, studentDash.SpecialGroups)
 	}
 }

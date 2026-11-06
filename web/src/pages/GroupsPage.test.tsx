@@ -157,6 +157,28 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
           : groups;
         return jsonResponse({ items: filtered });
       }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-close" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as {
+          academic_group_ids: string[];
+          effective_to: string;
+        };
+        groups.forEach((g, idx) => {
+          if (body.academic_group_ids.includes(g.id)) {
+            groups[idx] = {
+              ...g,
+              effective_to: body.effective_to,
+              lifecycle_state: "CLOSED",
+            };
+          }
+        });
+        return jsonResponse({
+          updated_count: body.academic_group_ids.length,
+          skipped_ids: [],
+        });
+      }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
 
@@ -210,6 +232,21 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     expect(
       screen.getByRole("complementary", { name: "Selection basket" }),
     ).toHaveTextContent("Engineering / 2024");
+
+    // Closing terms updates College/Batch 2024 in the basket from OPEN to CLOSED even while viewing 2025
+    fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
+    fireEvent.change(screen.getByLabelText("Close date (effective_to)"), {
+      target: { value: "2026-01-01" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Close 1 open group" }));
+
+    await waitFor(() => {
+      const basket = screen.getByRole("complementary", {
+        name: "Selection basket",
+      });
+      expect(basket).toHaveTextContent("Engineering / 2024");
+      expect(basket).toHaveTextContent("CLOSED");
+    });
   });
 
   it("handles GroupDetailPage Roster Progression, Correction, and Conclude modal submissions", async () => {

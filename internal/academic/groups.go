@@ -429,6 +429,31 @@ func (s *Service) RevokeAcademicGroupInstructor(ctx context.Context, slug string
 	return nil
 }
 
+// ResolveAcademicGroupIDBySlug resolves an academic group's UUID from its canonical slug or UUID without loading detail joins.
+func (s *Service) ResolveAcademicGroupIDBySlug(ctx context.Context, slug string) (uuid.UUID, error) {
+	if anchor, ok := extractTrailingAnchorID(slug); ok {
+		row, err := s.queries.GetAcademicGroupByAnchorID(ctx, anchor)
+		if err == nil {
+			return uuidFromPG(row.ID)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, fmt.Errorf("lookup academic group by anchor: %w", err)
+		}
+	}
+
+	if uid, parseErr := uuid.Parse(strings.TrimSpace(slug)); parseErr == nil {
+		row, err := s.queries.GetAcademicGroupByID(ctx, pgUUID(uid))
+		if err == nil {
+			return uuidFromPG(row.ID)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, fmt.Errorf("lookup academic group by id: %w", err)
+		}
+	}
+
+	return uuid.Nil, notFoundError("Academic group not found")
+}
+
 func (s *Service) resolveAcademicGroup(ctx context.Context, q *db.Queries, levels []HierarchyLevel, slug string) (AcademicGroup, error) {
 	if anchor, ok := extractTrailingAnchorID(slug); ok {
 		row, err := q.GetAcademicGroupByAnchorID(ctx, anchor)

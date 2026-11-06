@@ -18,11 +18,17 @@ export type BulkActionMode =
   | "map-subjects"
   | "assign-instructors";
 
+export interface BulkCompletionDetails {
+  mode: BulkActionMode;
+  closedIds?: string[];
+  effectiveTo?: string;
+}
+
 export interface SummaryGateModalProps {
   mode: BulkActionMode;
   items: AcademicGroup[];
   onClose: () => void;
-  onSuccess: () => Promise<void>;
+  onSuccess: (details?: BulkCompletionDetails) => Promise<void>;
 }
 
 function modalDialogRef(dialog: HTMLDialogElement | null) {
@@ -213,6 +219,7 @@ export function SummaryGateModal({
 
     setSubmitting(true);
     try {
+      let completionDetails: BulkCompletionDetails = { mode };
       if (mode === "close-terms") {
         if (!effectiveTo) {
           setErrorMessage("Close date is required.");
@@ -239,6 +246,12 @@ export function SummaryGateModal({
             "Unable to close selected groups.",
           );
         }
+        const skippedSet = new Set(res.data.skipped_ids);
+        completionDetails = {
+          mode,
+          closedIds: groupIds.filter((id) => !skippedSet.has(id)),
+          effectiveTo,
+        };
         toast.success(
           `Closed ${formatCountNoun(res.data.updated_count, "group", "groups")}.`,
         );
@@ -289,7 +302,7 @@ export function SummaryGateModal({
         );
       }
 
-      await onSuccess();
+      await onSuccess(completionDetails);
       onClose();
     } catch (err) {
       setErrorMessage(

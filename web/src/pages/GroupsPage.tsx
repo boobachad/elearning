@@ -5,7 +5,13 @@ import {
   useTable,
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Plus, SlidersHorizontal, X } from "lucide-react";
-import { type FormEvent, useCallback, useMemo, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -31,6 +37,22 @@ import {
   type TierSelectionMap,
 } from "../components/PrefixFilterBar";
 import { SelectionBasket } from "../components/SelectionBasket";
+import type { BulkCompletionDetails } from "../components/SummaryGateModal";
+
+function deriveLifecycleState(
+  effectiveFrom: string,
+  effectiveTo: string | null | undefined,
+): GroupLifecycleState {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (today < effectiveFrom) {
+    return "NOT_STARTED";
+  }
+  if (effectiveTo && today > effectiveTo) {
+    return "CLOSED";
+  }
+  return "OPEN";
+}
 
 const tableConfigFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<
@@ -765,14 +787,70 @@ export function GroupsPage() {
     });
   };
 
-  const invalidateAcademicQueries = async () => {
+  const invalidateAcademicQueries = async (details?: BulkCompletionDetails) => {
+    if (
+      details?.mode === "close-terms" &&
+      details.closedIds &&
+      details.closedIds.length > 0 &&
+      details.effectiveTo
+    ) {
+      const closedSet = new Set(details.closedIds);
+      const nextEffectiveTo = details.effectiveTo;
+      setBasketMap((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [id, group] of next) {
+          if (closedSet.has(id)) {
+            changed = true;
+            next.set(id, {
+              ...group,
+              effective_to: nextEffectiveTo,
+              lifecycle_state: deriveLifecycleState(
+                group.effective_from,
+                nextEffectiveTo,
+              ),
+            });
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["academic-hierarchy"] }),
       queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
+      queryClient.invalidateQueries({ queryKey: ["academic-group"] }),
+      queryClient.invalidateQueries({ queryKey: ["subjects"] }),
     ]);
   };
 
   const groups = groupsQuery.data ?? EMPTY_GROUPS;
+
+  useEffect(() => {
+    if (!groupsQuery.data || groupsQuery.data.length === 0) {
+      return;
+    }
+    const freshById = new Map(groupsQuery.data.map((g) => [g.id, g]));
+    setBasketMap((prev) => {
+      if (prev.size === 0) {
+        return prev;
+      }
+      let changed = false;
+      const next = new Map(prev);
+      for (const [id, current] of next) {
+        const fresh = freshById.get(id);
+        if (
+          fresh &&
+          (fresh.lifecycle_state !== current.lifecycle_state ||
+            fresh.effective_to !== current.effective_to ||
+            fresh.label !== current.label)
+        ) {
+          changed = true;
+          next.set(id, fresh);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [groupsQuery.data]);
 
   const columns = useMemo(() => {
     const baseCols = [

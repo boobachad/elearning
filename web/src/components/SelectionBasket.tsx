@@ -1,13 +1,17 @@
 import { ShoppingBasket, X } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { AcademicGroup, GroupLifecycleState } from "../api/client";
-import { type BulkActionMode, SummaryGateModal } from "./SummaryGateModal";
+import {
+  type BulkActionMode,
+  type BulkCompletionDetails,
+  SummaryGateModal,
+} from "./SummaryGateModal";
 
 export interface SelectionBasketProps {
   items: AcademicGroup[];
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
-  onBulkComplete: () => Promise<void>;
+  onBulkComplete: (details?: BulkCompletionDetails) => Promise<void>;
 }
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
