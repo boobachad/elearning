@@ -93,7 +93,16 @@ const (
 	CapInstructorGroupRevoke         Capability = "instructor.group.revoke"
 	CapStudentAcademicGroupTransition  Capability = "student.academic_group.transition"
 	CapStudentAcademicGroupCorrection Capability = "student.academic_group.correction"
-	CapStudentAcademicGroupConclude  Capability = "student.academic_group.conclude"
+	CapStudentAcademicGroupConclude   Capability = "student.academic_group.conclude"
+	CapSessionCreate                  Capability = "session.create"
+	CapSessionUpdate                  Capability = "session.update"
+	CapSessionEnd                     Capability = "session.end"
+	CapSessionDelete                  Capability = "session.delete"
+	CapSessionParticipantsUpdate      Capability = "session.participants.update"
+	CapSessionMaterials               Capability = "session.materials.*"
+	CapSessionBlocks                  Capability = "session.blocks.*"
+	CapSessionAdminEnd                Capability = "session.admin.end"
+	CapSessionAdminParticipantsUpdate Capability = "session.admin.participants.update"
 )
 
 var capabilityMatrix = map[Role]map[Capability]bool{
@@ -119,6 +128,15 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapStudentAcademicGroupTransition: true,
 		CapStudentAcademicGroupCorrection: true,
 		CapStudentAcademicGroupConclude:   true,
+		CapSessionCreate:                  true,
+		CapSessionUpdate:                  true,
+		CapSessionEnd:                     true,
+		CapSessionDelete:                  true,
+		CapSessionParticipantsUpdate:      true,
+		CapSessionMaterials:               true,
+		CapSessionBlocks:                  true,
+		CapSessionAdminEnd:                true,
+		CapSessionAdminParticipantsUpdate: true,
 	},
 	RoleManagement: {
 		CapPersonRead:                     true,
@@ -141,12 +159,35 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapStudentAcademicGroupTransition: true,
 		CapStudentAcademicGroupCorrection: true,
 		CapStudentAcademicGroupConclude:   true,
+		CapSessionCreate:                  true,
+		CapSessionUpdate:                  true,
+		CapSessionEnd:                     true,
+		CapSessionDelete:                  true,
+		CapSessionParticipantsUpdate:      true,
+		CapSessionMaterials:               true,
+		CapSessionBlocks:                  true,
+		CapSessionAdminEnd:                true,
+		CapSessionAdminParticipantsUpdate: true,
 	},
 	RoleFaculty: {
-		CapPersonRead: true,
+		CapPersonRead:                true,
+		CapSessionCreate:             true,
+		CapSessionUpdate:             true,
+		CapSessionEnd:                true,
+		CapSessionDelete:             true,
+		CapSessionParticipantsUpdate: true,
+		CapSessionMaterials:          true,
+		CapSessionBlocks:             true,
 	},
 	RoleGuestInstructor: {
-		CapPersonRead: true,
+		CapPersonRead:                true,
+		CapSessionCreate:             true,
+		CapSessionUpdate:             true,
+		CapSessionEnd:                true,
+		CapSessionDelete:             true,
+		CapSessionParticipantsUpdate: true,
+		CapSessionMaterials:          true,
+		CapSessionBlocks:             true,
 	},
 	RoleStudent: {
 		CapPersonRead: true,

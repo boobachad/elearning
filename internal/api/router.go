@@ -14,12 +14,12 @@ import (
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/session"
+	"github.com/boobachad/elearning/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-const contentSecurityPolicy = "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
 
 type bridgeContextKey string
 
@@ -37,6 +37,10 @@ type RouterOptions struct {
 	AuthService     *auth.Service
 	PersonService   *person.Service
 	AcademicService *academic.Service
+	StorageService  *storage.Service
+	SessionService  *session.Service
+	S3Endpoint      string
+	S3UseSSL        bool
 }
 
 var publicRoutes = map[string]bool{
@@ -77,6 +81,23 @@ var routeCapabilities = map[string]auth.Capability{
 	"POST /api/v1/subjects":                                              auth.CapSubjectCreate,
 	"PATCH /api/v1/subjects/{id}":                                        auth.CapSubjectUpdate,
 	"POST /api/v1/subjects/{id}/map-groups":                              auth.CapSubjectContextAssignmentAdd,
+	"POST /api/v1/sessions":                                              auth.CapSessionCreate,
+	"PATCH /api/v1/sessions/{slug}":                                      auth.CapSessionUpdate,
+	"DELETE /api/v1/sessions/{slug}":                                     auth.CapSessionDelete,
+	"POST /api/v1/sessions/{slug}/end":                                   auth.CapSessionEnd,
+	"PUT /api/v1/sessions/{slug}/groups":                                 auth.CapSessionParticipantsUpdate,
+	"DELETE /api/v1/sessions/{slug}/groups/{groupId}":                    auth.CapSessionParticipantsUpdate,
+	"POST /api/v1/sessions/{slug}/blocks":                                auth.CapSessionBlocks,
+	"PUT /api/v1/sessions/{slug}/blocks/reorder":                         auth.CapSessionBlocks,
+	"PATCH /api/v1/sessions/{slug}/blocks/{blockId}":                     auth.CapSessionBlocks,
+	"DELETE /api/v1/sessions/{slug}/blocks/{blockId}":                    auth.CapSessionBlocks,
+	"POST /api/v1/sessions/{slug}/sections":                              auth.CapSessionMaterials,
+	"PATCH /api/v1/sessions/{slug}/sections/{sectionId}":                 auth.CapSessionMaterials,
+	"DELETE /api/v1/sessions/{slug}/sections/{sectionId}":                auth.CapSessionMaterials,
+	"POST /api/v1/files/presign":                                         auth.CapSessionMaterials,
+	"POST /api/v1/files/complete":                                        auth.CapSessionMaterials,
+	"PATCH /api/v1/files/{id}/move":                                      auth.CapSessionMaterials,
+	"DELETE /api/v1/files/{id}":                                          auth.CapSessionMaterials,
 }
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
@@ -104,15 +125,25 @@ func NewRouter(opts RouterOptions) http.Handler {
 	if academicSvc == nil {
 		academicSvc = academic.NewService(opts.Pool)
 	}
+	storageSvc := opts.StorageService
+	if storageSvc == nil {
+		storageSvc = storage.NewService(opts.Pool, nil, "")
+	}
+	sessionSvc := opts.SessionService
+	if sessionSvc == nil {
+		sessionSvc = session.NewService(opts.Pool, storageSvc)
+	}
+
+	cspHeader := buildContentSecurityPolicy(opts.S3Endpoint, opts.S3UseSSL)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(slogMiddleware(logger))
 	r.Use(recoverJSONMiddleware(logger))
-	r.Use(securityHeadersMiddleware)
+	r.Use(securityHeadersMiddleware(cspHeader))
 	r.Use(authSvc.CSRFMiddleware)
 
-	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, logger)
+	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, logger)
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("invalid api request", "error", err)
@@ -181,18 +212,28 @@ func routeAuthzMiddleware(authSvc *auth.Service) MiddlewareFunc {
 	}
 }
 
-func securityHeadersMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		h.Set("X-Frame-Options", "DENY")
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-		}
-		next.ServeHTTP(w, r)
-	})
+func buildContentSecurityPolicy(s3Endpoint string, s3UseSSL bool) string {
+	connectSrc := "'self' https://accounts.google.com/gsi/"
+	if origin := storage.BuildS3Origin(s3Endpoint, s3UseSSL); origin != "" {
+		connectSrc += " " + origin
+	}
+	return "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self'; img-src 'self' data: https:; connect-src " + connectSrc + "; frame-src https://accounts.google.com/gsi/; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+}
+
+func securityHeadersMiddleware(cspHeader string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("Content-Security-Policy", cspHeader)
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			h.Set("X-Frame-Options", "DENY")
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func slogMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {

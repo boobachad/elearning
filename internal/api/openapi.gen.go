@@ -34,6 +34,27 @@ func (e AccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for FileUploadStatus.
+const (
+	COMPLETE FileUploadStatus = "COMPLETE"
+	FAILED   FileUploadStatus = "FAILED"
+	PENDING  FileUploadStatus = "PENDING"
+)
+
+// Valid indicates whether the value is a known member of the FileUploadStatus enum.
+func (e FileUploadStatus) Valid() bool {
+	switch e {
+	case COMPLETE:
+		return true
+	case FAILED:
+		return true
+	case PENDING:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GroupLifecycleFilter.
 const (
 	GroupLifecycleFilterALL        GroupLifecycleFilter = "ALL"
@@ -145,6 +166,69 @@ func (e Role) Valid() bool {
 	case MANAGEMENT:
 		return true
 	case STUDENT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SessionGroupType.
+const (
+	ACADEMIC SessionGroupType = "ACADEMIC"
+	SPECIAL  SessionGroupType = "SPECIAL"
+)
+
+// Valid indicates whether the value is a known member of the SessionGroupType enum.
+func (e SessionGroupType) Valid() bool {
+	switch e {
+	case ACADEMIC:
+		return true
+	case SPECIAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SessionLifecycleFilter.
+const (
+	SessionLifecycleFilterALL    SessionLifecycleFilter = "ALL"
+	SessionLifecycleFilterENDED  SessionLifecycleFilter = "ENDED"
+	SessionLifecycleFilterLIVE   SessionLifecycleFilter = "LIVE"
+	SessionLifecycleFilterLOCKED SessionLifecycleFilter = "LOCKED"
+)
+
+// Valid indicates whether the value is a known member of the SessionLifecycleFilter enum.
+func (e SessionLifecycleFilter) Valid() bool {
+	switch e {
+	case SessionLifecycleFilterALL:
+		return true
+	case SessionLifecycleFilterENDED:
+		return true
+	case SessionLifecycleFilterLIVE:
+		return true
+	case SessionLifecycleFilterLOCKED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SessionLifecycleState.
+const (
+	SessionLifecycleStateENDED  SessionLifecycleState = "ENDED"
+	SessionLifecycleStateLIVE   SessionLifecycleState = "LIVE"
+	SessionLifecycleStateLOCKED SessionLifecycleState = "LOCKED"
+)
+
+// Valid indicates whether the value is a known member of the SessionLifecycleState enum.
+func (e SessionLifecycleState) Valid() bool {
+	switch e {
+	case SessionLifecycleStateENDED:
+		return true
+	case SessionLifecycleStateLIVE:
+		return true
+	case SessionLifecycleStateLOCKED:
 		return true
 	default:
 		return false
@@ -309,6 +393,11 @@ type CloseSpecialGroupRequest struct {
 	EffectiveTo openapi_types.Date `json:"effective_to"`
 }
 
+// CompleteUploadRequest defines model for CompleteUploadRequest.
+type CompleteUploadRequest struct {
+	FileId openapi_types.UUID `json:"file_id"`
+}
+
 // CreateAcademicGroupRequest defines model for CreateAcademicGroupRequest.
 type CreateAcademicGroupRequest struct {
 	EffectiveFrom openapi_types.Date  `json:"effective_from"`
@@ -323,6 +412,11 @@ type CreateInitialPlacementRequest struct {
 	StudentId       openapi_types.UUID `json:"student_id"`
 }
 
+// CreateMaterialSectionRequest defines model for CreateMaterialSectionRequest.
+type CreateMaterialSectionRequest struct {
+	Name string `json:"name"`
+}
+
 // CreatePersonRequest defines model for CreatePersonRequest.
 type CreatePersonRequest struct {
 	Email            openapi_types.Email `json:"email"`
@@ -331,6 +425,15 @@ type CreatePersonRequest struct {
 	Name             string              `json:"name"`
 	Phone            *string             `json:"phone"`
 	Roles            []Role              `json:"roles"`
+}
+
+// CreateSessionRequest defines model for CreateSessionRequest.
+type CreateSessionRequest struct {
+	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	GroupType        SessionGroupType      `json:"group_type"`
+	SpecialGroupIds  *[]openapi_types.UUID `json:"special_group_ids,omitempty"`
+	SubjectId        *openapi_types.UUID   `json:"subject_id"`
+	Title            string                `json:"title"`
 }
 
 // CreateSpecialGroupRequest defines model for CreateSpecialGroupRequest.
@@ -345,6 +448,11 @@ type CreateSpecialGroupRequest struct {
 type CreateSubjectRequest struct {
 	Name        string `json:"name"`
 	SubjectCode string `json:"subject_code"`
+}
+
+// CreateTextBlockRequest defines model for CreateTextBlockRequest.
+type CreateTextBlockRequest struct {
+	Content string `json:"content"`
 }
 
 // CurrentPersonResponse defines model for CurrentPersonResponse.
@@ -374,6 +482,24 @@ type ErrorResponse struct {
 	Details *map[string]any `json:"details"`
 	Message string          `json:"message"`
 }
+
+// FileObject defines model for FileObject.
+type FileObject struct {
+	CompletedAt       *time.Time         `json:"completed_at"`
+	ContentType       string             `json:"content_type"`
+	CreatedAt         time.Time          `json:"created_at"`
+	Filename          string             `json:"filename"`
+	Id                openapi_types.UUID `json:"id"`
+	MaterialSectionId openapi_types.UUID `json:"material_section_id"`
+	SessionId         openapi_types.UUID `json:"session_id"`
+	Sha256Hex         string             `json:"sha256_hex"`
+	SizeBytes         int64              `json:"size_bytes"`
+	UploadStatus      FileUploadStatus   `json:"upload_status"`
+	UploadedBy        openapi_types.UUID `json:"uploaded_by"`
+}
+
+// FileUploadStatus defines model for FileUploadStatus.
+type FileUploadStatus string
 
 // GoogleAuthRequest defines model for GoogleAuthRequest.
 type GoogleAuthRequest struct {
@@ -416,6 +542,21 @@ type MapSubjectGroupsResponse struct {
 	MappedCount     int                `json:"mapped_count"`
 	SubjectId       openapi_types.UUID `json:"subject_id"`
 	TotalGroupCount int                `json:"total_group_count"`
+}
+
+// MaterialSection defines model for MaterialSection.
+type MaterialSection struct {
+	CreatedAt time.Time          `json:"created_at"`
+	Files     []FileObject       `json:"files"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+	SessionId openapi_types.UUID `json:"session_id"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// MoveFileRequest defines model for MoveFileRequest.
+type MoveFileRequest struct {
+	TargetSectionId openapi_types.UUID `json:"target_section_id"`
 }
 
 // PasswordLoginRequest defines model for PasswordLoginRequest.
@@ -480,6 +621,38 @@ type PlacementTransitionRequest struct {
 	TargetAcademicGroupId openapi_types.UUID `json:"target_academic_group_id"`
 }
 
+// PresignDownloadResponse defines model for PresignDownloadResponse.
+type PresignDownloadResponse struct {
+	ContentType string             `json:"content_type"`
+	DownloadUrl string             `json:"download_url"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	FileId      openapi_types.UUID `json:"file_id"`
+	Filename    string             `json:"filename"`
+	SizeBytes   int64              `json:"size_bytes"`
+}
+
+// PresignUploadRequest defines model for PresignUploadRequest.
+type PresignUploadRequest struct {
+	ContentType       string              `json:"content_type"`
+	Filename          string              `json:"filename"`
+	MaterialSectionId *openapi_types.UUID `json:"material_section_id"`
+	ReplaceFileId     *openapi_types.UUID `json:"replace_file_id"`
+	SectionName       *string             `json:"section_name"`
+	SessionId         openapi_types.UUID  `json:"session_id"`
+	Sha256Hex         string              `json:"sha256_hex"`
+	SizeBytes         int64               `json:"size_bytes"`
+}
+
+// PresignUploadResponse defines model for PresignUploadResponse.
+type PresignUploadResponse struct {
+	ExpiresAt         time.Time          `json:"expires_at"`
+	FileId            openapi_types.UUID `json:"file_id"`
+	MaterialSectionId openapi_types.UUID `json:"material_section_id"`
+	Method            string             `json:"method"`
+	ObjectKey         string             `json:"object_key"`
+	UploadUrl         string             `json:"upload_url"`
+}
+
 // ReadinessResponse defines model for ReadinessResponse.
 type ReadinessResponse struct {
 	Database  ReadinessResponseDatabase `json:"database"`
@@ -492,6 +665,11 @@ type ReadinessResponseDatabase string
 
 // ReadinessResponseStatus defines model for ReadinessResponse.Status.
 type ReadinessResponseStatus string
+
+// ReorderTextBlocksRequest defines model for ReorderTextBlocksRequest.
+type ReorderTextBlocksRequest struct {
+	BlockIds []openapi_types.UUID `json:"block_ids"`
+}
 
 // Role defines model for Role.
 type Role string
@@ -517,6 +695,39 @@ type SessionActivityItem struct {
 	IsCurrent     bool               `json:"is_current"`
 	LastSeenAt    time.Time          `json:"last_seen_at"`
 	RevokedAt     *time.Time         `json:"revoked_at"`
+}
+
+// SessionGroupSummary defines model for SessionGroupSummary.
+type SessionGroupSummary struct {
+	AnchorId  string             `json:"anchor_id"`
+	GroupType SessionGroupType   `json:"group_type"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+	Slug      string             `json:"slug"`
+}
+
+// SessionGroupType defines model for SessionGroupType.
+type SessionGroupType string
+
+// SessionLifecycleFilter defines model for SessionLifecycleFilter.
+type SessionLifecycleFilter string
+
+// SessionLifecycleState defines model for SessionLifecycleState.
+type SessionLifecycleState string
+
+// SessionTextBlock defines model for SessionTextBlock.
+type SessionTextBlock struct {
+	Content   string             `json:"content"`
+	CreatedAt time.Time          `json:"created_at"`
+	Id        openapi_types.UUID `json:"id"`
+	Position  int                `json:"position"`
+	SessionId openapi_types.UUID `json:"session_id"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// SessionTextBlockListResponse defines model for SessionTextBlockListResponse.
+type SessionTextBlockListResponse struct {
+	Items []SessionTextBlock `json:"items"`
 }
 
 // SpecialGroup defines model for SpecialGroup.
@@ -610,6 +821,55 @@ type SwitchContextRequest struct {
 	Role Role `json:"role"`
 }
 
+// TeachingSessionDetail defines model for TeachingSessionDetail.
+type TeachingSessionDetail struct {
+	AnchorId         string                `json:"anchor_id"`
+	CreatedAt        time.Time             `json:"created_at"`
+	EditableUntil    *time.Time            `json:"editable_until"`
+	EndedAt          *time.Time            `json:"ended_at"`
+	GroupType        SessionGroupType      `json:"group_type"`
+	Groups           []SessionGroupSummary `json:"groups"`
+	Id               openapi_types.UUID    `json:"id"`
+	InstructorId     openapi_types.UUID    `json:"instructor_id"`
+	InstructorName   string                `json:"instructor_name"`
+	LifecycleState   SessionLifecycleState `json:"lifecycle_state"`
+	MaterialSections []MaterialSection     `json:"material_sections"`
+	Slug             string                `json:"slug"`
+	StartedAt        time.Time             `json:"started_at"`
+	SubjectCode      *string               `json:"subject_code"`
+	SubjectId        *openapi_types.UUID   `json:"subject_id"`
+	SubjectName      *string               `json:"subject_name"`
+	TextBlocks       []SessionTextBlock    `json:"text_blocks"`
+	Title            string                `json:"title"`
+	UpdatedAt        time.Time             `json:"updated_at"`
+}
+
+// TeachingSessionListResponse defines model for TeachingSessionListResponse.
+type TeachingSessionListResponse struct {
+	Items []TeachingSessionSummary `json:"items"`
+}
+
+// TeachingSessionSummary defines model for TeachingSessionSummary.
+type TeachingSessionSummary struct {
+	AnchorId       string                `json:"anchor_id"`
+	CreatedAt      time.Time             `json:"created_at"`
+	EditableUntil  *time.Time            `json:"editable_until"`
+	EndedAt        *time.Time            `json:"ended_at"`
+	GroupType      SessionGroupType      `json:"group_type"`
+	Groups         []SessionGroupSummary `json:"groups"`
+	Id             openapi_types.UUID    `json:"id"`
+	InstructorId   openapi_types.UUID    `json:"instructor_id"`
+	InstructorName string                `json:"instructor_name"`
+	LifecycleState SessionLifecycleState `json:"lifecycle_state"`
+	Slug           string                `json:"slug"`
+	StartedAt      time.Time             `json:"started_at"`
+	SubjectCode    *string               `json:"subject_code"`
+	SubjectId      *openapi_types.UUID   `json:"subject_id"`
+	SubjectName    *string               `json:"subject_name"`
+	Title          string                `json:"title"`
+	UpdatedAt      time.Time             `json:"updated_at"`
+}
+
 // TierLevelOptions defines model for TierLevelOptions.
 type TierLevelOptions struct {
 	HasNone    bool     `json:"has_none"`
@@ -633,10 +893,26 @@ type UpdateAcademicHierarchyRequest struct {
 	Levels []AcademicHierarchyLevelInput `json:"levels"`
 }
 
+// UpdateMaterialSectionRequest defines model for UpdateMaterialSectionRequest.
+type UpdateMaterialSectionRequest struct {
+	Name string `json:"name"`
+}
+
 // UpdatePasswordRequest defines model for UpdatePasswordRequest.
 type UpdatePasswordRequest struct {
 	CurrentPassword *string `json:"current_password"`
 	NewPassword     string  `json:"new_password"`
+}
+
+// UpdateSessionGroupsRequest defines model for UpdateSessionGroupsRequest.
+type UpdateSessionGroupsRequest struct {
+	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	SpecialGroupIds  *[]openapi_types.UUID `json:"special_group_ids,omitempty"`
+}
+
+// UpdateSessionRequest defines model for UpdateSessionRequest.
+type UpdateSessionRequest struct {
+	Title string `json:"title"`
 }
 
 // UpdateSpecialGroupRequest defines model for UpdateSpecialGroupRequest.
@@ -652,6 +928,11 @@ type UpdateSpecialGroupRequest struct {
 // UpdateSubjectRequest defines model for UpdateSubjectRequest.
 type UpdateSubjectRequest struct {
 	Name string `json:"name"`
+}
+
+// UpdateTextBlockRequest defines model for UpdateTextBlockRequest.
+type UpdateTextBlockRequest struct {
+	Content string `json:"content"`
 }
 
 // ListAcademicGroupsParams defines parameters for ListAcademicGroups.
@@ -672,6 +953,16 @@ type GetAcademicGroupTierOptionsParams struct {
 type ListPeopleParams struct {
 	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
 	Status *AccountStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListSessionsParams defines parameters for ListSessions.
+type ListSessionsParams struct {
+	GroupType       *SessionGroupType       `form:"group_type,omitempty" json:"group_type,omitempty"`
+	AcademicGroupId *openapi_types.UUID     `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
+	SpecialGroupId  *openapi_types.UUID     `form:"special_group_id,omitempty" json:"special_group_id,omitempty"`
+	SubjectId       *openapi_types.UUID     `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+	LifecycleState  *SessionLifecycleFilter `form:"lifecycle_state,omitempty" json:"lifecycle_state,omitempty"`
+	Q               *string                 `form:"q,omitempty" json:"q,omitempty"`
 }
 
 // ListSpecialGroupsParams defines parameters for ListSpecialGroups.
@@ -725,11 +1016,44 @@ type PutAuthPasswordJSONRequestBody = UpdatePasswordRequest
 // PostAuthSwitchContextJSONRequestBody defines body for PostAuthSwitchContext for application/json ContentType.
 type PostAuthSwitchContextJSONRequestBody = SwitchContextRequest
 
+// CompleteFileUploadJSONRequestBody defines body for CompleteFileUpload for application/json ContentType.
+type CompleteFileUploadJSONRequestBody = CompleteUploadRequest
+
+// PresignFileUploadJSONRequestBody defines body for PresignFileUpload for application/json ContentType.
+type PresignFileUploadJSONRequestBody = PresignUploadRequest
+
+// MoveFileObjectJSONRequestBody defines body for MoveFileObject for application/json ContentType.
+type MoveFileObjectJSONRequestBody = MoveFileRequest
+
 // CreatePersonJSONRequestBody defines body for CreatePerson for application/json ContentType.
 type CreatePersonJSONRequestBody = CreatePersonRequest
 
 // AddPersonRoleJSONRequestBody defines body for AddPersonRole for application/json ContentType.
 type AddPersonRoleJSONRequestBody = AddRoleRequest
+
+// CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
+type CreateSessionJSONRequestBody = CreateSessionRequest
+
+// UpdateSessionJSONRequestBody defines body for UpdateSession for application/json ContentType.
+type UpdateSessionJSONRequestBody = UpdateSessionRequest
+
+// CreateSessionTextBlockJSONRequestBody defines body for CreateSessionTextBlock for application/json ContentType.
+type CreateSessionTextBlockJSONRequestBody = CreateTextBlockRequest
+
+// ReorderSessionTextBlocksJSONRequestBody defines body for ReorderSessionTextBlocks for application/json ContentType.
+type ReorderSessionTextBlocksJSONRequestBody = ReorderTextBlocksRequest
+
+// UpdateSessionTextBlockJSONRequestBody defines body for UpdateSessionTextBlock for application/json ContentType.
+type UpdateSessionTextBlockJSONRequestBody = UpdateTextBlockRequest
+
+// UpdateSessionGroupsJSONRequestBody defines body for UpdateSessionGroups for application/json ContentType.
+type UpdateSessionGroupsJSONRequestBody = UpdateSessionGroupsRequest
+
+// CreateMaterialSectionJSONRequestBody defines body for CreateMaterialSection for application/json ContentType.
+type CreateMaterialSectionJSONRequestBody = CreateMaterialSectionRequest
+
+// RenameMaterialSectionJSONRequestBody defines body for RenameMaterialSection for application/json ContentType.
+type RenameMaterialSectionJSONRequestBody = UpdateMaterialSectionRequest
 
 // CreateSpecialGroupJSONRequestBody defines body for CreateSpecialGroup for application/json ContentType.
 type CreateSpecialGroupJSONRequestBody = CreateSpecialGroupRequest
@@ -820,6 +1144,21 @@ type ServerInterface interface {
 	// PostAuthSwitchContext Switch server-authoritative active role for current session
 	// (POST /api/v1/auth/switch-context)
 	PostAuthSwitchContext(w http.ResponseWriter, r *http.Request)
+	// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+	// (POST /api/v1/files/complete)
+	CompleteFileUpload(w http.ResponseWriter, r *http.Request)
+	// PresignFileUpload Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
+	// (POST /api/v1/files/presign)
+	PresignFileUpload(w http.ResponseWriter, r *http.Request)
+	// DeleteFileObject Delete a file object from a non-locked teaching session and remove its S3 object
+	// (DELETE /api/v1/files/{id})
+	DeleteFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// PresignFileDownload Issue a short-lived PresignedGetObject download URL enforcing No Peeping and tenure
+	// (GET /api/v1/files/{id}/download)
+	PresignFileDownload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// MoveFileObject Move a file object to another material section in the same non-locked session
+	// (PATCH /api/v1/files/{id}/move)
+	MoveFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(w http.ResponseWriter, r *http.Request)
@@ -847,6 +1186,51 @@ type ServerInterface interface {
 	// RemovePersonRole Revoke a granted role and terminate active sessions using that role
 	// (DELETE /api/v1/persons/{id}/roles/{role})
 	RemovePersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, role Role)
+	// ListSessions List teaching sessions visible to the authenticated viewer (metadata only)
+	// (GET /api/v1/sessions)
+	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
+	// CreateSession Start a combined teaching session after validating all 6 pre-start gates
+	// (POST /api/v1/sessions)
+	CreateSession(w http.ResponseWriter, r *http.Request)
+	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
+	// (DELETE /api/v1/sessions/{slug})
+	DeleteSession(w http.ResponseWriter, r *http.Request, slug string)
+	// GetSessionBySlug Get teaching session detail enforcing visibility and No Peeping
+	// (GET /api/v1/sessions/{slug})
+	GetSessionBySlug(w http.ResponseWriter, r *http.Request, slug string)
+	// UpdateSession Update teaching session metadata when not LOCKED
+	// (PATCH /api/v1/sessions/{slug})
+	UpdateSession(w http.ResponseWriter, r *http.Request, slug string)
+	// CreateSessionTextBlock Append a GFM Markdown text block to a non-locked teaching session
+	// (POST /api/v1/sessions/{slug}/blocks)
+	CreateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string)
+	// ReorderSessionTextBlocks Reorder all text blocks in a non-locked teaching session
+	// (PUT /api/v1/sessions/{slug}/blocks/reorder)
+	ReorderSessionTextBlocks(w http.ResponseWriter, r *http.Request, slug string)
+	// DeleteSessionTextBlock Delete a text block from a non-locked teaching session
+	// (DELETE /api/v1/sessions/{slug}/blocks/{blockId})
+	DeleteSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID)
+	// UpdateSessionTextBlock Edit a text block in a non-locked teaching session
+	// (PATCH /api/v1/sessions/{slug}/blocks/{blockId})
+	UpdateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID)
+	// EndSession End a LIVE teaching session, starting the 24h edit window
+	// (POST /api/v1/sessions/{slug}/end)
+	EndSession(w http.ResponseWriter, r *http.Request, slug string)
+	// UpdateSessionGroups Replace participating groups of a non-locked teaching session
+	// (PUT /api/v1/sessions/{slug}/groups)
+	UpdateSessionGroups(w http.ResponseWriter, r *http.Request, slug string)
+	// RemoveSessionGroup Remove one participating group from a non-locked teaching session
+	// (DELETE /api/v1/sessions/{slug}/groups/{groupId})
+	RemoveSessionGroup(w http.ResponseWriter, r *http.Request, slug string, groupId openapi_types.UUID)
+	// CreateMaterialSection Create a flat 1-level material section inside a non-locked teaching session
+	// (POST /api/v1/sessions/{slug}/sections)
+	CreateMaterialSection(w http.ResponseWriter, r *http.Request, slug string)
+	// DeleteMaterialSection Delete a material section and remove all of its S3 objects
+	// (DELETE /api/v1/sessions/{slug}/sections/{sectionId})
+	DeleteMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID)
+	// RenameMaterialSection Rename a material section in a non-locked teaching session
+	// (PATCH /api/v1/sessions/{slug}/sections/{sectionId})
+	RenameMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID)
 	// ListSpecialGroups List special groups scoped by caller visibility
 	// (GET /api/v1/special-groups)
 	ListSpecialGroups(w http.ResponseWriter, r *http.Request, params ListSpecialGroupsParams)
@@ -1026,6 +1410,36 @@ func (_ Unimplemented) PostAuthSwitchContext(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+// (POST /api/v1/files/complete)
+func (_ Unimplemented) CompleteFileUpload(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PresignFileUpload Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
+// (POST /api/v1/files/presign)
+func (_ Unimplemented) PresignFileUpload(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteFileObject Delete a file object from a non-locked teaching session and remove its S3 object
+// (DELETE /api/v1/files/{id})
+func (_ Unimplemented) DeleteFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PresignFileDownload Issue a short-lived PresignedGetObject download URL enforcing No Peeping and tenure
+// (GET /api/v1/files/{id}/download)
+func (_ Unimplemented) PresignFileDownload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MoveFileObject Move a file object to another material section in the same non-locked session
+// (PATCH /api/v1/files/{id}/move)
+func (_ Unimplemented) MoveFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAPIHealth API v1 readiness check
 // (GET /api/v1/health)
 func (_ Unimplemented) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
@@ -1077,6 +1491,96 @@ func (_ Unimplemented) AddPersonRole(w http.ResponseWriter, r *http.Request, id 
 // RemovePersonRole Revoke a granted role and terminate active sessions using that role
 // (DELETE /api/v1/persons/{id}/roles/{role})
 func (_ Unimplemented) RemovePersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, role Role) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSessions List teaching sessions visible to the authenticated viewer (metadata only)
+// (GET /api/v1/sessions)
+func (_ Unimplemented) ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateSession Start a combined teaching session after validating all 6 pre-start gates
+// (POST /api/v1/sessions)
+func (_ Unimplemented) CreateSession(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
+// (DELETE /api/v1/sessions/{slug})
+func (_ Unimplemented) DeleteSession(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSessionBySlug Get teaching session detail enforcing visibility and No Peeping
+// (GET /api/v1/sessions/{slug})
+func (_ Unimplemented) GetSessionBySlug(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateSession Update teaching session metadata when not LOCKED
+// (PATCH /api/v1/sessions/{slug})
+func (_ Unimplemented) UpdateSession(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateSessionTextBlock Append a GFM Markdown text block to a non-locked teaching session
+// (POST /api/v1/sessions/{slug}/blocks)
+func (_ Unimplemented) CreateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReorderSessionTextBlocks Reorder all text blocks in a non-locked teaching session
+// (PUT /api/v1/sessions/{slug}/blocks/reorder)
+func (_ Unimplemented) ReorderSessionTextBlocks(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteSessionTextBlock Delete a text block from a non-locked teaching session
+// (DELETE /api/v1/sessions/{slug}/blocks/{blockId})
+func (_ Unimplemented) DeleteSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateSessionTextBlock Edit a text block in a non-locked teaching session
+// (PATCH /api/v1/sessions/{slug}/blocks/{blockId})
+func (_ Unimplemented) UpdateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// EndSession End a LIVE teaching session, starting the 24h edit window
+// (POST /api/v1/sessions/{slug}/end)
+func (_ Unimplemented) EndSession(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateSessionGroups Replace participating groups of a non-locked teaching session
+// (PUT /api/v1/sessions/{slug}/groups)
+func (_ Unimplemented) UpdateSessionGroups(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveSessionGroup Remove one participating group from a non-locked teaching session
+// (DELETE /api/v1/sessions/{slug}/groups/{groupId})
+func (_ Unimplemented) RemoveSessionGroup(w http.ResponseWriter, r *http.Request, slug string, groupId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateMaterialSection Create a flat 1-level material section inside a non-locked teaching session
+// (POST /api/v1/sessions/{slug}/sections)
+func (_ Unimplemented) CreateMaterialSection(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteMaterialSection Delete a material section and remove all of its S3 objects
+// (DELETE /api/v1/sessions/{slug}/sections/{sectionId})
+func (_ Unimplemented) DeleteMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RenameMaterialSection Rename a material section in a non-locked teaching session
+// (PATCH /api/v1/sessions/{slug}/sections/{sectionId})
+func (_ Unimplemented) RenameMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1613,6 +2117,112 @@ func (siw *ServerInterfaceWrapper) PostAuthSwitchContext(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// CompleteFileUpload operation middleware
+func (siw *ServerInterfaceWrapper) CompleteFileUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteFileUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PresignFileUpload operation middleware
+func (siw *ServerInterfaceWrapper) PresignFileUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PresignFileUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteFileObject operation middleware
+func (siw *ServerInterfaceWrapper) DeleteFileObject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteFileObject(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PresignFileDownload operation middleware
+func (siw *ServerInterfaceWrapper) PresignFileDownload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PresignFileDownload(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MoveFileObject operation middleware
+func (siw *ServerInterfaceWrapper) MoveFileObject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MoveFileObject(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAPIHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -1831,6 +2441,501 @@ func (siw *ServerInterfaceWrapper) RemovePersonRole(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemovePersonRole(w, r, id, role)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSessionsParams
+
+	// ------------- Optional query parameter "group_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "group_type", r.URL.Query(), &params.GroupType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "group_type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group_type", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "academic_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "academic_group_id", r.URL.Query(), &params.AcademicGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "academic_group_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "academic_group_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "special_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "special_group_id", r.URL.Query(), &params.SpecialGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "special_group_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "special_group_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "lifecycle_state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lifecycle_state", r.URL.Query(), &params.LifecycleState, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lifecycle_state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lifecycle_state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSessions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateSession operation middleware
+func (siw *ServerInterfaceWrapper) CreateSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSession operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSession(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSessionBySlug operation middleware
+func (siw *ServerInterfaceWrapper) GetSessionBySlug(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSessionBySlug(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSession operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSession(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateSessionTextBlock operation middleware
+func (siw *ServerInterfaceWrapper) CreateSessionTextBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateSessionTextBlock(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReorderSessionTextBlocks operation middleware
+func (siw *ServerInterfaceWrapper) ReorderSessionTextBlocks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReorderSessionTextBlocks(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSessionTextBlock operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSessionTextBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "blockId" -------------
+	var blockId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "blockId", chi.URLParam(r, "blockId"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "blockId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSessionTextBlock(w, r, slug, blockId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSessionTextBlock operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSessionTextBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "blockId" -------------
+	var blockId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "blockId", chi.URLParam(r, "blockId"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "blockId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSessionTextBlock(w, r, slug, blockId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndSession operation middleware
+func (siw *ServerInterfaceWrapper) EndSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndSession(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSessionGroups operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSessionGroups(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSessionGroups(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveSessionGroup operation middleware
+func (siw *ServerInterfaceWrapper) RemoveSessionGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "groupId" -------------
+	var groupId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "groupId", chi.URLParam(r, "groupId"), &groupId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "groupId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveSessionGroup(w, r, slug, groupId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateMaterialSection operation middleware
+func (siw *ServerInterfaceWrapper) CreateMaterialSection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateMaterialSection(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteMaterialSection operation middleware
+func (siw *ServerInterfaceWrapper) DeleteMaterialSection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sectionId" -------------
+	var sectionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sectionId", chi.URLParam(r, "sectionId"), &sectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteMaterialSection(w, r, slug, sectionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameMaterialSection operation middleware
+func (siw *ServerInterfaceWrapper) RenameMaterialSection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sectionId" -------------
+	var sectionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sectionId", chi.URLParam(r, "sectionId"), &sectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameMaterialSection(w, r, slug, sectionId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2505,6 +3610,66 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/subjects/{id}/map-groups", wrapper.MapSubjectToGroups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/sessions", wrapper.ListSessions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/sessions", wrapper.CreateSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/sessions/{slug}", wrapper.DeleteSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/sessions/{slug}", wrapper.GetSessionBySlug)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/sessions/{slug}", wrapper.UpdateSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/sessions/{slug}/end", wrapper.EndSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/sessions/{slug}/groups", wrapper.UpdateSessionGroups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/sessions/{slug}/groups/{groupId}", wrapper.RemoveSessionGroup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/sessions/{slug}/blocks", wrapper.CreateSessionTextBlock)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/sessions/{slug}/blocks/reorder", wrapper.ReorderSessionTextBlocks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/sessions/{slug}/blocks/{blockId}", wrapper.DeleteSessionTextBlock)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/sessions/{slug}/blocks/{blockId}", wrapper.UpdateSessionTextBlock)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/sessions/{slug}/sections", wrapper.CreateMaterialSection)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/sessions/{slug}/sections/{sectionId}", wrapper.DeleteMaterialSection)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/sessions/{slug}/sections/{sectionId}", wrapper.RenameMaterialSection)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/files/presign", wrapper.PresignFileUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/files/complete", wrapper.CompleteFileUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/files/{id}/download", wrapper.PresignFileDownload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/files/{id}/move", wrapper.MoveFileObject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/files/{id}", wrapper.DeleteFileObject)
 	})
 
 	return r
@@ -3965,6 +5130,411 @@ func (response PostAuthSwitchContext403JSONResponse) VisitPostAuthSwitchContextR
 	return err
 }
 
+type CompleteFileUploadRequestObject struct {
+	Body *CompleteFileUploadJSONRequestBody
+}
+
+type CompleteFileUploadResponseObject interface {
+	VisitCompleteFileUploadResponse(w http.ResponseWriter) error
+}
+
+type CompleteFileUpload200JSONResponse FileObject
+
+func (response CompleteFileUpload200JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteFileUpload400JSONResponse ErrorResponse
+
+func (response CompleteFileUpload400JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteFileUpload401JSONResponse ErrorResponse
+
+func (response CompleteFileUpload401JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteFileUpload403JSONResponse ErrorResponse
+
+func (response CompleteFileUpload403JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteFileUpload404JSONResponse ErrorResponse
+
+func (response CompleteFileUpload404JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteFileUpload409JSONResponse ErrorResponse
+
+func (response CompleteFileUpload409JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUploadRequestObject struct {
+	Body *PresignFileUploadJSONRequestBody
+}
+
+type PresignFileUploadResponseObject interface {
+	VisitPresignFileUploadResponse(w http.ResponseWriter) error
+}
+
+type PresignFileUpload200JSONResponse PresignUploadResponse
+
+func (response PresignFileUpload200JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload400JSONResponse ErrorResponse
+
+func (response PresignFileUpload400JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload401JSONResponse ErrorResponse
+
+func (response PresignFileUpload401JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload403JSONResponse ErrorResponse
+
+func (response PresignFileUpload403JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload404JSONResponse ErrorResponse
+
+func (response PresignFileUpload404JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload409JSONResponse ErrorResponse
+
+func (response PresignFileUpload409JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteFileObjectRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type DeleteFileObjectResponseObject interface {
+	VisitDeleteFileObjectResponse(w http.ResponseWriter) error
+}
+
+type DeleteFileObject200JSONResponse StatusResponse
+
+func (response DeleteFileObject200JSONResponse) VisitDeleteFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteFileObject401JSONResponse ErrorResponse
+
+func (response DeleteFileObject401JSONResponse) VisitDeleteFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteFileObject403JSONResponse ErrorResponse
+
+func (response DeleteFileObject403JSONResponse) VisitDeleteFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteFileObject404JSONResponse ErrorResponse
+
+func (response DeleteFileObject404JSONResponse) VisitDeleteFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileDownloadRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type PresignFileDownloadResponseObject interface {
+	VisitPresignFileDownloadResponse(w http.ResponseWriter) error
+}
+
+type PresignFileDownload200JSONResponse PresignDownloadResponse
+
+func (response PresignFileDownload200JSONResponse) VisitPresignFileDownloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileDownload401JSONResponse ErrorResponse
+
+func (response PresignFileDownload401JSONResponse) VisitPresignFileDownloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileDownload403JSONResponse ErrorResponse
+
+func (response PresignFileDownload403JSONResponse) VisitPresignFileDownloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileDownload404JSONResponse ErrorResponse
+
+func (response PresignFileDownload404JSONResponse) VisitPresignFileDownloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObjectRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *MoveFileObjectJSONRequestBody
+}
+
+type MoveFileObjectResponseObject interface {
+	VisitMoveFileObjectResponse(w http.ResponseWriter) error
+}
+
+type MoveFileObject200JSONResponse FileObject
+
+func (response MoveFileObject200JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObject400JSONResponse ErrorResponse
+
+func (response MoveFileObject400JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObject401JSONResponse ErrorResponse
+
+func (response MoveFileObject401JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObject403JSONResponse ErrorResponse
+
+func (response MoveFileObject403JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObject404JSONResponse ErrorResponse
+
+func (response MoveFileObject404JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveFileObject409JSONResponse ErrorResponse
+
+func (response MoveFileObject409JSONResponse) VisitMoveFileObjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAPIHealthRequestObject struct {
 }
 
@@ -4551,6 +6121,1174 @@ func (response RemovePersonRole404JSONResponse) VisitRemovePersonRoleResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSessionsRequestObject struct {
+	Params ListSessionsParams
+}
+
+type ListSessionsResponseObject interface {
+	VisitListSessionsResponse(w http.ResponseWriter) error
+}
+
+type ListSessions200JSONResponse TeachingSessionListResponse
+
+func (response ListSessions200JSONResponse) VisitListSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSessions400JSONResponse ErrorResponse
+
+func (response ListSessions400JSONResponse) VisitListSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSessions401JSONResponse ErrorResponse
+
+func (response ListSessions401JSONResponse) VisitListSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionRequestObject struct {
+	Body *CreateSessionJSONRequestBody
+}
+
+type CreateSessionResponseObject interface {
+	VisitCreateSessionResponse(w http.ResponseWriter) error
+}
+
+type CreateSession201JSONResponse TeachingSessionDetail
+
+func (response CreateSession201JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSession400JSONResponse ErrorResponse
+
+func (response CreateSession400JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSession401JSONResponse ErrorResponse
+
+func (response CreateSession401JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSession403JSONResponse ErrorResponse
+
+func (response CreateSession403JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSession404JSONResponse ErrorResponse
+
+func (response CreateSession404JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSession409JSONResponse ErrorResponse
+
+func (response CreateSession409JSONResponse) VisitCreateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSessionRequestObject struct {
+	Slug string `json:"slug"`
+}
+
+type DeleteSessionResponseObject interface {
+	VisitDeleteSessionResponse(w http.ResponseWriter) error
+}
+
+type DeleteSession200JSONResponse StatusResponse
+
+func (response DeleteSession200JSONResponse) VisitDeleteSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSession400JSONResponse ErrorResponse
+
+func (response DeleteSession400JSONResponse) VisitDeleteSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSession401JSONResponse ErrorResponse
+
+func (response DeleteSession401JSONResponse) VisitDeleteSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSession403JSONResponse ErrorResponse
+
+func (response DeleteSession403JSONResponse) VisitDeleteSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSession404JSONResponse ErrorResponse
+
+func (response DeleteSession404JSONResponse) VisitDeleteSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionBySlugRequestObject struct {
+	Slug string `json:"slug"`
+}
+
+type GetSessionBySlugResponseObject interface {
+	VisitGetSessionBySlugResponse(w http.ResponseWriter) error
+}
+
+type GetSessionBySlug200JSONResponse TeachingSessionDetail
+
+func (response GetSessionBySlug200JSONResponse) VisitGetSessionBySlugResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionBySlug401JSONResponse ErrorResponse
+
+func (response GetSessionBySlug401JSONResponse) VisitGetSessionBySlugResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionBySlug403JSONResponse ErrorResponse
+
+func (response GetSessionBySlug403JSONResponse) VisitGetSessionBySlugResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionBySlug404JSONResponse ErrorResponse
+
+func (response GetSessionBySlug404JSONResponse) VisitGetSessionBySlugResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionRequestObject struct {
+	Slug string `json:"slug"`
+	Body *UpdateSessionJSONRequestBody
+}
+
+type UpdateSessionResponseObject interface {
+	VisitUpdateSessionResponse(w http.ResponseWriter) error
+}
+
+type UpdateSession200JSONResponse TeachingSessionDetail
+
+func (response UpdateSession200JSONResponse) VisitUpdateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSession400JSONResponse ErrorResponse
+
+func (response UpdateSession400JSONResponse) VisitUpdateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSession401JSONResponse ErrorResponse
+
+func (response UpdateSession401JSONResponse) VisitUpdateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSession403JSONResponse ErrorResponse
+
+func (response UpdateSession403JSONResponse) VisitUpdateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSession404JSONResponse ErrorResponse
+
+func (response UpdateSession404JSONResponse) VisitUpdateSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionTextBlockRequestObject struct {
+	Slug string `json:"slug"`
+	Body *CreateSessionTextBlockJSONRequestBody
+}
+
+type CreateSessionTextBlockResponseObject interface {
+	VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error
+}
+
+type CreateSessionTextBlock201JSONResponse SessionTextBlock
+
+func (response CreateSessionTextBlock201JSONResponse) VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionTextBlock400JSONResponse ErrorResponse
+
+func (response CreateSessionTextBlock400JSONResponse) VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionTextBlock401JSONResponse ErrorResponse
+
+func (response CreateSessionTextBlock401JSONResponse) VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionTextBlock403JSONResponse ErrorResponse
+
+func (response CreateSessionTextBlock403JSONResponse) VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSessionTextBlock404JSONResponse ErrorResponse
+
+func (response CreateSessionTextBlock404JSONResponse) VisitCreateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReorderSessionTextBlocksRequestObject struct {
+	Slug string `json:"slug"`
+	Body *ReorderSessionTextBlocksJSONRequestBody
+}
+
+type ReorderSessionTextBlocksResponseObject interface {
+	VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error
+}
+
+type ReorderSessionTextBlocks200JSONResponse SessionTextBlockListResponse
+
+func (response ReorderSessionTextBlocks200JSONResponse) VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReorderSessionTextBlocks400JSONResponse ErrorResponse
+
+func (response ReorderSessionTextBlocks400JSONResponse) VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReorderSessionTextBlocks401JSONResponse ErrorResponse
+
+func (response ReorderSessionTextBlocks401JSONResponse) VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReorderSessionTextBlocks403JSONResponse ErrorResponse
+
+func (response ReorderSessionTextBlocks403JSONResponse) VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReorderSessionTextBlocks404JSONResponse ErrorResponse
+
+func (response ReorderSessionTextBlocks404JSONResponse) VisitReorderSessionTextBlocksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSessionTextBlockRequestObject struct {
+	Slug    string             `json:"slug"`
+	BlockId openapi_types.UUID `json:"blockId"`
+}
+
+type DeleteSessionTextBlockResponseObject interface {
+	VisitDeleteSessionTextBlockResponse(w http.ResponseWriter) error
+}
+
+type DeleteSessionTextBlock200JSONResponse StatusResponse
+
+func (response DeleteSessionTextBlock200JSONResponse) VisitDeleteSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSessionTextBlock401JSONResponse ErrorResponse
+
+func (response DeleteSessionTextBlock401JSONResponse) VisitDeleteSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSessionTextBlock403JSONResponse ErrorResponse
+
+func (response DeleteSessionTextBlock403JSONResponse) VisitDeleteSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSessionTextBlock404JSONResponse ErrorResponse
+
+func (response DeleteSessionTextBlock404JSONResponse) VisitDeleteSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionTextBlockRequestObject struct {
+	Slug    string             `json:"slug"`
+	BlockId openapi_types.UUID `json:"blockId"`
+	Body    *UpdateSessionTextBlockJSONRequestBody
+}
+
+type UpdateSessionTextBlockResponseObject interface {
+	VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error
+}
+
+type UpdateSessionTextBlock200JSONResponse SessionTextBlock
+
+func (response UpdateSessionTextBlock200JSONResponse) VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionTextBlock400JSONResponse ErrorResponse
+
+func (response UpdateSessionTextBlock400JSONResponse) VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionTextBlock401JSONResponse ErrorResponse
+
+func (response UpdateSessionTextBlock401JSONResponse) VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionTextBlock403JSONResponse ErrorResponse
+
+func (response UpdateSessionTextBlock403JSONResponse) VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionTextBlock404JSONResponse ErrorResponse
+
+func (response UpdateSessionTextBlock404JSONResponse) VisitUpdateSessionTextBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndSessionRequestObject struct {
+	Slug string `json:"slug"`
+}
+
+type EndSessionResponseObject interface {
+	VisitEndSessionResponse(w http.ResponseWriter) error
+}
+
+type EndSession200JSONResponse TeachingSessionDetail
+
+func (response EndSession200JSONResponse) VisitEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndSession401JSONResponse ErrorResponse
+
+func (response EndSession401JSONResponse) VisitEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndSession403JSONResponse ErrorResponse
+
+func (response EndSession403JSONResponse) VisitEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndSession404JSONResponse ErrorResponse
+
+func (response EndSession404JSONResponse) VisitEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndSession409JSONResponse ErrorResponse
+
+func (response EndSession409JSONResponse) VisitEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroupsRequestObject struct {
+	Slug string `json:"slug"`
+	Body *UpdateSessionGroupsJSONRequestBody
+}
+
+type UpdateSessionGroupsResponseObject interface {
+	VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error
+}
+
+type UpdateSessionGroups200JSONResponse TeachingSessionDetail
+
+func (response UpdateSessionGroups200JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroups400JSONResponse ErrorResponse
+
+func (response UpdateSessionGroups400JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroups401JSONResponse ErrorResponse
+
+func (response UpdateSessionGroups401JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroups403JSONResponse ErrorResponse
+
+func (response UpdateSessionGroups403JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroups404JSONResponse ErrorResponse
+
+func (response UpdateSessionGroups404JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSessionGroups409JSONResponse ErrorResponse
+
+func (response UpdateSessionGroups409JSONResponse) VisitUpdateSessionGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroupRequestObject struct {
+	Slug    string             `json:"slug"`
+	GroupId openapi_types.UUID `json:"groupId"`
+}
+
+type RemoveSessionGroupResponseObject interface {
+	VisitRemoveSessionGroupResponse(w http.ResponseWriter) error
+}
+
+type RemoveSessionGroup200JSONResponse TeachingSessionDetail
+
+func (response RemoveSessionGroup200JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroup400JSONResponse ErrorResponse
+
+func (response RemoveSessionGroup400JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroup401JSONResponse ErrorResponse
+
+func (response RemoveSessionGroup401JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroup403JSONResponse ErrorResponse
+
+func (response RemoveSessionGroup403JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroup404JSONResponse ErrorResponse
+
+func (response RemoveSessionGroup404JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSectionRequestObject struct {
+	Slug string `json:"slug"`
+	Body *CreateMaterialSectionJSONRequestBody
+}
+
+type CreateMaterialSectionResponseObject interface {
+	VisitCreateMaterialSectionResponse(w http.ResponseWriter) error
+}
+
+type CreateMaterialSection201JSONResponse MaterialSection
+
+func (response CreateMaterialSection201JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSection400JSONResponse ErrorResponse
+
+func (response CreateMaterialSection400JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSection401JSONResponse ErrorResponse
+
+func (response CreateMaterialSection401JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSection403JSONResponse ErrorResponse
+
+func (response CreateMaterialSection403JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSection404JSONResponse ErrorResponse
+
+func (response CreateMaterialSection404JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateMaterialSection409JSONResponse ErrorResponse
+
+func (response CreateMaterialSection409JSONResponse) VisitCreateMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteMaterialSectionRequestObject struct {
+	Slug      string             `json:"slug"`
+	SectionId openapi_types.UUID `json:"sectionId"`
+}
+
+type DeleteMaterialSectionResponseObject interface {
+	VisitDeleteMaterialSectionResponse(w http.ResponseWriter) error
+}
+
+type DeleteMaterialSection200JSONResponse StatusResponse
+
+func (response DeleteMaterialSection200JSONResponse) VisitDeleteMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteMaterialSection401JSONResponse ErrorResponse
+
+func (response DeleteMaterialSection401JSONResponse) VisitDeleteMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteMaterialSection403JSONResponse ErrorResponse
+
+func (response DeleteMaterialSection403JSONResponse) VisitDeleteMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteMaterialSection404JSONResponse ErrorResponse
+
+func (response DeleteMaterialSection404JSONResponse) VisitDeleteMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSectionRequestObject struct {
+	Slug      string             `json:"slug"`
+	SectionId openapi_types.UUID `json:"sectionId"`
+	Body      *RenameMaterialSectionJSONRequestBody
+}
+
+type RenameMaterialSectionResponseObject interface {
+	VisitRenameMaterialSectionResponse(w http.ResponseWriter) error
+}
+
+type RenameMaterialSection200JSONResponse MaterialSection
+
+func (response RenameMaterialSection200JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSection400JSONResponse ErrorResponse
+
+func (response RenameMaterialSection400JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSection401JSONResponse ErrorResponse
+
+func (response RenameMaterialSection401JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSection403JSONResponse ErrorResponse
+
+func (response RenameMaterialSection403JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSection404JSONResponse ErrorResponse
+
+func (response RenameMaterialSection404JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMaterialSection409JSONResponse ErrorResponse
+
+func (response RenameMaterialSection409JSONResponse) VisitRenameMaterialSectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5663,6 +8401,21 @@ type StrictServerInterface interface {
 	// PostAuthSwitchContext Switch server-authoritative active role for current session
 	// (POST /api/v1/auth/switch-context)
 	PostAuthSwitchContext(ctx context.Context, request PostAuthSwitchContextRequestObject) (PostAuthSwitchContextResponseObject, error)
+	// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+	// (POST /api/v1/files/complete)
+	CompleteFileUpload(ctx context.Context, request CompleteFileUploadRequestObject) (CompleteFileUploadResponseObject, error)
+	// PresignFileUpload Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
+	// (POST /api/v1/files/presign)
+	PresignFileUpload(ctx context.Context, request PresignFileUploadRequestObject) (PresignFileUploadResponseObject, error)
+	// DeleteFileObject Delete a file object from a non-locked teaching session and remove its S3 object
+	// (DELETE /api/v1/files/{id})
+	DeleteFileObject(ctx context.Context, request DeleteFileObjectRequestObject) (DeleteFileObjectResponseObject, error)
+	// PresignFileDownload Issue a short-lived PresignedGetObject download URL enforcing No Peeping and tenure
+	// (GET /api/v1/files/{id}/download)
+	PresignFileDownload(ctx context.Context, request PresignFileDownloadRequestObject) (PresignFileDownloadResponseObject, error)
+	// MoveFileObject Move a file object to another material section in the same non-locked session
+	// (PATCH /api/v1/files/{id}/move)
+	MoveFileObject(ctx context.Context, request MoveFileObjectRequestObject) (MoveFileObjectResponseObject, error)
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(ctx context.Context, request GetAPIHealthRequestObject) (GetAPIHealthResponseObject, error)
@@ -5690,6 +8443,51 @@ type StrictServerInterface interface {
 	// RemovePersonRole Revoke a granted role and terminate active sessions using that role
 	// (DELETE /api/v1/persons/{id}/roles/{role})
 	RemovePersonRole(ctx context.Context, request RemovePersonRoleRequestObject) (RemovePersonRoleResponseObject, error)
+	// ListSessions List teaching sessions visible to the authenticated viewer (metadata only)
+	// (GET /api/v1/sessions)
+	ListSessions(ctx context.Context, request ListSessionsRequestObject) (ListSessionsResponseObject, error)
+	// CreateSession Start a combined teaching session after validating all 6 pre-start gates
+	// (POST /api/v1/sessions)
+	CreateSession(ctx context.Context, request CreateSessionRequestObject) (CreateSessionResponseObject, error)
+	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
+	// (DELETE /api/v1/sessions/{slug})
+	DeleteSession(ctx context.Context, request DeleteSessionRequestObject) (DeleteSessionResponseObject, error)
+	// GetSessionBySlug Get teaching session detail enforcing visibility and No Peeping
+	// (GET /api/v1/sessions/{slug})
+	GetSessionBySlug(ctx context.Context, request GetSessionBySlugRequestObject) (GetSessionBySlugResponseObject, error)
+	// UpdateSession Update teaching session metadata when not LOCKED
+	// (PATCH /api/v1/sessions/{slug})
+	UpdateSession(ctx context.Context, request UpdateSessionRequestObject) (UpdateSessionResponseObject, error)
+	// CreateSessionTextBlock Append a GFM Markdown text block to a non-locked teaching session
+	// (POST /api/v1/sessions/{slug}/blocks)
+	CreateSessionTextBlock(ctx context.Context, request CreateSessionTextBlockRequestObject) (CreateSessionTextBlockResponseObject, error)
+	// ReorderSessionTextBlocks Reorder all text blocks in a non-locked teaching session
+	// (PUT /api/v1/sessions/{slug}/blocks/reorder)
+	ReorderSessionTextBlocks(ctx context.Context, request ReorderSessionTextBlocksRequestObject) (ReorderSessionTextBlocksResponseObject, error)
+	// DeleteSessionTextBlock Delete a text block from a non-locked teaching session
+	// (DELETE /api/v1/sessions/{slug}/blocks/{blockId})
+	DeleteSessionTextBlock(ctx context.Context, request DeleteSessionTextBlockRequestObject) (DeleteSessionTextBlockResponseObject, error)
+	// UpdateSessionTextBlock Edit a text block in a non-locked teaching session
+	// (PATCH /api/v1/sessions/{slug}/blocks/{blockId})
+	UpdateSessionTextBlock(ctx context.Context, request UpdateSessionTextBlockRequestObject) (UpdateSessionTextBlockResponseObject, error)
+	// EndSession End a LIVE teaching session, starting the 24h edit window
+	// (POST /api/v1/sessions/{slug}/end)
+	EndSession(ctx context.Context, request EndSessionRequestObject) (EndSessionResponseObject, error)
+	// UpdateSessionGroups Replace participating groups of a non-locked teaching session
+	// (PUT /api/v1/sessions/{slug}/groups)
+	UpdateSessionGroups(ctx context.Context, request UpdateSessionGroupsRequestObject) (UpdateSessionGroupsResponseObject, error)
+	// RemoveSessionGroup Remove one participating group from a non-locked teaching session
+	// (DELETE /api/v1/sessions/{slug}/groups/{groupId})
+	RemoveSessionGroup(ctx context.Context, request RemoveSessionGroupRequestObject) (RemoveSessionGroupResponseObject, error)
+	// CreateMaterialSection Create a flat 1-level material section inside a non-locked teaching session
+	// (POST /api/v1/sessions/{slug}/sections)
+	CreateMaterialSection(ctx context.Context, request CreateMaterialSectionRequestObject) (CreateMaterialSectionResponseObject, error)
+	// DeleteMaterialSection Delete a material section and remove all of its S3 objects
+	// (DELETE /api/v1/sessions/{slug}/sections/{sectionId})
+	DeleteMaterialSection(ctx context.Context, request DeleteMaterialSectionRequestObject) (DeleteMaterialSectionResponseObject, error)
+	// RenameMaterialSection Rename a material section in a non-locked teaching session
+	// (PATCH /api/v1/sessions/{slug}/sections/{sectionId})
+	RenameMaterialSection(ctx context.Context, request RenameMaterialSectionRequestObject) (RenameMaterialSectionResponseObject, error)
 	// ListSpecialGroups List special groups scoped by caller visibility
 	// (GET /api/v1/special-groups)
 	ListSpecialGroups(ctx context.Context, request ListSpecialGroupsRequestObject) (ListSpecialGroupsResponseObject, error)
@@ -6390,6 +9188,153 @@ func (sh *strictHandler) PostAuthSwitchContext(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// CompleteFileUpload operation middleware
+func (sh *strictHandler) CompleteFileUpload(w http.ResponseWriter, r *http.Request) {
+	var request CompleteFileUploadRequestObject
+
+	var body CompleteFileUploadJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CompleteFileUpload(ctx, request.(CompleteFileUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteFileUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CompleteFileUploadResponseObject); ok {
+		if err := validResponse.VisitCompleteFileUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PresignFileUpload operation middleware
+func (sh *strictHandler) PresignFileUpload(w http.ResponseWriter, r *http.Request) {
+	var request PresignFileUploadRequestObject
+
+	var body PresignFileUploadJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PresignFileUpload(ctx, request.(PresignFileUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PresignFileUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PresignFileUploadResponseObject); ok {
+		if err := validResponse.VisitPresignFileUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteFileObject operation middleware
+func (sh *strictHandler) DeleteFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request DeleteFileObjectRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteFileObject(ctx, request.(DeleteFileObjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteFileObject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteFileObjectResponseObject); ok {
+		if err := validResponse.VisitDeleteFileObjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PresignFileDownload operation middleware
+func (sh *strictHandler) PresignFileDownload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request PresignFileDownloadRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PresignFileDownload(ctx, request.(PresignFileDownloadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PresignFileDownload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PresignFileDownloadResponseObject); ok {
+		if err := validResponse.VisitPresignFileDownloadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MoveFileObject operation middleware
+func (sh *strictHandler) MoveFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request MoveFileObjectRequestObject
+
+	request.Id = id
+
+	var body MoveFileObjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MoveFileObject(ctx, request.(MoveFileObjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MoveFileObject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MoveFileObjectResponseObject); ok {
+		if err := validResponse.VisitMoveFileObjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetAPIHealth operation middleware
 func (sh *strictHandler) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 	var request GetAPIHealthRequestObject
@@ -6626,6 +9571,455 @@ func (sh *strictHandler) RemovePersonRole(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemovePersonRoleResponseObject); ok {
 		if err := validResponse.VisitRemovePersonRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSessions operation middleware
+func (sh *strictHandler) ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams) {
+	var request ListSessionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSessions(ctx, request.(ListSessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSessions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSessionsResponseObject); ok {
+		if err := validResponse.VisitListSessionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateSession operation middleware
+func (sh *strictHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
+	var request CreateSessionRequestObject
+
+	var body CreateSessionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateSession(ctx, request.(CreateSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateSessionResponseObject); ok {
+		if err := validResponse.VisitCreateSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSession operation middleware
+func (sh *strictHandler) DeleteSession(w http.ResponseWriter, r *http.Request, slug string) {
+	var request DeleteSessionRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteSession(ctx, request.(DeleteSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSessionResponseObject); ok {
+		if err := validResponse.VisitDeleteSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSessionBySlug operation middleware
+func (sh *strictHandler) GetSessionBySlug(w http.ResponseWriter, r *http.Request, slug string) {
+	var request GetSessionBySlugRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSessionBySlug(ctx, request.(GetSessionBySlugRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSessionBySlug")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSessionBySlugResponseObject); ok {
+		if err := validResponse.VisitGetSessionBySlugResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSession operation middleware
+func (sh *strictHandler) UpdateSession(w http.ResponseWriter, r *http.Request, slug string) {
+	var request UpdateSessionRequestObject
+
+	request.Slug = slug
+
+	var body UpdateSessionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSession(ctx, request.(UpdateSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSessionResponseObject); ok {
+		if err := validResponse.VisitUpdateSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateSessionTextBlock operation middleware
+func (sh *strictHandler) CreateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string) {
+	var request CreateSessionTextBlockRequestObject
+
+	request.Slug = slug
+
+	var body CreateSessionTextBlockJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateSessionTextBlock(ctx, request.(CreateSessionTextBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateSessionTextBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateSessionTextBlockResponseObject); ok {
+		if err := validResponse.VisitCreateSessionTextBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReorderSessionTextBlocks operation middleware
+func (sh *strictHandler) ReorderSessionTextBlocks(w http.ResponseWriter, r *http.Request, slug string) {
+	var request ReorderSessionTextBlocksRequestObject
+
+	request.Slug = slug
+
+	var body ReorderSessionTextBlocksJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReorderSessionTextBlocks(ctx, request.(ReorderSessionTextBlocksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReorderSessionTextBlocks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReorderSessionTextBlocksResponseObject); ok {
+		if err := validResponse.VisitReorderSessionTextBlocksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSessionTextBlock operation middleware
+func (sh *strictHandler) DeleteSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID) {
+	var request DeleteSessionTextBlockRequestObject
+
+	request.Slug = slug
+	request.BlockId = blockId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteSessionTextBlock(ctx, request.(DeleteSessionTextBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSessionTextBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSessionTextBlockResponseObject); ok {
+		if err := validResponse.VisitDeleteSessionTextBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSessionTextBlock operation middleware
+func (sh *strictHandler) UpdateSessionTextBlock(w http.ResponseWriter, r *http.Request, slug string, blockId openapi_types.UUID) {
+	var request UpdateSessionTextBlockRequestObject
+
+	request.Slug = slug
+	request.BlockId = blockId
+
+	var body UpdateSessionTextBlockJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSessionTextBlock(ctx, request.(UpdateSessionTextBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSessionTextBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSessionTextBlockResponseObject); ok {
+		if err := validResponse.VisitUpdateSessionTextBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndSession operation middleware
+func (sh *strictHandler) EndSession(w http.ResponseWriter, r *http.Request, slug string) {
+	var request EndSessionRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EndSession(ctx, request.(EndSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndSessionResponseObject); ok {
+		if err := validResponse.VisitEndSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSessionGroups operation middleware
+func (sh *strictHandler) UpdateSessionGroups(w http.ResponseWriter, r *http.Request, slug string) {
+	var request UpdateSessionGroupsRequestObject
+
+	request.Slug = slug
+
+	var body UpdateSessionGroupsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSessionGroups(ctx, request.(UpdateSessionGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSessionGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSessionGroupsResponseObject); ok {
+		if err := validResponse.VisitUpdateSessionGroupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveSessionGroup operation middleware
+func (sh *strictHandler) RemoveSessionGroup(w http.ResponseWriter, r *http.Request, slug string, groupId openapi_types.UUID) {
+	var request RemoveSessionGroupRequestObject
+
+	request.Slug = slug
+	request.GroupId = groupId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveSessionGroup(ctx, request.(RemoveSessionGroupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveSessionGroup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveSessionGroupResponseObject); ok {
+		if err := validResponse.VisitRemoveSessionGroupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateMaterialSection operation middleware
+func (sh *strictHandler) CreateMaterialSection(w http.ResponseWriter, r *http.Request, slug string) {
+	var request CreateMaterialSectionRequestObject
+
+	request.Slug = slug
+
+	var body CreateMaterialSectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateMaterialSection(ctx, request.(CreateMaterialSectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateMaterialSection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateMaterialSectionResponseObject); ok {
+		if err := validResponse.VisitCreateMaterialSectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteMaterialSection operation middleware
+func (sh *strictHandler) DeleteMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID) {
+	var request DeleteMaterialSectionRequestObject
+
+	request.Slug = slug
+	request.SectionId = sectionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteMaterialSection(ctx, request.(DeleteMaterialSectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteMaterialSection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteMaterialSectionResponseObject); ok {
+		if err := validResponse.VisitDeleteMaterialSectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameMaterialSection operation middleware
+func (sh *strictHandler) RenameMaterialSection(w http.ResponseWriter, r *http.Request, slug string, sectionId openapi_types.UUID) {
+	var request RenameMaterialSectionRequestObject
+
+	request.Slug = slug
+	request.SectionId = sectionId
+
+	var body RenameMaterialSectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RenameMaterialSection(ctx, request.(RenameMaterialSectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameMaterialSection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameMaterialSectionResponseObject); ok {
+		if err := validResponse.VisitRenameMaterialSectionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

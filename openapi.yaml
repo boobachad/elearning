@@ -1778,6 +1778,945 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/sessions:
+    get:
+      operationId: listSessions
+      summary: List teaching sessions visible to the authenticated viewer (metadata only)
+      parameters:
+        - name: group_type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionGroupType"
+        - name: academic_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: special_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: lifecycle_state
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionLifecycleFilter"
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Teaching session summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionListResponse"
+        "400":
+          description: Invalid filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createSession
+      summary: Start a combined teaching session after validating all 6 pre-start gates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionRequest"
+      responses:
+        "201":
+          description: Teaching session created and live
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "400":
+          description: Gate validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Instructor not authorized for participating groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Group or subject not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A participating group already has a LIVE session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}:
+    get:
+      operationId: getSessionBySlug
+      summary: Get teaching session detail enforcing visibility and No Peeping
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Teaching session detail with text blocks and material sections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or No Peeping violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateSession
+      summary: Update teaching session metadata when not LOCKED
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSessionRequest"
+      responses:
+        "200":
+          description: Teaching session updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteSession
+      summary: Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Live session must be ended first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/end:
+    post:
+      operationId: endSession
+      summary: End a LIVE teaching session, starting the 24h edit window
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Session already ended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/groups:
+    put:
+      operationId: updateSessionGroups
+      summary: Replace participating groups of a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSessionGroupsRequest"
+      responses:
+        "200":
+          description: Participating groups updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "400":
+          description: Group validation failure or CANNOT_REMOVE_LAST_GROUP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Target group already has a LIVE session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/groups/{groupId}:
+    delete:
+      operationId: removeSessionGroup
+      summary: Remove one participating group from a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Participating group removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeachingSessionDetail"
+        "400":
+          description: CANNOT_REMOVE_LAST_GROUP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/blocks:
+    post:
+      operationId: createSessionTextBlock
+      summary: Append a GFM Markdown text block to a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTextBlockRequest"
+      responses:
+        "201":
+          description: Text block created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionTextBlock"
+        "400":
+          description: Invalid content length
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/blocks/reorder:
+    put:
+      operationId: reorderSessionTextBlocks
+      summary: Reorder all text blocks in a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderTextBlocksRequest"
+      responses:
+        "200":
+          description: Text blocks reordered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionTextBlockListResponse"
+        "400":
+          description: Invalid block_ids permutation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/blocks/{blockId}:
+    patch:
+      operationId: updateSessionTextBlock
+      summary: Edit a text block in a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: blockId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTextBlockRequest"
+      responses:
+        "200":
+          description: Text block updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionTextBlock"
+        "400":
+          description: Invalid content length
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or text block not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteSessionTextBlock
+      summary: Delete a text block from a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: blockId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Text block deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or text block not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/sections:
+    post:
+      operationId: createMaterialSection
+      summary: Create a flat 1-level material section inside a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMaterialSectionRequest"
+      responses:
+        "201":
+          description: Material section created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaterialSection"
+        "400":
+          description: Invalid section name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate material section name in session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{slug}/sections/{sectionId}:
+    patch:
+      operationId: renameMaterialSection
+      summary: Rename a material section in a non-locked teaching session
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sectionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMaterialSectionRequest"
+      responses:
+        "200":
+          description: Material section renamed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaterialSection"
+        "400":
+          description: Invalid section name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or section not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate material section name in session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteMaterialSection
+      summary: Delete a material section and remove all of its S3 objects
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sectionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Material section deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or section not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/files/presign:
+    post:
+      operationId: presignFileUpload
+      summary: Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PresignUploadRequest"
+      responses:
+        "200":
+          description: Presigned upload URL issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresignUploadResponse"
+        "400":
+          description: Preflight validation error (archive prohibited, size limit, bad SHA-256)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or section not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Filename collision in section
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/files/complete:
+    post:
+      operationId: completeFileUpload
+      summary: Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteUploadRequest"
+      responses:
+        "200":
+          description: File upload completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileObject"
+        "400":
+          description: Missing upload, size mismatch, or prohibited archive magic bytes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: File object not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Upload failed or filename conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/files/{id}/download:
+    get:
+      operationId: presignFileDownload
+      summary: Issue a short-lived PresignedGetObject download URL enforcing No Peeping and tenure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Presigned download URL issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresignDownloadResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or No Peeping violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/files/{id}/move:
+    patch:
+      operationId: moveFileObject
+      summary: Move a file object to another material section in the same non-locked session
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveFileRequest"
+      responses:
+        "200":
+          description: File moved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileObject"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: File or target section not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Filename collision in target section
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/files/{id}:
+    delete:
+      operationId: deleteFileObject
+      summary: Delete a file object from a non-locked teaching session and remove its S3 object
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: File deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden or session locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     Role:
@@ -3024,3 +3963,529 @@ components:
           type: integer
         total_group_count:
           type: integer
+
+    SessionGroupType:
+      type: string
+      enum:
+        - ACADEMIC
+        - SPECIAL
+
+    SessionLifecycleState:
+      type: string
+      enum:
+        - LIVE
+        - ENDED
+        - LOCKED
+
+    SessionLifecycleFilter:
+      type: string
+      enum:
+        - ALL
+        - LIVE
+        - ENDED
+        - LOCKED
+
+    FileUploadStatus:
+      type: string
+      enum:
+        - PENDING
+        - COMPLETE
+        - FAILED
+
+    SessionGroupSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - name
+        - group_type
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        group_type:
+          $ref: "#/components/schemas/SessionGroupType"
+
+    TeachingSessionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - title
+        - group_type
+        - instructor_id
+        - instructor_name
+        - lifecycle_state
+        - started_at
+        - created_at
+        - updated_at
+        - groups
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        title:
+          type: string
+        group_type:
+          $ref: "#/components/schemas/SessionGroupType"
+        subject_id:
+          type: string
+          format: uuid
+          nullable: true
+        subject_code:
+          type: string
+          nullable: true
+        subject_name:
+          type: string
+          nullable: true
+        instructor_id:
+          type: string
+          format: uuid
+        instructor_name:
+          type: string
+        lifecycle_state:
+          $ref: "#/components/schemas/SessionLifecycleState"
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        editable_until:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionGroupSummary"
+
+    TeachingSessionListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeachingSessionSummary"
+
+    SessionTextBlock:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - session_id
+        - position
+        - content
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SessionTextBlockListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionTextBlock"
+
+    FileObject:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - material_section_id
+        - session_id
+        - filename
+        - content_type
+        - size_bytes
+        - sha256_hex
+        - upload_status
+        - uploaded_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        material_section_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        sha256_hex:
+          type: string
+        upload_status:
+          $ref: "#/components/schemas/FileUploadStatus"
+        uploaded_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    MaterialSection:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - session_id
+        - name
+        - files
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileObject"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TeachingSessionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - anchor_id
+        - slug
+        - title
+        - group_type
+        - instructor_id
+        - instructor_name
+        - lifecycle_state
+        - started_at
+        - created_at
+        - updated_at
+        - groups
+        - text_blocks
+        - material_sections
+      properties:
+        id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        slug:
+          type: string
+        title:
+          type: string
+        group_type:
+          $ref: "#/components/schemas/SessionGroupType"
+        subject_id:
+          type: string
+          format: uuid
+          nullable: true
+        subject_code:
+          type: string
+          nullable: true
+        subject_name:
+          type: string
+          nullable: true
+        instructor_id:
+          type: string
+          format: uuid
+        instructor_name:
+          type: string
+        lifecycle_state:
+          $ref: "#/components/schemas/SessionLifecycleState"
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        editable_until:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionGroupSummary"
+        text_blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionTextBlock"
+        material_sections:
+          type: array
+          items:
+            $ref: "#/components/schemas/MaterialSection"
+
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - group_type
+      properties:
+        title:
+          type: string
+        group_type:
+          $ref: "#/components/schemas/SessionGroupType"
+        subject_id:
+          type: string
+          format: uuid
+          nullable: true
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        special_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    UpdateSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+      properties:
+        title:
+          type: string
+
+    UpdateSessionGroupsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        special_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    CreateTextBlockRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - content
+      properties:
+        content:
+          type: string
+
+    UpdateTextBlockRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - content
+      properties:
+        content:
+          type: string
+
+    ReorderTextBlocksRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - block_ids
+      properties:
+        block_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    CreateMaterialSectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+
+    UpdateMaterialSectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+
+    PresignUploadRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - session_id
+        - filename
+        - content_type
+        - size_bytes
+        - sha256_hex
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        material_section_id:
+          type: string
+          format: uuid
+          nullable: true
+        section_name:
+          type: string
+          nullable: true
+        filename:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        sha256_hex:
+          type: string
+        replace_file_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    PresignUploadResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - file_id
+        - material_section_id
+        - object_key
+        - upload_url
+        - method
+        - expires_at
+      properties:
+        file_id:
+          type: string
+          format: uuid
+        material_section_id:
+          type: string
+          format: uuid
+        object_key:
+          type: string
+        upload_url:
+          type: string
+        method:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    CompleteUploadRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - file_id
+      properties:
+        file_id:
+          type: string
+          format: uuid
+
+    PresignDownloadResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - file_id
+        - filename
+        - content_type
+        - size_bytes
+        - download_url
+        - expires_at
+      properties:
+        file_id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        download_url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    MoveFileRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - target_section_id
+      properties:
+        target_section_id:
+          type: string
+          format: uuid

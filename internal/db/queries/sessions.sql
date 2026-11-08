@@ -1,0 +1,416 @@
+-- name: LockSpecialGroupsByIDs :many
+SELECT
+    id,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state
+FROM special_groups
+WHERE id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: CountSubjectMappingsForAcademicGroups :one
+SELECT count(*)::bigint
+FROM subject_academic_groups
+WHERE subject_id = $1
+  AND academic_group_id = ANY(sqlc.arg(academic_group_ids)::uuid[]);
+
+-- name: CountActiveAcademicInstructorAllocationsForGroups :one
+SELECT count(*)::bigint
+FROM academic_group_instructor_allocations
+WHERE instructor_id = $1
+  AND academic_group_id = ANY(sqlc.arg(academic_group_ids)::uuid[])
+  AND revoked_at IS NULL;
+
+-- name: CountActiveSpecialInstructorAllocationsForGroups :one
+SELECT count(*)::bigint
+FROM special_group_instructor_allocations
+WHERE instructor_id = $1
+  AND special_group_id = ANY(sqlc.arg(special_group_ids)::uuid[])
+  AND revoked_at IS NULL;
+
+-- name: CountLiveSessionsForAcademicGroups :one
+SELECT count(DISTINCT ts.id)::bigint
+FROM teaching_sessions ts
+JOIN session_groups sg ON sg.session_id = ts.id
+WHERE ts.ended_at IS NULL
+  AND sg.academic_group_id = ANY(sqlc.arg(academic_group_ids)::uuid[])
+  AND (sqlc.narg(exclude_session_id)::uuid IS NULL OR ts.id != sqlc.narg(exclude_session_id)::uuid);
+
+-- name: CountLiveSessionsForSpecialGroups :one
+SELECT count(DISTINCT ts.id)::bigint
+FROM teaching_sessions ts
+JOIN session_groups sg ON sg.session_id = ts.id
+WHERE ts.ended_at IS NULL
+  AND sg.special_group_id = ANY(sqlc.arg(special_group_ids)::uuid[])
+  AND (sqlc.narg(exclude_session_id)::uuid IS NULL OR ts.id != sqlc.narg(exclude_session_id)::uuid);
+
+-- name: CreateTeachingSession :one
+INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, anchor_id, title, group_type, subject_id, instructor_id, started_at, ended_at, created_at, updated_at;
+
+-- name: InsertSessionAcademicGroup :exec
+INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
+VALUES ($1, 'ACADEMIC', $2, NULL);
+
+-- name: InsertSessionSpecialGroup :exec
+INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
+VALUES ($1, 'SPECIAL', NULL, $2);
+
+-- name: DeleteSessionGroupsBySessionID :exec
+DELETE FROM session_groups
+WHERE session_id = $1;
+
+-- name: DeleteSessionAcademicGroup :execrows
+DELETE FROM session_groups
+WHERE session_id = $1
+  AND academic_group_id = $2;
+
+-- name: DeleteSessionSpecialGroup :execrows
+DELETE FROM session_groups
+WHERE session_id = $1
+  AND special_group_id = $2;
+
+-- name: ListSessionGroupIDs :many
+SELECT
+    group_type,
+    academic_group_id,
+    special_group_id
+FROM session_groups
+WHERE session_id = $1;
+
+-- name: GetTeachingSessionByAnchorID :one
+SELECT
+    ts.id,
+    ts.anchor_id,
+    ts.title,
+    ts.group_type,
+    ts.subject_id,
+    sub.subject_code,
+    sub.name AS subject_name,
+    ts.instructor_id,
+    p.name AS instructor_name,
+    ts.started_at,
+    ts.ended_at,
+    (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
+    CASE
+        WHEN ts.ended_at IS NULL THEN 'LIVE'
+        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        ELSE 'LOCKED'
+    END::text AS lifecycle_state,
+    ts.created_at,
+    ts.updated_at
+FROM teaching_sessions ts
+JOIN persons p ON p.id = ts.instructor_id
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE ts.anchor_id = $1;
+
+-- name: GetTeachingSessionByID :one
+SELECT
+    ts.id,
+    ts.anchor_id,
+    ts.title,
+    ts.group_type,
+    ts.subject_id,
+    sub.subject_code,
+    sub.name AS subject_name,
+    ts.instructor_id,
+    p.name AS instructor_name,
+    ts.started_at,
+    ts.ended_at,
+    (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
+    CASE
+        WHEN ts.ended_at IS NULL THEN 'LIVE'
+        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        ELSE 'LOCKED'
+    END::text AS lifecycle_state,
+    ts.created_at,
+    ts.updated_at
+FROM teaching_sessions ts
+JOIN persons p ON p.id = ts.instructor_id
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE ts.id = $1;
+
+-- name: GetTeachingSessionForUpdate :one
+SELECT
+    id,
+    anchor_id,
+    title,
+    group_type,
+    subject_id,
+    instructor_id,
+    started_at,
+    ended_at,
+    CASE
+        WHEN ended_at IS NULL THEN 'LIVE'
+        WHEN now() < ended_at + interval '24 hours' THEN 'ENDED'
+        ELSE 'LOCKED'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM teaching_sessions
+WHERE id = $1
+FOR UPDATE;
+
+-- name: ListSessionGroupsBySessionIDs :many
+SELECT
+    sg.session_id,
+    sg.group_type,
+    COALESCE(ag.id, spg.id)::uuid AS group_id,
+    COALESCE(ag.anchor_id, spg.anchor_id)::text AS anchor_id,
+    ag.tiers,
+    ag.canonical_key,
+    spg.name AS special_group_name
+FROM session_groups sg
+LEFT JOIN academic_groups ag ON ag.id = sg.academic_group_id
+LEFT JOIN special_groups spg ON spg.id = sg.special_group_id
+WHERE sg.session_id = ANY(sqlc.arg(session_ids)::uuid[])
+ORDER BY COALESCE(ag.canonical_key, lower(spg.name)) ASC;
+
+-- name: ListTeachingSessions :many
+SELECT
+    ts.id,
+    ts.anchor_id,
+    ts.title,
+    ts.group_type,
+    ts.subject_id,
+    sub.subject_code,
+    sub.name AS subject_name,
+    ts.instructor_id,
+    p.name AS instructor_name,
+    ts.started_at,
+    ts.ended_at,
+    (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
+    CASE
+        WHEN ts.ended_at IS NULL THEN 'LIVE'
+        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        ELSE 'LOCKED'
+    END::text AS lifecycle_state,
+    ts.created_at,
+    ts.updated_at
+FROM teaching_sessions ts
+JOIN persons p ON p.id = ts.instructor_id
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_type)::text)
+  AND (
+      sqlc.narg(academic_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.academic_group_id = sqlc.narg(academic_group_id)::uuid
+      )
+  )
+  AND (
+      sqlc.narg(special_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.special_group_id = sqlc.narg(special_group_id)::uuid
+      )
+  )
+  AND (sqlc.narg(subject_id)::uuid IS NULL OR ts.subject_id = sqlc.narg(subject_id)::uuid)
+  AND (
+      sqlc.narg(lifecycle_state)::text IS NULL
+      OR sqlc.narg(lifecycle_state)::text = 'ALL'
+      OR (
+          CASE
+              WHEN ts.ended_at IS NULL THEN 'LIVE'
+              WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+              ELSE 'LOCKED'
+          END
+      ) = sqlc.narg(lifecycle_state)::text
+  )
+  AND (
+      sqlc.narg(search_like)::text IS NULL
+      OR ts.title ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+  )
+  AND (
+      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          sqlc.arg(viewer_role)::text = 'FACULTY'
+          AND (
+              ts.instructor_id = sqlc.arg(viewer_id)::uuid
+              OR ts.group_type = 'ACADEMIC'
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_instructor_allocations agia
+                        ON agia.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND agia.revoked_at IS NULL
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'STUDENT'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_memberships agm
+                        ON agm.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_memberships sgm
+                        ON sgm.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                  )
+              )
+          )
+      )
+  )
+ORDER BY ts.started_at DESC, ts.created_at DESC;
+
+-- name: UpdateTeachingSessionTitle :exec
+UPDATE teaching_sessions
+SET title = $2,
+    updated_at = now()
+WHERE id = $1;
+
+-- name: EndTeachingSession :exec
+UPDATE teaching_sessions
+SET ended_at = now(),
+    updated_at = now()
+WHERE id = $1;
+
+-- name: ListSessionFileObjectKeys :many
+SELECT object_key
+FROM file_objects
+WHERE session_id = $1;
+
+-- name: DeleteTeachingSession :exec
+DELETE FROM teaching_sessions
+WHERE id = $1;
+
+-- name: ListSessionTextBlocks :many
+SELECT id, session_id, position, content, created_at, updated_at
+FROM session_text_blocks
+WHERE session_id = $1
+ORDER BY position ASC;
+
+-- name: GetMaxTextBlockPosition :one
+SELECT COALESCE(MAX(position), 0)::int AS max_position
+FROM session_text_blocks
+WHERE session_id = $1;
+
+-- name: CreateSessionTextBlock :one
+INSERT INTO session_text_blocks (session_id, position, content)
+VALUES ($1, $2, $3)
+RETURNING id, session_id, position, content, created_at, updated_at;
+
+-- name: UpdateSessionTextBlockContent :one
+UPDATE session_text_blocks
+SET content = $3,
+    updated_at = now()
+WHERE id = $1
+  AND session_id = $2
+RETURNING id, session_id, position, content, created_at, updated_at;
+
+-- name: UpdateSessionTextBlockPosition :exec
+UPDATE session_text_blocks
+SET position = $3,
+    updated_at = now()
+WHERE id = $1
+  AND session_id = $2;
+
+-- name: DeleteSessionTextBlock :execrows
+DELETE FROM session_text_blocks
+WHERE id = $1
+  AND session_id = $2;
+
+-- name: ListMaterialSectionsBySession :many
+SELECT id, session_id, name, created_at, updated_at
+FROM material_sections
+WHERE session_id = $1
+ORDER BY lower(name) ASC, created_at ASC;
+
+-- name: ListCompleteFileObjectsBySession :many
+SELECT
+    id,
+    material_section_id,
+    session_id,
+    filename,
+    object_key,
+    content_type,
+    size_bytes,
+    sha256_hex,
+    upload_status,
+    uploaded_by,
+    replace_file_id,
+    created_at,
+    completed_at
+FROM file_objects
+WHERE session_id = $1
+  AND upload_status = 'COMPLETE'
+ORDER BY lower(filename) ASC, created_at ASC;
+
+-- name: RenameMaterialSection :one
+UPDATE material_sections
+SET name = $3,
+    updated_at = now()
+WHERE id = $1
+  AND session_id = $2
+RETURNING id, session_id, name, created_at, updated_at;
+
+-- name: ListSectionFileObjectKeys :many
+SELECT object_key
+FROM file_objects
+WHERE material_section_id = $1;
+
+-- name: DeleteMaterialSection :execrows
+DELETE FROM material_sections
+WHERE id = $1
+  AND session_id = $2;

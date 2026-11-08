@@ -51,6 +51,30 @@ type EmployeeAffiliation struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type FileObject struct {
+	ID                pgtype.UUID        `json:"id"`
+	MaterialSectionID pgtype.UUID        `json:"material_section_id"`
+	SessionID         pgtype.UUID        `json:"session_id"`
+	Filename          string             `json:"filename"`
+	ObjectKey         string             `json:"object_key"`
+	ContentType       string             `json:"content_type"`
+	SizeBytes         int64              `json:"size_bytes"`
+	Sha256Hex         string             `json:"sha256_hex"`
+	UploadStatus      string             `json:"upload_status"`
+	UploadedBy        pgtype.UUID        `json:"uploaded_by"`
+	ReplaceFileID     pgtype.UUID        `json:"replace_file_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	CompletedAt       pgtype.Timestamptz `json:"completed_at"`
+}
+
+type MaterialSection struct {
+	ID        pgtype.UUID        `json:"id"`
+	SessionID pgtype.UUID        `json:"session_id"`
+	Name      string             `json:"name"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Person struct {
 	ID            pgtype.UUID        `json:"id"`
 	Name          string             `json:"name"`
@@ -78,6 +102,22 @@ type PersonSession struct {
 	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
 	IdleExpiresAt pgtype.Timestamptz `json:"idle_expires_at"`
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type SessionGroup struct {
+	SessionID       pgtype.UUID `json:"session_id"`
+	GroupType       string      `json:"group_type"`
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	SpecialGroupID  pgtype.UUID `json:"special_group_id"`
+}
+
+type SessionTextBlock struct {
+	ID        pgtype.UUID        `json:"id"`
+	SessionID pgtype.UUID        `json:"session_id"`
+	Position  int32              `json:"position"`
+	Content   string             `json:"content"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 type SpecialGroup struct {
@@ -122,4 +162,17 @@ type SubjectAcademicGroup struct {
 	SubjectID       pgtype.UUID        `json:"subject_id"`
 	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
 	MappedAt        pgtype.Timestamptz `json:"mapped_at"`
+}
+
+type TeachingSession struct {
+	ID           pgtype.UUID        `json:"id"`
+	AnchorID     string             `json:"anchor_id"`
+	Title        string             `json:"title"`
+	GroupType    string             `json:"group_type"`
+	SubjectID    pgtype.UUID        `json:"subject_id"`
+	InstructorID pgtype.UUID        `json:"instructor_id"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+	EndedAt      pgtype.Timestamptz `json:"ended_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }

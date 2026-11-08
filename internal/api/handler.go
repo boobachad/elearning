@@ -11,6 +11,8 @@ import (
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/session"
+	"github.com/boobachad/elearning/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -29,11 +31,21 @@ type Server struct {
 	auth     *auth.Service
 	person   *person.Service
 	academic *academic.Service
+	storage  *storage.Service
+	session  *session.Service
 	logger   *slog.Logger
 }
 
 // NewServer constructs an API strict-server handler.
-func NewServer(pool *pgxpool.Pool, authSvc *auth.Service, personSvc *person.Service, academicSvc *academic.Service, logger *slog.Logger) *Server {
+func NewServer(
+	pool *pgxpool.Pool,
+	authSvc *auth.Service,
+	personSvc *person.Service,
+	academicSvc *academic.Service,
+	storageSvc *storage.Service,
+	sessionSvc *session.Service,
+	logger *slog.Logger,
+) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -43,6 +55,8 @@ func NewServer(pool *pgxpool.Pool, authSvc *auth.Service, personSvc *person.Serv
 		auth:     authSvc,
 		person:   personSvc,
 		academic: academicSvc,
+		storage:  storageSvc,
+		session:  sessionSvc,
 		logger:   logger,
 	}
 }
@@ -531,6 +545,18 @@ func mapDomainError(err error) (int, ErrorResponse, bool) {
 		return acErr.Status, ErrorResponse{
 			Code:    acErr.Code,
 			Message: acErr.Message,
+		}, true
+	}
+	if stErr, ok := storage.AsError(err); ok {
+		return stErr.Status, ErrorResponse{
+			Code:    stErr.Code,
+			Message: stErr.Message,
+		}, true
+	}
+	if seErr, ok := session.AsError(err); ok {
+		return seErr.Status, ErrorResponse{
+			Code:    seErr.Code,
+			Message: seErr.Message,
 		}, true
 	}
 	return 0, ErrorResponse{}, false

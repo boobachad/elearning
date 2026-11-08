@@ -17,6 +17,8 @@ import (
 	"github.com/boobachad/elearning/internal/config"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/session"
+	"github.com/boobachad/elearning/internal/storage"
 	"github.com/boobachad/elearning/migrations"
 	"github.com/boobachad/elearning/web"
 )
@@ -52,11 +54,29 @@ func run() error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
+	minioClient, err := storage.NewMinIOClient(cfg)
+	if err != nil {
+		return fmt.Errorf("initialize s3 client: %w", err)
+	}
+	storageSvc := storage.NewService(pool, minioClient, cfg.S3Bucket)
+	if err := storageSvc.EnsureBucket(ctx); err != nil {
+		return fmt.Errorf("ensure s3 bucket: %w", err)
+	}
+	sessionSvc := session.NewService(pool, storageSvc)
+
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		storageSvc.StartOrphanCleanupWorker(ctx, time.Hour, 24*time.Hour, logger)
+	}()
+
 	router := api.NewRouter(api.RouterOptions{
 		Pool:            pool,
 		WebFS:           web.DistFS,
 		Logger:          logger,
-		AuthService:     auth.NewService(pool, auth.Config{
+		S3Endpoint:      cfg.S3Endpoint,
+		S3UseSSL:        cfg.S3UseSSL,
+		AuthService: auth.NewService(pool, auth.Config{
 			GoogleClientID:      cfg.GoogleClientID,
 			SessionCookieSecure: cfg.SessionCookieSecure,
 			SessionIdleTTL:      cfg.SessionIdleTTL,
@@ -64,6 +84,8 @@ func run() error {
 		}),
 		PersonService:   person.NewService(pool),
 		AcademicService: academic.NewService(pool),
+		StorageService:  storageSvc,
+		SessionService:  sessionSvc,
 	})
 
 	srv := &http.Server{
@@ -87,14 +109,18 @@ func run() error {
 
 	select {
 	case serveErr := <-errCh:
+		stop()
+		<-workerDone
 		return serveErr
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if shutdownErr := srv.Shutdown(shutdownCtx); shutdownErr != nil {
+			<-workerDone
 			return fmt.Errorf("graceful shutdown: %w", shutdownErr)
 		}
+		<-workerDone
 		return <-errCh
 	}
 }
