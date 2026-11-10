@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import {
   type AcademicGroupDetail,
@@ -7,11 +7,13 @@ import {
   apiClient,
   type GroupLifecycleState,
   type Subject,
+  type TeachingSessionSummary,
   toApiRequestError,
 } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { canViewSubjects } from "../auth/roles";
+import { canStartSession, canViewSubjects } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
+import { SessionSummaryList } from "./SessionsPage";
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -61,6 +63,42 @@ export function GroupSubjectPage() {
           res.response.status,
           res.error,
           "Unable to load subject mapping.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
+  const matchedSubjectFromGroup = groupQuery.data?.subjects.find(
+    (s) => s.subject_code.toLowerCase() === decodedCode.toLowerCase(),
+  );
+  const matchedSubjectFromQuery = (subjectsQuery.data ?? []).find(
+    (s) => s.subject_code.toLowerCase() === decodedCode.toLowerCase(),
+  );
+  const resolvedSubjectId =
+    matchedSubjectFromQuery?.id ?? matchedSubjectFromGroup?.id;
+
+  const sessionsQuery = useQuery({
+    queryKey: ["sessions", "group-subject", groupId, resolvedSubjectId],
+    enabled: Boolean(groupId && resolvedSubjectId),
+    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: {
+          query: {
+            academic_group_id: groupId,
+            subject_id: resolvedSubjectId,
+          },
+        },
+      });
+      if (res.response.status === 404) {
+        return [];
+      }
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load teaching sessions.",
         );
       }
       return res.data.items;
@@ -160,13 +198,44 @@ export function GroupSubjectPage() {
         />
       ) : null}
 
-      <section className="rounded-md border border-border-hairline bg-surface p-5 space-y-2">
-        <h2 className="text-base font-semibold text-ink-strong">
-          Teaching sessions
-        </h2>
-        <p className="text-sm text-ink-muted">
-          No teaching sessions recorded for this subject in this cohort.
-        </p>
+      <section className="rounded-md border border-border-hairline bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <h2 className="text-base font-semibold text-ink-strong">
+            Teaching sessions
+          </h2>
+
+          {person &&
+          canStartSession(person.active_role) &&
+          group.lifecycle_state === "OPEN" ? (
+            <Link
+              to={`/sessions?start=1&group_type=ACADEMIC&academic_group_id=${encodeURIComponent(group.id)}${resolvedSubjectId ? `&subject_id=${encodeURIComponent(resolvedSubjectId)}` : ""}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Start session</span>
+            </Link>
+          ) : null}
+        </div>
+
+        {sessionsQuery.error ? (
+          <div className="border-t border-border-hairline p-4">
+            <AlertBanner
+              variant="error"
+              message={
+                sessionsQuery.error instanceof ApiRequestError
+                  ? sessionsQuery.error.message
+                  : "Unable to load teaching sessions."
+              }
+            />
+          </div>
+        ) : person ? (
+          <SessionSummaryList
+            sessions={sessionsQuery.data ?? []}
+            viewerRole={person.active_role}
+            viewerId={person.id}
+            emptyMessage="No teaching sessions recorded for this subject in this cohort."
+          />
+        ) : null}
       </section>
 
       <section className="rounded-md border border-border-hairline bg-surface p-5 space-y-3">

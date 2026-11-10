@@ -65,6 +65,16 @@ function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
   if (pathname === "/subjects") {
     return [{ label: "Home", to: "/" }, { label: "Subjects" }];
   }
+  if (pathname === "/sessions") {
+    return [{ label: "Home", to: "/" }, { label: "Sessions" }];
+  }
+  if (pathname.startsWith("/sessions/")) {
+    return [
+      { label: "Home", to: "/" },
+      { label: "Sessions", to: "/sessions" },
+      { label: "Session" },
+    ];
+  }
   if (pathname === "/people") {
     return [{ label: "Home", to: "/" }, { label: "People" }];
   }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -7,6 +7,7 @@ import {
   Outlet,
   Route,
   Routes,
+  useLocation,
 } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
@@ -22,6 +23,8 @@ import { LoginPage } from "./pages/LoginPage";
 import { ManagePeoplePage } from "./pages/ManagePeoplePage";
 import { PeopleDirectoryPage } from "./pages/PeopleDirectoryPage";
 import { PersonDashboardPage } from "./pages/PersonDashboardPage";
+import { SessionDetailPage } from "./pages/SessionDetailPage";
+import { SessionsPage } from "./pages/SessionsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SpecialGroupsPage } from "./pages/SpecialGroupsPage";
 import { SubjectsPage } from "./pages/SubjectsPage";
@@ -69,10 +72,31 @@ function RequireSubjectsRole() {
   return <Outlet />;
 }
 
+function isDenseWorkspaceRoute(pathname: string): boolean {
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length === 2 && segments[0] === "sessions") {
+    return true;
+  }
+  if (
+    segments.length === 4 &&
+    segments[0] === "groups" &&
+    segments[2] === "subjects"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function AuthenticatedLayout() {
   const { person, switchRole, logout } = useAuth();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const location = useLocation();
+  const denseRoute = isDenseWorkspaceRoute(location.pathname);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => denseRoute);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    setSidebarCollapsed(isDenseWorkspaceRoute(location.pathname));
+  }, [location.pathname]);
 
   if (!person) {
     return <Navigate to="/login" replace />;
@@ -142,6 +166,8 @@ export function AppShell() {
               <Route element={<RequireSubjectsRole />}>
                 <Route path="/subjects" element={<SubjectsPage />} />
               </Route>
+              <Route path="/sessions" element={<SessionsPage />} />
+              <Route path="/sessions/:slug" element={<SessionDetailPage />} />
               <Route path="/persons/:id" element={<PersonDashboardPage />} />
               <Route path="/people" element={<PeopleDirectoryPage />} />
               <Route element={<RequireManagementRole />}>

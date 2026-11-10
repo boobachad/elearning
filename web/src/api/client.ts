@@ -82,6 +82,49 @@ export type MapSubjectGroupsRequest =
   components["schemas"]["MapSubjectGroupsRequest"];
 export type MapSubjectGroupsResponse =
   components["schemas"]["MapSubjectGroupsResponse"];
+export type SessionGroupType = components["schemas"]["SessionGroupType"];
+export type SessionLifecycleState =
+  components["schemas"]["SessionLifecycleState"];
+export type SessionLifecycleFilter =
+  components["schemas"]["SessionLifecycleFilter"];
+export type FileUploadStatus = components["schemas"]["FileUploadStatus"];
+export type SessionGroupSummary = components["schemas"]["SessionGroupSummary"];
+export type TeachingSessionSummary =
+  components["schemas"]["TeachingSessionSummary"];
+export type TeachingSessionListResponse =
+  components["schemas"]["TeachingSessionListResponse"];
+export type SessionTextBlock = components["schemas"]["SessionTextBlock"];
+export type SessionTextBlockListResponse =
+  components["schemas"]["SessionTextBlockListResponse"];
+export type FileObject = components["schemas"]["FileObject"];
+export type MaterialSection = components["schemas"]["MaterialSection"];
+export type TeachingSessionDetail =
+  components["schemas"]["TeachingSessionDetail"];
+export type CreateSessionRequest =
+  components["schemas"]["CreateSessionRequest"];
+export type UpdateSessionRequest =
+  components["schemas"]["UpdateSessionRequest"];
+export type UpdateSessionGroupsRequest =
+  components["schemas"]["UpdateSessionGroupsRequest"];
+export type CreateTextBlockRequest =
+  components["schemas"]["CreateTextBlockRequest"];
+export type UpdateTextBlockRequest =
+  components["schemas"]["UpdateTextBlockRequest"];
+export type ReorderTextBlocksRequest =
+  components["schemas"]["ReorderTextBlocksRequest"];
+export type CreateMaterialSectionRequest =
+  components["schemas"]["CreateMaterialSectionRequest"];
+export type UpdateMaterialSectionRequest =
+  components["schemas"]["UpdateMaterialSectionRequest"];
+export type PresignUploadRequest =
+  components["schemas"]["PresignUploadRequest"];
+export type PresignUploadResponse =
+  components["schemas"]["PresignUploadResponse"];
+export type CompleteUploadRequest =
+  components["schemas"]["CompleteUploadRequest"];
+export type PresignDownloadResponse =
+  components["schemas"]["PresignDownloadResponse"];
+export type MoveFileRequest = components["schemas"]["MoveFileRequest"];
 
 export const NONE_TIER_VALUE = "__none__";
 

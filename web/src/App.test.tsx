@@ -716,4 +716,384 @@ describe("App shell, routing, role switching, and password settings", () => {
     expect(sidebar).toHaveTextContent("Academic Groups");
     expect(sidebar).not.toHaveTextContent("Subjects");
   });
+
+  it("renders Sessions / My Sessions + Start session nav links and auto-collapses Sidebar (w-16) on /sessions/:slug and /groups/:slug/subjects/:code", async () => {
+    const faculty = makeCurrentPerson({
+      id: "fac-1",
+      name: "Prof. Meera",
+      roles: ["FACULTY", "ADMIN"],
+      active_role: "FACULTY",
+    });
+
+    let activeRole: CurrentPersonResponse["active_role"] = "FACULTY";
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse({ ...faculty, active_role: activeRole });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/sessions/algo-live-1") {
+        return jsonResponse({
+          id: "sess-1",
+          anchor_id: "TS-1",
+          slug: "algo-live-1",
+          title: "Algo Live 1",
+          group_type: "ACADEMIC",
+          subject_id: "sub-1",
+          subject_code: "CS301",
+          subject_name: "Algorithms",
+          instructor_id: "fac-1",
+          instructor_name: "Prof. Meera",
+          lifecycle_state: "LIVE",
+          started_at: "2026-12-05T08:00:00Z",
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+          groups: [
+            {
+              id: "grp-1",
+              anchor_id: "AG-1",
+              slug: "btech-cs-s5",
+              name: "BTech CS S5",
+              group_type: "ACADEMIC",
+            },
+          ],
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/btech-cs-s5") {
+        return jsonResponse({
+          id: "grp-1",
+          anchor_id: "AG-1",
+          slug: "btech-cs-s5",
+          label: "BTech CS S5",
+          tiers: { branch: "CSE" },
+          effective_from: "2026-01-01",
+          effective_to: null,
+          lifecycle_state: "OPEN",
+          created_at: "2026-01-01T00:00:00Z",
+          subjects: [
+            {
+              id: "sub-1",
+              subject_code: "CS301",
+              name: "Algorithms",
+              mapped_at: "2026-01-02T00:00:00Z",
+            },
+          ],
+          instructors: [],
+        });
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({
+          items: [
+            {
+              id: "sub-1",
+              subject_code: "CS301",
+              name: "Algorithms",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/auth/switch-context" &&
+        req.method === "POST"
+      ) {
+        activeRole = "ADMIN";
+        return jsonResponse({ ...faculty, active_role: "ADMIN" });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/sessions/algo-live-1"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Algo Live 1" }),
+      ).toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Primary navigation",
+    });
+    expect(sidebar).toHaveClass("w-16");
+    expect(
+      screen.getByRole("link", { name: /\+ Start session/i }),
+    ).toHaveAttribute("href", "/sessions?start=1");
+    expect(screen.getByRole("link", { name: "My Sessions" })).toHaveAttribute(
+      "href",
+      "/sessions",
+    );
+
+    // Manual toggle expands the collapsed 64px rail
+    fireEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
+    expect(sidebar).toHaveClass("w-58");
+
+    // Navigate to /sessions expands sidebar by default
+    fireEvent.click(screen.getByRole("link", { name: "My Sessions" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Teaching sessions" }),
+      ).toBeInTheDocument();
+    });
+    expect(sidebar).toHaveClass("w-58");
+
+    // Switch role to ADMIN -> Sidebar shows "Sessions" without "+ Start session" CTA
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "ADMIN" }));
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+        "href",
+        "/sessions",
+      );
+    });
+    expect(
+      screen.queryByRole("link", { name: /\+ Start session/i }),
+    ).not.toBeInTheDocument();
+
+    unmount();
+
+    // /groups/:slug/subjects/:code also defaults to collapsed 64px rail
+    render(
+      <MemoryRouter initialEntries={["/groups/btech-cs-s5/subjects/CS301"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Algorithms" }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("complementary", { name: "Primary navigation" }),
+    ).toHaveClass("w-16");
+  });
+
+  it("renders GroupDetailPage and GroupSubjectPage live teaching sessions with No Peeping and Start session flow", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-timeline-1",
+    );
+
+    const faculty = makeCurrentPerson({
+      id: "fac-own",
+      name: "Prof. Own",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    const ownSession = {
+      id: "sess-own",
+      anchor_id: "TS-10",
+      slug: "own-session",
+      title: "Own Graph Lecture",
+      group_type: "ACADEMIC" as const,
+      subject_id: "sub-1",
+      subject_code: "CS301",
+      subject_name: "Algorithms",
+      instructor_id: "fac-own",
+      instructor_name: "Prof. Own",
+      lifecycle_state: "LIVE" as const,
+      started_at: "2026-12-05T08:00:00Z",
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+      groups: [
+        {
+          id: "grp-1",
+          anchor_id: "AG-1",
+          slug: "btech-cs-s5",
+          name: "BTech CS S5",
+          group_type: "ACADEMIC" as const,
+        },
+      ],
+    };
+
+    const peerSession = {
+      ...ownSession,
+      id: "sess-peer",
+      anchor_id: "TS-11",
+      slug: "peer-session",
+      title: "Peer Restricted Lecture",
+      instructor_id: "fac-peer",
+      instructor_name: "Prof. Peer",
+      lifecycle_state: "ENDED" as const,
+    };
+
+    let createAttempts = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/academic-groups/btech-cs-s5") {
+        return jsonResponse({
+          id: "grp-1",
+          anchor_id: "AG-1",
+          slug: "btech-cs-s5",
+          label: "BTech CS S5",
+          tiers: { branch: "CSE" },
+          effective_from: "2026-01-01",
+          effective_to: null,
+          lifecycle_state: "OPEN",
+          created_at: "2026-01-01T00:00:00Z",
+          subjects: [
+            {
+              id: "sub-1",
+              subject_code: "CS301",
+              name: "Algorithms",
+              mapped_at: "2026-01-02T00:00:00Z",
+            },
+          ],
+          instructors: [],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/btech-cs-s5/roster") {
+        return jsonResponse({ members: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({
+          items: [
+            {
+              id: "grp-1",
+              anchor_id: "AG-1",
+              slug: "btech-cs-s5",
+              label: "BTech CS S5",
+              tiers: { branch: "CSE" },
+              effective_from: "2026-01-01",
+              effective_to: null,
+              lifecycle_state: "OPEN",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({
+          items: [
+            {
+              id: "sub-1",
+              subject_code: "CS301",
+              name: "Algorithms",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/sessions" && req.method === "GET") {
+        return jsonResponse({ items: [ownSession, peerSession] });
+      }
+      if (url.pathname === "/api/v1/sessions" && req.method === "POST") {
+        createAttempts += 1;
+        if (createAttempts === 1) {
+          return jsonResponse(
+            {
+              code: "GROUP_ALREADY_LIVE",
+              message: "Participating group already has a LIVE session",
+            },
+            409,
+          );
+        }
+        return jsonResponse(
+          {
+            ...ownSession,
+            slug: "new-started-session",
+            title: "Dynamic Programming",
+            text_blocks: [],
+            material_sections: [],
+          },
+          201,
+        );
+      }
+      if (url.pathname === "/api/v1/sessions/new-started-session") {
+        return jsonResponse({
+          ...ownSession,
+          slug: "new-started-session",
+          title: "Dynamic Programming",
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/groups/btech-cs-s5"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Own Graph Lecture" }),
+      ).toHaveAttribute("href", "/sessions/own-session");
+    });
+
+    // No Peeping: peer session renders title metadata without link
+    expect(screen.getByText("Peer Restricted Lecture")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Peer Restricted Lecture" }),
+    ).not.toBeInTheDocument();
+
+    unmount();
+
+    // GroupSubjectPage also renders sessions with No Peeping and jumps to /sessions?start=1
+    render(
+      <MemoryRouter initialEntries={["/groups/btech-cs-s5/subjects/CS301"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Own Graph Lecture" }),
+      ).toHaveAttribute("href", "/sessions/own-session");
+    });
+    expect(screen.getByText("Peer Restricted Lecture")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Peer Restricted Lecture" }),
+    ).not.toBeInTheDocument();
+
+    // Click Start session button on GroupSubjectPage -> opens Start Session dialog on /sessions
+    fireEvent.click(screen.getByRole("link", { name: "Start session" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Start session" }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Session title"), {
+      target: { value: "Dynamic Programming" },
+    });
+
+    const submitButtons = screen.getAllByRole("button", {
+      name: "Start session",
+    });
+    const modalSubmitBtn = submitButtons[submitButtons.length - 1];
+    fireEvent.click(modalSubmitBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Participating group already has a LIVE session"),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(modalSubmitBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Dynamic Programming" }),
+      ).toBeInTheDocument();
+    });
+  });
 });

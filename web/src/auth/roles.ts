@@ -1,4 +1,4 @@
-import type { Role } from "../api/client";
+import type { Role, SessionLifecycleState } from "../api/client";
 
 export const ALL_ROLES: readonly Role[] = [
   "ADMIN",
@@ -18,6 +18,56 @@ export function canManagePeople(activeRole: Role): boolean {
 /** Returns true when activeRole grants academic hierarchy, group, subject, and placement management. */
 export function canManageAcademic(activeRole: Role): boolean {
   return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+}
+
+/** Returns true when activeRole can start a teaching session. */
+export function canStartSession(activeRole: Role): boolean {
+  return (
+    activeRole === "ADMIN" ||
+    activeRole === "MANAGEMENT" ||
+    activeRole === "FACULTY" ||
+    activeRole === "GUEST_INSTRUCTOR"
+  );
+}
+
+/** Returns true when activeRole can inspect all teaching sessions regardless of instructor. */
+export function canInspectAllSessions(activeRole: Role): boolean {
+  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+}
+
+/** Returns true when viewer may open and read session content (enforces No Peeping on peer instructor timelines). */
+export function canViewSessionContent(
+  activeRole: Role,
+  instructorId: string,
+  viewerId: string,
+): boolean {
+  if (
+    activeRole === "ADMIN" ||
+    activeRole === "MANAGEMENT" ||
+    activeRole === "STUDENT"
+  ) {
+    return true;
+  }
+  return instructorId === viewerId;
+}
+
+/** Returns true when viewer may mutate a non-locked teaching session's blocks, files, or metadata. */
+export function canMutateSessionContent(
+  activeRole: Role,
+  instructorId: string,
+  viewerId: string,
+  lifecycleState: SessionLifecycleState,
+): boolean {
+  if (lifecycleState === "LOCKED") {
+    return false;
+  }
+  if (activeRole === "ADMIN" || activeRole === "MANAGEMENT") {
+    return true;
+  }
+  if (activeRole === "FACULTY" || activeRole === "GUEST_INSTRUCTOR") {
+    return instructorId === viewerId;
+  }
+  return false;
 }
 
 /** Returns true when activeRole can browse the global Subjects directory (/subjects). */

@@ -1,10 +1,12 @@
 import {
   BookOpen,
+  CalendarClock,
   FolderKanban,
   GraduationCap,
   Home,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Settings,
   User,
   UserCog,
@@ -12,9 +14,13 @@ import {
   X,
 } from "lucide-react";
 import { type ComponentType, useCallback } from "react";
-import { NavLink } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import type { CurrentPersonResponse } from "../api/client";
-import { canManageAcademic, canManagePeople } from "../auth/roles";
+import {
+  canInspectAllSessions,
+  canManageAcademic,
+  canManagePeople,
+} from "../auth/roles";
 
 interface SidebarProps {
   person: CurrentPersonResponse;
@@ -55,8 +61,12 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
       { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
       { to: "/subjects", label: "Subjects", icon: BookOpen },
     );
+    if (canInspectAllSessions(role)) {
+      items.push({ to: "/sessions", label: "Sessions", icon: CalendarClock });
+    }
   } else {
     items.push(
+      { to: "/sessions", label: "My Sessions", icon: CalendarClock },
       { to: "/groups", label: "Academic Groups", icon: GraduationCap },
       { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
     );
@@ -129,6 +139,9 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const navItems = buildNavItems(person);
+  const showInstructorStartCta =
+    person.active_role === "FACULTY" ||
+    person.active_role === "GUEST_INSTRUCTOR";
 
   const mobileDialogRef = useCallback(
     (dialog: HTMLDialogElement | null) => {
@@ -196,6 +209,25 @@ export function Sidebar({
           </button>
         </div>
 
+        {showInstructorStartCta ? (
+          <div className="p-2 pb-0">
+            <Link
+              to="/sessions?start=1"
+              title={collapsed ? "Start session" : undefined}
+              className={`flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface ${
+                collapsed ? "justify-center px-2" : ""
+              }`}
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden={true} />
+              {collapsed ? (
+                <span className="sr-only">+ Start session</span>
+              ) : (
+                <span className="truncate">+ Start session</span>
+              )}
+            </Link>
+          </div>
+        ) : null}
+
         <NavList items={navItems} collapsed={collapsed} />
       </aside>
 
@@ -224,6 +256,19 @@ export function Sidebar({
                 <X className="h-4 w-4" aria-hidden={true} />
               </button>
             </div>
+            {showInstructorStartCta ? (
+              <div className="p-2 pb-0">
+                <Link
+                  to="/sessions?start=1"
+                  onClick={onCloseMobile}
+                  className="flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden={true} />
+                  <span className="truncate">+ Start session</span>
+                </Link>
+              </div>
+            ) : null}
+
             <NavList
               items={navItems}
               collapsed={false}

@@ -12,12 +12,14 @@ import {
   type GroupLifecycleState,
   type PersonSummary,
   type RosterMember,
+  type TeachingSessionSummary,
   toApiRequestError,
 } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { canManageAcademic } from "../auth/roles";
+import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import { SessionSummaryList } from "./SessionsPage";
 
 type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
 type PlacementModalState =
@@ -588,6 +590,30 @@ export function GroupDetailPage() {
     retry: false,
   });
 
+  const groupId = detailQuery.data?.id;
+
+  const groupSessionsQuery = useQuery({
+    queryKey: ["sessions", "academic-group", groupId],
+    enabled: Boolean(groupId),
+    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: { query: { academic_group_id: groupId } },
+      });
+      if (res.response.status === 404) {
+        return [];
+      }
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load teaching sessions.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
   const rosterQuery = useQuery({
     queryKey: ["academic-group", slug, "roster"],
     enabled: Boolean(slug),
@@ -791,13 +817,44 @@ export function GroupDetailPage() {
           aria-labelledby="tab-sessions"
           className="space-y-4"
         >
-          <div className="rounded-md border border-border-hairline bg-surface p-5 space-y-2">
-            <h2 className="text-base font-semibold text-ink-strong">
-              Teaching sessions
-            </h2>
-            <p className="text-sm text-ink-muted">
-              No teaching sessions recorded for this cohort.
-            </p>
+          <div className="rounded-md border border-border-hairline bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+              <h2 className="text-base font-semibold text-ink-strong">
+                Teaching sessions
+              </h2>
+
+              {person &&
+              canStartSession(person.active_role) &&
+              group.lifecycle_state === "OPEN" ? (
+                <Link
+                  to={`/sessions?start=1&group_type=ACADEMIC&academic_group_id=${encodeURIComponent(group.id)}`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Start session</span>
+                </Link>
+              ) : null}
+            </div>
+
+            {groupSessionsQuery.error ? (
+              <div className="border-t border-border-hairline p-4">
+                <AlertBanner
+                  variant="error"
+                  message={
+                    groupSessionsQuery.error instanceof ApiRequestError
+                      ? groupSessionsQuery.error.message
+                      : "Unable to load teaching sessions."
+                  }
+                />
+              </div>
+            ) : person ? (
+              <SessionSummaryList
+                sessions={groupSessionsQuery.data ?? []}
+                viewerRole={person.active_role}
+                viewerId={person.id}
+                emptyMessage="No teaching sessions recorded for this cohort."
+              />
+            ) : null}
           </div>
 
           <div className="rounded-md border border-border-hairline bg-surface p-5 space-y-3">
