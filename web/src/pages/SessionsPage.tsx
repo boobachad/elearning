@@ -43,7 +43,8 @@ function modalDialogRef(dialog: HTMLDialogElement | null) {
   };
 }
 
-function formatStartedAt(iso: string): string {
+/** Formats an ISO timestamp for session timeline cards. */
+export function formatStartedAt(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
@@ -55,6 +56,38 @@ function formatStartedAt(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** Semantic status badge for LIVE, ENDED, and LOCKED teaching sessions. */
+export function SessionStatusBadge({
+  state,
+}: {
+  state: TeachingSessionSummary["lifecycle_state"];
+}) {
+  if (state === "LIVE") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
+        <span
+          className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+        <span>LIVE</span>
+      </span>
+    );
+  }
+  if (state === "ENDED") {
+    return (
+      <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
+        ENDED
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
+      <Lock className="h-3 w-3" aria-hidden="true" />
+      <span>LOCKED</span>
+    </span>
+  );
 }
 
 function StartSessionDialog({
@@ -480,24 +513,7 @@ export function SessionSummaryList({
                     </span>
                   )}
 
-                  {sess.lifecycle_state === "LIVE" ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
-                      <span
-                        className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                      <span>LIVE</span>
-                    </span>
-                  ) : sess.lifecycle_state === "ENDED" ? (
-                    <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
-                      ENDED
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      <span>LOCKED</span>
-                    </span>
-                  )}
+                  <SessionStatusBadge state={sess.lifecycle_state} />
 
                   <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
                     {sess.group_type}
@@ -578,7 +594,10 @@ export function SessionsPage() {
 
   const initialGroupType: SessionGroupType =
     searchParams.get("group_type") === "SPECIAL" ? "SPECIAL" : "ACADEMIC";
-  const initialGroupId = searchParams.get("academic_group_id") ?? "";
+  const initialGroupId =
+    initialGroupType === "SPECIAL"
+      ? (searchParams.get("special_group_id") ?? "")
+      : (searchParams.get("academic_group_id") ?? "");
   const initialSubjectId = searchParams.get("subject_id") ?? "";
 
   const sessionsQuery = useQuery({
@@ -613,6 +632,7 @@ export function SessionsPage() {
       next.delete("start");
       next.delete("group_type");
       next.delete("academic_group_id");
+      next.delete("special_group_id");
       next.delete("subject_id");
       setSearchParams(next, { replace: true });
     }

@@ -560,6 +560,9 @@ func (s *Service) MoveFile(ctx context.Context, actor auth.SessionPrincipal, fil
 		if sess.LifecycleState == "LOCKED" {
 			return forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
 		}
+		if fileRow.UploadStatus != UploadStatusComplete {
+			return notFoundError("Completed file object not found")
+		}
 
 		targetSec, err := qtx.GetMaterialSectionByIDAndSessionForUpdate(ctx, db.GetMaterialSectionByIDAndSessionForUpdateParams{
 			ID:        pgUUID(targetSectionID),

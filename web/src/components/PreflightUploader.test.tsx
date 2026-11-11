@@ -347,4 +347,49 @@ describe("PreflightUploader", () => {
       file_id: "file-uuid-1",
     });
   });
+
+  it("allows legitimate ZIP-backed Office/ODF documents (.pptx, .docx) while still blocking spoofed .pdf with PK header", async () => {
+    render(
+      <PreflightUploader
+        sessionId="sess-1"
+        mode="section"
+        targetSectionId="sec-1"
+        targetSectionName="Slides"
+        existingFilesInSection={[]}
+        onUploadComplete={vi.fn()}
+      />,
+    );
+
+    const pkHeader = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const pptxFile = new File([pkHeader], "lecture 1.pptx", {
+      type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
+    const docxFile = new File([pkHeader], "syllabus.docx", {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    const spoofedPdf = new File([pkHeader], "spoofed.pdf", {
+      type: "application/pdf",
+    });
+
+    const input = screen.getByLabelText("Select file(s)");
+    fireEvent.change(input, {
+      target: { files: [pptxFile, docxFile, spoofedPdf] },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("lecture_1.pptx")).toBeInTheDocument();
+      expect(screen.getByText("syllabus.docx")).toBeInTheDocument();
+      expect(screen.getByText("spoofed.pdf")).toBeInTheDocument();
+    });
+
+    // Only spoofed.pdf has an archive content error; .pptx and .docx pass client preflight
+    expect(screen.getAllByText(/prohibited archive content/i)).toHaveLength(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Remove spoofed\.pdf/i }),
+    );
+    expect(
+      screen.getByRole("button", { name: /Upload 2 files/i }),
+    ).toBeEnabled();
+  });
 });

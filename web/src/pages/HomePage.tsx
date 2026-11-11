@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Lock } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   apiClient,
   type CurrentPersonResponse,
-  type SessionLifecycleState,
   type TeachingSessionSummary,
   toApiRequestError,
 } from "../api/client";
@@ -15,52 +14,12 @@ import {
   canViewSessionContent,
   canViewSubjects,
 } from "../auth/roles";
+import { formatStartedAt, SessionStatusBadge } from "./SessionsPage";
 
 interface QuickLink {
   to: string;
   label: string;
   description: string;
-}
-
-function formatStartedAt(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function SessionStatusBadge({ state }: { state: SessionLifecycleState }) {
-  if (state === "LIVE") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
-        <span
-          className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
-          aria-hidden="true"
-        />
-        <span>LIVE</span>
-      </span>
-    );
-  }
-  if (state === "ENDED") {
-    return (
-      <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
-        ENDED
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
-      <Lock className="h-3 w-3" aria-hidden="true" />
-      <span>LOCKED</span>
-    </span>
-  );
 }
 
 function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {

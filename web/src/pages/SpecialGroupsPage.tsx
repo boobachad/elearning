@@ -11,12 +11,14 @@ import {
   type PersonSummary,
   type SpecialGroup,
   type SpecialGroupDetail,
+  type TeachingSessionSummary,
   toApiRequestError,
 } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { canManageAcademic } from "../auth/roles";
+import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import { SessionSummaryList } from "./SessionsPage";
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -561,6 +563,7 @@ function SpecialGroupDetailView({
   slug: string;
   canManage: boolean;
 }) {
+  const { person } = useAuth();
   const queryClient = useQueryClient();
   const [closeOpen, setCloseOpen] = useState(false);
   const [assignMode, setAssignMode] = useState<
@@ -583,6 +586,27 @@ function SpecialGroupDetailView({
         );
       }
       return res.data;
+    },
+    retry: false,
+  });
+
+  const groupId = detailQuery.data?.id;
+
+  const sessionsQuery = useQuery({
+    queryKey: ["sessions", "special-group", groupId],
+    enabled: Boolean(groupId),
+    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: { query: { special_group_id: groupId } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load teaching sessions.",
+        );
+      }
+      return res.data.items;
     },
     retry: false,
   });
@@ -735,6 +759,49 @@ function SpecialGroupDetailView({
       {actionError ? (
         <AlertBanner variant="error" message={actionError} />
       ) : null}
+
+      <section
+        aria-label="Special group teaching sessions"
+        className="rounded-md border border-border-hairline bg-surface"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <h2 className="text-base font-semibold text-ink-strong">
+            Teaching sessions ({(sessionsQuery.data ?? []).length})
+          </h2>
+
+          {person &&
+          canStartSession(person.active_role) &&
+          group.lifecycle_state === "OPEN" ? (
+            <Link
+              to={`/sessions?start=1&group_type=SPECIAL&special_group_id=${encodeURIComponent(group.id)}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Start session</span>
+            </Link>
+          ) : null}
+        </div>
+
+        {sessionsQuery.error ? (
+          <div className="border-t border-border-hairline p-4">
+            <AlertBanner
+              variant="error"
+              message={
+                sessionsQuery.error instanceof ApiRequestError
+                  ? sessionsQuery.error.message
+                  : "Unable to load teaching sessions."
+              }
+            />
+          </div>
+        ) : person ? (
+          <SessionSummaryList
+            sessions={sessionsQuery.data ?? []}
+            viewerRole={person.active_role}
+            viewerId={person.id}
+            emptyMessage="No teaching sessions recorded for this special group."
+          />
+        ) : null}
+      </section>
 
       <section
         aria-label="Special group members"

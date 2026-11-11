@@ -728,4 +728,99 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("renders Teaching sessions on SpecialGroupDetailView and deep-links Start session with special_group_id", async () => {
+    const faculty = makePerson({
+      id: "fac-own",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    const specialDetail = {
+      id: "sg-1",
+      anchor_id: "sg123456",
+      slug: "robotics-club-sg123456",
+      name: "Robotics Club",
+      description: "Robotics lab",
+      lifecycle_state: "OPEN",
+      effective_from: "2026-01-01",
+      effective_to: null,
+      created_at: "2026-01-01T00:00:00Z",
+      members: [],
+      instructors: [],
+    };
+
+    const specialSession = makeSession({
+      id: "sess-sg-1",
+      slug: "ros2-workshop-ts123456",
+      title: "ROS2 Workshop",
+      group_type: "SPECIAL",
+      subject_id: null,
+      subject_code: null,
+      subject_name: null,
+      instructor_id: "fac-own",
+      lifecycle_state: "ENDED",
+      groups: [
+        {
+          id: "sg-1",
+          anchor_id: "sg123456",
+          slug: "robotics-club-sg123456",
+          name: "Robotics Club",
+          group_type: "SPECIAL",
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/special-groups/robotics-club-sg123456") {
+        return jsonResponse(specialDetail);
+      }
+      if (url.pathname === "/api/v1/special-groups") {
+        return jsonResponse({ items: [specialDetail] });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [specialSession] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/special-groups/robotics-club-sg123456"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Robotics Club" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("ROS2 Workshop")).toBeInTheDocument();
+    });
+
+    const startLink = screen.getByRole("link", { name: "Start session" });
+    expect(startLink).toHaveAttribute(
+      "href",
+      "/sessions?start=1&group_type=SPECIAL&special_group_id=sg-1",
+    );
+
+    fireEvent.click(startLink);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Start session" }),
+      ).toBeInTheDocument();
+    });
+
+    const dialog = screen.getByRole("dialog");
+    const groupTypeSelect = within(dialog).getByLabelText("Group type");
+    expect(groupTypeSelect).toHaveValue("SPECIAL");
+    await waitFor(() => {
+      expect(within(dialog).getByText("Robotics Club")).toBeInTheDocument();
+    });
+  });
 });

@@ -68,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       nextPerson: CurrentPersonResponse,
     ): Promise<CurrentPersonResponse> => {
       queryClient.setQueryData(AUTH_ME_QUERY_KEY, nextPerson);
-      await queryClient.invalidateQueries({
+      queryClient.removeQueries({
         predicate: (query) => query.queryKey[0] !== AUTH_ME_QUERY_KEY[0],
       });
       return nextPerson;

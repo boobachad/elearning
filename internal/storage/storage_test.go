@@ -439,10 +439,28 @@ func TestPresignCompleteDownloadReplaceMoveDeleteAndNoPeeping(t *testing.T) {
 		t.Fatalf("replaced file content mismatch")
 	}
 
-	// Move file to a second section, then delete it.
+	// Move file to a second section, verify PENDING files cannot be moved, then delete completed file.
 	var sec2ID uuid.UUID
 	if err := fx.pool.QueryRow(ctx, `INSERT INTO material_sections (session_id, name) VALUES ($1, 'Archive_Target') RETURNING id`, fx.academicSessID).Scan(&sec2ID); err != nil {
 		t.Fatalf("insert second section: %v", err)
+	}
+	pendingPayload := []byte("pending-not-ready")
+	pendingPresign, err := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+		SessionID:         fx.academicSessID,
+		MaterialSectionID: &replaced.MaterialSectionID,
+		Filename:          "pending_move.txt",
+		ContentType:       "text/plain",
+		SizeBytes:         int64(len(pendingPayload)),
+		SHA256Hex:         sha256Of(pendingPayload),
+	})
+	if err != nil {
+		t.Fatalf("PresignUpload pending: %v", err)
+	}
+	if _, err := fx.svc.MoveFile(ctx, fx.faculty, pendingPresign.FileID, sec2ID); !isNotFound(err) {
+		t.Fatalf("expected 404 moving PENDING file, got %v", err)
+	}
+	if err := fx.svc.DeleteFile(ctx, fx.faculty, pendingPresign.FileID); err != nil {
+		t.Fatalf("DeleteFile pending: %v", err)
 	}
 	moved, err := fx.svc.MoveFile(ctx, fx.faculty, replaced.ID, sec2ID)
 	if err != nil {

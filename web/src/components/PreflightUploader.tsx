@@ -32,6 +32,24 @@ const PROHIBITED_ARCHIVE_EXTENSIONS = [
   ".rar",
 ] as const;
 
+const ZIP_CONTAINER_DOCUMENT_EXTENSIONS = [
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".docm",
+  ".xlsm",
+  ".pptm",
+  ".odt",
+  ".ods",
+  ".odp",
+  ".epub",
+] as const;
+
+function isZipContainerDocumentFilename(filename: string): boolean {
+  const lower = filename.trim().toLowerCase();
+  return ZIP_CONTAINER_DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
 export interface PreflightUploaderProps {
   sessionId: string;
   mode: "timeline" | "section";
@@ -388,7 +406,12 @@ async function buildCandidate(
       input.file.slice(0, MAGIC_READ_BYTES),
     );
     const detectedArchive = detectArchiveMagicBytes(new Uint8Array(headerBuf));
-    if (detectedArchive) {
+    if (
+      detectedArchive &&
+      !(
+        detectedArchive === "ZIP" && isZipContainerDocumentFilename(rawFilename)
+      )
+    ) {
       intrinsicErrors.push(
         `Prohibited archive content detected (${detectedArchive}). Archives are not allowed.`,
       );
