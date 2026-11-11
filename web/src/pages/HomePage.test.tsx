@@ -1,0 +1,731 @@
+import "@testing-library/jest-dom/vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppShell } from "../App";
+import type {
+  CurrentPersonResponse,
+  Role,
+  TeachingSessionSummary,
+} from "../api/client";
+
+function makePerson(
+  overrides: Partial<CurrentPersonResponse> = {},
+): CurrentPersonResponse {
+  return {
+    id: "11111111-1111-1111-1111-111111111111",
+    name: "Asha Mehta",
+    email: "asha@inst.edu",
+    phone: null,
+    account_status: "ACTIVE",
+    roles: ["ADMIN", "FACULTY"],
+    active_role: "ADMIN",
+    has_password: true,
+    google_linked: true,
+    enrollment_number: null,
+    employee_id: "EMP-100",
+    created_at: "2026-01-01T00:00:00Z",
+    academic_group_count: 1,
+    special_group_count: 0,
+    academic_groups: [],
+    special_groups: [],
+    session_activity: [],
+    ...overrides,
+  };
+}
+
+function makeSession(
+  overrides: Partial<TeachingSessionSummary> = {},
+): TeachingSessionSummary {
+  return {
+    id: "sess-1",
+    anchor_id: "TS-101",
+    slug: "graph-algorithms-live",
+    title: "Graph Algorithms Live",
+    group_type: "ACADEMIC",
+    subject_id: "sub-1",
+    subject_code: "CS301",
+    subject_name: "Algorithms",
+    instructor_id: "11111111-1111-1111-1111-111111111111",
+    instructor_name: "Asha Mehta",
+    lifecycle_state: "LIVE",
+    started_at: "2026-12-05T08:00:00Z",
+    created_at: "2026-12-05T08:00:00Z",
+    updated_at: "2026-12-05T08:00:00Z",
+    groups: [
+      {
+        id: "grp-1",
+        anchor_id: "AG-1",
+        slug: "btech-cs-s5",
+        name: "BTech CS S5",
+        group_type: "ACADEMIC",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("HomePage launchpad and Phase 1 navigation", () => {
+  it("renders Live now banner for active LIVE sessions and enforces No Peeping on peer instructor sessions", async () => {
+    const faculty = makePerson({
+      id: "fac-own",
+      name: "Prof. Own",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    const ownLive = makeSession({
+      id: "sess-own",
+      slug: "own-live-session",
+      title: "Dynamic Programming Workshop",
+      subject_code: "CS301",
+      subject_name: "Algorithms",
+      instructor_id: "fac-own",
+      instructor_name: "Prof. Own",
+      lifecycle_state: "LIVE",
+      groups: [
+        {
+          id: "grp-1",
+          anchor_id: "AG-1",
+          slug: "btech-cs-s5",
+          name: "BTech CS S5",
+          group_type: "ACADEMIC",
+        },
+      ],
+    });
+
+    const peerLive = makeSession({
+      id: "sess-peer",
+      slug: "peer-live-session",
+      title: "Peer Operating Systems Lab",
+      subject_code: "CS302",
+      subject_name: "Operating Systems",
+      instructor_id: "fac-peer",
+      instructor_name: "Prof. Peer",
+      lifecycle_state: "LIVE",
+      groups: [
+        {
+          id: "grp-2",
+          anchor_id: "AG-2",
+          slug: "btech-cs-s6",
+          name: "BTech CS S6",
+          group_type: "ACADEMIC",
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        const lifecycle = url.searchParams.get("lifecycle_state");
+        if (lifecycle === "LIVE") {
+          return jsonResponse({ items: [ownLive, peerLive] });
+        }
+        return jsonResponse({ items: [ownLive, peerLive] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Live now" }),
+      ).toBeInTheDocument();
+    });
+
+    const liveSection = screen.getByRole("region", { name: "Live now" });
+    expect(
+      within(liveSection).getByText("Dynamic Programming Workshop"),
+    ).toBeInTheDocument();
+    expect(within(liveSection).getByText("CS301")).toBeInTheDocument();
+    expect(within(liveSection).getByText("BTech CS S5")).toBeInTheDocument();
+    expect(within(liveSection).getByText(/Prof\. Own/)).toBeInTheDocument();
+
+    const openLink = within(liveSection).getByRole("link", {
+      name: "Open session",
+    });
+    expect(openLink).toHaveAttribute("href", "/sessions/own-live-session");
+
+    // Peer live session renders metadata only without clickable link (No Peeping)
+    expect(
+      within(liveSection).getByText("Peer Operating Systems Lab"),
+    ).toBeInTheDocument();
+    expect(within(liveSection).getByText("CS302")).toBeInTheDocument();
+    expect(within(liveSection).getByText("BTech CS S6")).toBeInTheDocument();
+    expect(within(liveSection).getByText(/Prof\. Peer/)).toBeInTheDocument();
+    expect(within(liveSection).getByText("Metadata only")).toBeInTheDocument();
+    expect(
+      within(liveSection).queryByRole("link", {
+        name: "Peer Operating Systems Lab",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("omits Live now banner when zero LIVE sessions exist and stays resilient if /api/v1/sessions fails", async () => {
+    const student = makePerson({
+      id: "stu-1",
+      name: "Neha Verma",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-2026-001",
+      employee_id: null,
+    });
+
+    let shouldError = false;
+    const endedSession = makeSession({
+      id: "sess-ended",
+      slug: "past-lecture",
+      title: "Past Recursion Lecture",
+      lifecycle_state: "ENDED",
+      instructor_id: "fac-1",
+      instructor_name: "Prof. Rao",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        if (shouldError) {
+          return jsonResponse(
+            { code: "INTERNAL_ERROR", message: "Backend error" },
+            500,
+          );
+        }
+        const lifecycle = url.searchParams.get("lifecycle_state");
+        if (lifecycle === "LIVE") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ items: [endedSession] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Welcome, Neha Verma" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Past Recursion Lecture" }),
+      ).toHaveAttribute("href", "/sessions/past-lecture");
+    });
+
+    expect(
+      screen.queryByRole("heading", { name: "Live now" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "View all sessions" }),
+    ).not.toBeInTheDocument();
+
+    unmount();
+    shouldError = true;
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Welcome, Neha Verma" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole("heading", { name: "Live now" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Workspace" }),
+    ).toBeInTheDocument();
+  });
+
+  it("caps Recent sessions at 5 items with status badges and View all sessions link for staff", async () => {
+    const admin = makePerson({
+      id: "adm-1",
+      name: "Admin Priya",
+      roles: ["ADMIN"],
+      active_role: "ADMIN",
+    });
+
+    const sessions: TeachingSessionSummary[] = [
+      makeSession({
+        id: "s1",
+        slug: "s-1",
+        title: "Session One",
+        lifecycle_state: "LIVE",
+      }),
+      makeSession({
+        id: "s2",
+        slug: "s-2",
+        title: "Session Two",
+        lifecycle_state: "ENDED",
+      }),
+      makeSession({
+        id: "s3",
+        slug: "s-3",
+        title: "Session Three",
+        lifecycle_state: "LOCKED",
+      }),
+      makeSession({
+        id: "s4",
+        slug: "s-4",
+        title: "Session Four",
+        lifecycle_state: "LOCKED",
+      }),
+      makeSession({
+        id: "s5",
+        slug: "s-5",
+        title: "Session Five",
+        lifecycle_state: "ENDED",
+      }),
+      makeSession({
+        id: "s6",
+        slug: "s-6",
+        title: "Session Six Hidden",
+        lifecycle_state: "LOCKED",
+      }),
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(admin);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        if (url.searchParams.get("lifecycle_state") === "LIVE") {
+          return jsonResponse({ items: [sessions[0]] });
+        }
+        return jsonResponse({ items: sessions });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Recent sessions" }),
+      ).toBeInTheDocument();
+    });
+
+    const recentSection = screen.getByRole("region", {
+      name: "Recent sessions",
+    });
+    expect(
+      within(recentSection).getByRole("link", { name: "View all sessions" }),
+    ).toHaveAttribute("href", "/sessions");
+    expect(within(recentSection).getByText("Session One")).toBeInTheDocument();
+    expect(within(recentSection).getByText("Session Five")).toBeInTheDocument();
+    expect(
+      within(recentSection).queryByText("Session Six Hidden"),
+    ).not.toBeInTheDocument();
+    expect(within(recentSection).getByText("LIVE")).toBeInTheDocument();
+    expect(
+      within(recentSection).getAllByText("ENDED").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      within(recentSection).getAllByText("LOCKED").length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders strictly authorized Sidebar links and Launchpad shortcuts for all 5 roles with zero dead links", async () => {
+    const expectations: Array<{
+      role: Role;
+      ctaLabel: string | null;
+      ctaHref: string | null;
+      sidebarLinks: Array<{ label: string; href: string }>;
+      workspaceLinks: Array<{ label: string; href: string }>;
+    }> = [
+      {
+        role: "ADMIN",
+        ctaLabel: "+ Create group",
+        ctaHref: "/groups",
+        sidebarLinks: [
+          { label: "Home", href: "/" },
+          { label: "My Profile", href: "/persons/user-admin" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Sessions", href: "/sessions" },
+          { label: "People", href: "/people" },
+          { label: "Manage People", href: "/manage/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+        workspaceLinks: [
+          { label: "My Profile", href: "/persons/user-admin" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Sessions", href: "/sessions" },
+          { label: "People", href: "/people" },
+          { label: "Manage People", href: "/manage/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+      },
+      {
+        role: "MANAGEMENT",
+        ctaLabel: "+ Create group",
+        ctaHref: "/groups",
+        sidebarLinks: [
+          { label: "Home", href: "/" },
+          { label: "My Profile", href: "/persons/user-management" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Sessions", href: "/sessions" },
+          { label: "People", href: "/people" },
+          { label: "Manage People", href: "/manage/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+        workspaceLinks: [
+          { label: "My Profile", href: "/persons/user-management" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Sessions", href: "/sessions" },
+          { label: "People", href: "/people" },
+          { label: "Manage People", href: "/manage/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+      },
+      {
+        role: "FACULTY",
+        ctaLabel: "+ Start session",
+        ctaHref: "/sessions?start=1",
+        sidebarLinks: [
+          { label: "Home", href: "/" },
+          { label: "My Profile", href: "/persons/user-faculty" },
+          { label: "My Sessions", href: "/sessions" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+        workspaceLinks: [
+          { label: "My Profile", href: "/persons/user-faculty" },
+          { label: "My Sessions", href: "/sessions" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+      },
+      {
+        role: "GUEST_INSTRUCTOR",
+        ctaLabel: "+ Start session",
+        ctaHref: "/sessions?start=1",
+        sidebarLinks: [
+          { label: "Home", href: "/" },
+          { label: "My Profile", href: "/persons/user-guest_instructor" },
+          { label: "My Sessions", href: "/sessions" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+        workspaceLinks: [
+          { label: "My Profile", href: "/persons/user-guest_instructor" },
+          { label: "My Sessions", href: "/sessions" },
+          { label: "Academic Groups", href: "/groups" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+      },
+      {
+        role: "STUDENT",
+        ctaLabel: null,
+        ctaHref: null,
+        sidebarLinks: [
+          { label: "Home", href: "/" },
+          { label: "My Profile", href: "/persons/user-student" },
+          { label: "Academic Cohort", href: "/groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+        workspaceLinks: [
+          { label: "My Profile", href: "/persons/user-student" },
+          { label: "Academic Cohort", href: "/groups" },
+          { label: "Subjects", href: "/subjects" },
+          { label: "Special Groups", href: "/special-groups" },
+          { label: "People", href: "/people" },
+          { label: "Settings", href: "/settings" },
+        ],
+      },
+    ];
+
+    for (const spec of expectations) {
+      const person = makePerson({
+        id: `user-${spec.role.toLowerCase()}`,
+        name: `User ${spec.role}`,
+        roles: [spec.role],
+        active_role: spec.role,
+      });
+
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, "http://localhost");
+        if (url.pathname === "/api/v1/persons/me") {
+          return jsonResponse(person);
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+      });
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={["/"]}>
+          <AppShell />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole("heading", { name: `Welcome, ${person.name}` }),
+        ).toBeInTheDocument();
+      });
+
+      const sidebar = screen.getByRole("complementary", {
+        name: "Primary navigation",
+      });
+      const sidebarNav = within(sidebar).getByRole("navigation", {
+        name: "Workspace",
+      });
+
+      const navAnchors = within(sidebarNav)
+        .getAllByRole("link")
+        .map((el) => ({
+          label: el.textContent?.trim() ?? "",
+          href: el.getAttribute("href"),
+        }));
+      expect(navAnchors).toEqual(spec.sidebarLinks);
+
+      if (spec.ctaLabel && spec.ctaHref) {
+        expect(
+          within(sidebar).getByRole("link", { name: spec.ctaLabel }),
+        ).toHaveAttribute("href", spec.ctaHref);
+      } else {
+        expect(
+          within(sidebar).queryByRole("link", { name: /\+/ }),
+        ).not.toBeInTheDocument();
+      }
+
+      const workspaceSection = screen.getByRole("region", {
+        name: "Workspace",
+      });
+      const workspaceAnchors = within(workspaceSection)
+        .getAllByRole("link")
+        .map((el) => ({
+          label: el.querySelector("p")?.textContent?.trim() ?? "",
+          href: el.getAttribute("href"),
+        }));
+      expect(workspaceAnchors).toEqual(spec.workspaceLinks);
+
+      // Zero unbuilt Slice 4/5 dead links or placeholder text
+      const allHrefs = screen
+        .getAllByRole("link")
+        .map((el) => el.getAttribute("href"));
+      expect(allHrefs).not.toContain("/imports");
+      expect(allHrefs).not.toContain("/audit-logs");
+      expect(document.body.textContent).not.toMatch(/Placeholder|Coming soon/i);
+
+      unmount();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("invalidates TanStack Query caches and re-fetches sessions on role switch while redirecting away from unauthorized routes", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-switch-cache",
+    );
+
+    let activePerson = makePerson({
+      id: "multi-1",
+      name: "Asha Multi",
+      roles: ["ADMIN", "FACULTY", "GUEST_INSTRUCTOR"],
+      active_role: "ADMIN",
+    });
+
+    const adminLive = makeSession({
+      id: "sess-admin",
+      slug: "admin-live-1",
+      title: "Admin Visible Live Session",
+      instructor_id: "fac-other",
+      instructor_name: "Prof. Other",
+      lifecycle_state: "LIVE",
+    });
+
+    const facultyLive = makeSession({
+      id: "sess-fac",
+      slug: "faculty-live-1",
+      title: "Faculty Own Live Session",
+      instructor_id: "multi-1",
+      instructor_name: "Asha Multi",
+      lifecycle_state: "LIVE",
+    });
+
+    let sessionsGetCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(activePerson);
+      }
+      if (url.pathname === "/api/v1/people") {
+        return jsonResponse({ items: [activePerson] });
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({ locked: false, levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        sessionsGetCount += 1;
+        if (activePerson.active_role === "ADMIN") {
+          return jsonResponse({ items: [adminLive] });
+        }
+        return jsonResponse({ items: [facultyLive] });
+      }
+      if (
+        url.pathname === "/api/v1/auth/switch-context" &&
+        req.method === "POST"
+      ) {
+        const parsed = JSON.parse(await req.clone().text()) as { role: Role };
+        activePerson = makePerson({
+          ...activePerson,
+          active_role: parsed.role,
+        });
+        return jsonResponse(activePerson);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/manage/people"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Manage people" }),
+      ).toBeInTheDocument();
+    });
+
+    // Switch ADMIN -> FACULTY on /manage/people redirects to / and loads sessions for FACULTY
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "FACULTY" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Welcome, Asha Multi" }),
+      ).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      const liveSection = screen.getByRole("region", { name: "Live now" });
+      expect(
+        within(liveSection).getByText("Faculty Own Live Session"),
+      ).toBeInTheDocument();
+    });
+    const countAfterFaculty = sessionsGetCount;
+
+    // Switch FACULTY -> ADMIN on / invalidates query cache and re-fetches /api/v1/sessions
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "ADMIN" }));
+
+    await waitFor(() => {
+      expect(sessionsGetCount).toBeGreaterThan(countAfterFaculty);
+      const liveSection = screen.getByRole("region", { name: "Live now" });
+      expect(
+        within(liveSection).getByText("Admin Visible Live Session"),
+      ).toBeInTheDocument();
+    });
+
+    unmount();
+
+    // Switch FACULTY -> GUEST_INSTRUCTOR while on /subjects redirects to /groups
+    activePerson = makePerson({
+      ...activePerson,
+      active_role: "FACULTY",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/subjects"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Subjects" }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "GUEST_INSTRUCTOR" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Academic groups" }),
+      ).toBeInTheDocument();
+    });
+  });
+});

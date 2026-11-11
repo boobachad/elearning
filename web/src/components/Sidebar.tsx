@@ -130,6 +130,32 @@ function NavList({
   );
 }
 
+interface PrimaryCta {
+  to: string;
+  label: string;
+  title: string;
+}
+
+function getPrimaryCta(
+  role: CurrentPersonResponse["active_role"],
+): PrimaryCta | null {
+  if (role === "FACULTY" || role === "GUEST_INSTRUCTOR") {
+    return {
+      to: "/sessions?start=1",
+      label: "+ Start session",
+      title: "Start session",
+    };
+  }
+  if (canManageAcademic(role)) {
+    return {
+      to: "/groups",
+      label: "+ Create group",
+      title: "Create group",
+    };
+  }
+  return null;
+}
+
 /** Persistent USWDS institutional navigation rail with collapsible icon mode and mobile drawer. */
 export function Sidebar({
   person,
@@ -139,9 +165,7 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const navItems = buildNavItems(person);
-  const showInstructorStartCta =
-    person.active_role === "FACULTY" ||
-    person.active_role === "GUEST_INSTRUCTOR";
+  const primaryCta = getPrimaryCta(person.active_role);
 
   const mobileDialogRef = useCallback(
     (dialog: HTMLDialogElement | null) => {
@@ -209,20 +233,20 @@ export function Sidebar({
           </button>
         </div>
 
-        {showInstructorStartCta ? (
+        {primaryCta ? (
           <div className="p-2 pb-0">
             <Link
-              to="/sessions?start=1"
-              title={collapsed ? "Start session" : undefined}
+              to={primaryCta.to}
+              title={collapsed ? primaryCta.title : undefined}
               className={`flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface ${
                 collapsed ? "justify-center px-2" : ""
               }`}
             >
               <Plus className="h-4 w-4 shrink-0" aria-hidden={true} />
               {collapsed ? (
-                <span className="sr-only">+ Start session</span>
+                <span className="sr-only">{primaryCta.label}</span>
               ) : (
-                <span className="truncate">+ Start session</span>
+                <span className="truncate">{primaryCta.label}</span>
               )}
             </Link>
           </div>
@@ -256,15 +280,15 @@ export function Sidebar({
                 <X className="h-4 w-4" aria-hidden={true} />
               </button>
             </div>
-            {showInstructorStartCta ? (
+            {primaryCta ? (
               <div className="p-2 pb-0">
                 <Link
-                  to="/sessions?start=1"
+                  to={primaryCta.to}
                   onClick={onCloseMobile}
                   className="flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden={true} />
-                  <span className="truncate">+ Start session</span>
+                  <span className="truncate">{primaryCta.label}</span>
                 </Link>
               </div>
             ) : null}

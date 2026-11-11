@@ -10,6 +10,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
+    "e2e": "playwright test",
     "openapi:gen": "openapi-typescript ../openapi.yaml -o src/api/schema.d.ts && biome format --write src/api/schema.d.ts",
     "openapi:check": "openapi-typescript ../openapi.yaml | biome format --stdin-file-path=src/api/schema.d.ts > /tmp/elearning-schema.d.ts && (cmp -s /tmp/elearning-schema.d.ts src/api/schema.d.ts || (rm -f /tmp/elearning-schema.d.ts && exit 1)) && rm -f /tmp/elearning-schema.d.ts"
   },
@@ -29,6 +30,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.3.0",
     "@fontsource/public-sans": "^5.2.0",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.1.0",
     "@testing-library/jest-dom": "^6.6.0",
     "@testing-library/react": "^16.3.0",
