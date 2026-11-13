@@ -1,0 +1,178 @@
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/csvimport"
+	"github.com/boobachad/elearning/internal/person"
+)
+
+func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	empFac := "FAC-IMP-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Faculty User", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	}); err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	empGuest := "GST-IMP-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Guest User", Email: "guest@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empGuest,
+	}); err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	enrStu := "ENR-IMP-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student User", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	adminCookies := signInRole(t, srv.URL, "admin-tok")
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	facCookies := signInRole(t, srv.URL, "faculty-tok")
+	guestCookies := signInRole(t, srv.URL, "guest-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	// Configure hierarchy first.
+	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "batch", "label": "Batch", "is_required": true},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PutAcademicHierarchy failed: %d (%s)", res.status, res.body)
+	}
+
+	// FACULTY, GUEST_INSTRUCTOR, STUDENT must get 403 on all /api/v1/imports/* endpoints.
+	for name, ck := range map[string]authCookies{
+		"FACULTY":          facCookies,
+		"GUEST_INSTRUCTOR": guestCookies,
+		"STUDENT":          stuCookies,
+	} {
+		c := ck
+		r1 := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates", nil, &c)
+		if r1.status != http.StatusForbidden {
+			t.Fatalf("%s GET templates expected 403, got %d", name, r1.status)
+		}
+		r2 := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download", nil, &c)
+		if r2.status != http.StatusForbidden {
+			t.Fatalf("%s GET template download expected 403, got %d", name, r2.status)
+		}
+		r3 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+			"operation": "STUDENT_ONBOARDING",
+			"csv_text":  "x",
+		}, &c)
+		if r3.status != http.StatusForbidden {
+			t.Fatalf("%s POST preflight expected 403, got %d", name, r3.status)
+		}
+		r4 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+			"operation":                  "STUDENT_ONBOARDING",
+			"csv_text":                   "x",
+			"confirm_auto_create_groups": true,
+		}, &c)
+		if r4.status != http.StatusForbidden {
+			t.Fatalf("%s POST execute expected 403, got %d", name, r4.status)
+		}
+	}
+
+	// MANAGEMENT lists all 7 templates and downloads BOM-prefixed CSV template.
+	listRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates", nil, &mgmtCookies)
+	if listRes.status != http.StatusOK {
+		t.Fatalf("ListImportTemplates expected 200, got %d (%s)", listRes.status, listRes.body)
+	}
+	listBody := decodeJSON[api.ImportTemplateListResponse](t, listRes.body)
+	if len(listBody.Items) != 7 {
+		t.Fatalf("expected 7 import templates, got %d", len(listBody.Items))
+	}
+
+	dlRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download", nil, &mgmtCookies)
+	if dlRes.status != http.StatusOK {
+		t.Fatalf("DownloadImportTemplate expected 200, got %d (%s)", dlRes.status, dlRes.body)
+	}
+	if !strings.HasPrefix(string(dlRes.body), csvimport.UTF8BOM) {
+		t.Fatalf("expected UTF-8 BOM in downloaded template")
+	}
+
+	// Preflight -> unconfirmed 409 -> confirmed 200 with auto-created group + formula-safe error CSV.
+	today := time.Now().UTC().Format("2006-01-02")
+	stuCSV := strings.Join([]string{
+		"name,email,phone,enrollment_number,college,batch,started_at,effective_from,effective_to",
+		"Riya Rao,riya@example.edu,,ENR-CSV-1,ENG,2026,2026-07-01T09:00:00Z," + today + ",",
+		"=1+1,riya@example.edu,,ENR-CSV-2,ENG,2026,2026-07-01T09:00:00Z," + today + ",",
+	}, "\n")
+
+	preRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "STUDENT_ONBOARDING",
+		"csv_text":  stuCSV,
+	}, &mgmtCookies)
+	if preRes.status != http.StatusOK {
+		t.Fatalf("PreflightImport expected 200, got %d (%s)", preRes.status, preRes.body)
+	}
+	preBody := decodeJSON[api.ImportPreflightResponse](t, preRes.body)
+	if preBody.ValidRows != 1 || preBody.InvalidRows != 1 || len(preBody.AutoCreateGroups) != 1 {
+		t.Fatalf("unexpected preflight response: %+v", preBody)
+	}
+
+	unconfirmedRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_ONBOARDING",
+		"csv_text":                   stuCSV,
+		"confirm_auto_create_groups": false,
+	}, &mgmtCookies)
+	if unconfirmedRes.status != http.StatusConflict {
+		t.Fatalf("expected 409 AUTO_CREATE_CONFIRMATION_REQUIRED, got %d (%s)", unconfirmedRes.status, unconfirmedRes.body)
+	}
+
+	execRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_ONBOARDING",
+		"csv_text":                   stuCSV,
+		"confirm_auto_create_groups": true,
+	}, &mgmtCookies)
+	if execRes.status != http.StatusOK {
+		t.Fatalf("ExecuteImport expected 200, got %d (%s)", execRes.status, execRes.body)
+	}
+	execBody := decodeJSON[api.ImportExecuteResponse](t, execRes.body)
+	if execBody.SucceededRows != 1 || execBody.FailedRows != 1 || len(execBody.CreatedGroups) != 1 {
+		t.Fatalf("unexpected execute response: %+v", execBody)
+	}
+	if execBody.ErrorCsv == nil || !strings.Contains(*execBody.ErrorCsv, "'=1+1") {
+		t.Fatalf("expected formula-sanitized error_csv, got %v", execBody.ErrorCsv)
+	}
+
+	// ADMIN uses created group ID for SUBJECT_CONTEXT_ASSIGNMENT.
+	groupID := execBody.CreatedGroups[0].Id
+	subjRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "SUBJECT_CONTEXT_ASSIGNMENT",
+		"csv_text":                   "subject_code,subject_name\nCS401,Distributed Systems\n",
+		"academic_group_ids":         []string{groupID.String()},
+		"confirm_auto_create_groups": false,
+	}, &adminCookies)
+	if subjRes.status != http.StatusOK {
+		t.Fatalf("SUBJECT_CONTEXT_ASSIGNMENT expected 200, got %d (%s)", subjRes.status, subjRes.body)
+	}
+	subjBody := decodeJSON[api.ImportExecuteResponse](t, subjRes.body)
+	if subjBody.SucceededRows != 1 || subjBody.FailedRows != 0 {
+		t.Fatalf("expected 1 subject mapped, got %+v", subjBody)
+	}
+	_ = academic.LifecycleOpen
+}

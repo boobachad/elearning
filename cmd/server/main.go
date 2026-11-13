@@ -15,6 +15,7 @@ import (
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
+	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
@@ -70,22 +71,26 @@ func run() error {
 		storageSvc.StartOrphanCleanupWorker(ctx, time.Hour, 24*time.Hour, logger)
 	}()
 
+	academicSvc := academic.NewService(pool)
+	csvImportSvc := csvimport.NewService(pool, academicSvc)
+
 	router := api.NewRouter(api.RouterOptions{
-		Pool:            pool,
-		WebFS:           web.DistFS,
-		Logger:          logger,
-		S3Endpoint:      cfg.S3Endpoint,
-		S3UseSSL:        cfg.S3UseSSL,
-		AuthService: auth.NewService(pool, auth.Config{
+		Pool:             pool,
+		WebFS:            web.DistFS,
+		Logger:           logger,
+		S3Endpoint:       cfg.S3Endpoint,
+		S3UseSSL:         cfg.S3UseSSL,
+		AuthService:      auth.NewService(pool, auth.Config{
 			GoogleClientID:      cfg.GoogleClientID,
 			SessionCookieSecure: cfg.SessionCookieSecure,
 			SessionIdleTTL:      cfg.SessionIdleTTL,
 			SessionMaxTTL:       cfg.SessionMaxTTL,
 		}),
-		PersonService:   person.NewService(pool),
-		AcademicService: academic.NewService(pool),
-		StorageService:  storageSvc,
-		SessionService:  sessionSvc,
+		PersonService:    person.NewService(pool),
+		AcademicService:  academicSvc,
+		StorageService:   storageSvc,
+		SessionService:   sessionSvc,
+		CSVImportService: csvImportSvc,
 	})
 
 	srv := &http.Server{

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -34,21 +35,54 @@ func (e AccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for CsvOperation.
+const (
+	ACADEMICGROUPCREATE      CsvOperation = "ACADEMIC_GROUP_CREATE"
+	CORRECTION               CsvOperation = "CORRECTION"
+	EMPLOYEEONBOARDING       CsvOperation = "EMPLOYEE_ONBOARDING"
+	PROGRESSION              CsvOperation = "PROGRESSION"
+	SPECIALGROUPMEMBERSHIP   CsvOperation = "SPECIAL_GROUP_MEMBERSHIP"
+	STUDENTONBOARDING        CsvOperation = "STUDENT_ONBOARDING"
+	SUBJECTCONTEXTASSIGNMENT CsvOperation = "SUBJECT_CONTEXT_ASSIGNMENT"
+)
+
+// Valid indicates whether the value is a known member of the CsvOperation enum.
+func (e CsvOperation) Valid() bool {
+	switch e {
+	case ACADEMICGROUPCREATE:
+		return true
+	case CORRECTION:
+		return true
+	case EMPLOYEEONBOARDING:
+		return true
+	case PROGRESSION:
+		return true
+	case SPECIALGROUPMEMBERSHIP:
+		return true
+	case STUDENTONBOARDING:
+		return true
+	case SUBJECTCONTEXTASSIGNMENT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileUploadStatus.
 const (
-	COMPLETE FileUploadStatus = "COMPLETE"
-	FAILED   FileUploadStatus = "FAILED"
-	PENDING  FileUploadStatus = "PENDING"
+	FileUploadStatusCOMPLETE FileUploadStatus = "COMPLETE"
+	FileUploadStatusFAILED   FileUploadStatus = "FAILED"
+	FileUploadStatusPENDING  FileUploadStatus = "PENDING"
 )
 
 // Valid indicates whether the value is a known member of the FileUploadStatus enum.
 func (e FileUploadStatus) Valid() bool {
 	switch e {
-	case COMPLETE:
+	case FileUploadStatusCOMPLETE:
 		return true
-	case FAILED:
+	case FileUploadStatusFAILED:
 		return true
-	case PENDING:
+	case FileUploadStatusPENDING:
 		return true
 	default:
 		return false
@@ -109,6 +143,42 @@ const (
 func (e HealthResponseStatus) Valid() bool {
 	switch e {
 	case HealthResponseStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportExecuteRowStatus.
+const (
+	ImportExecuteRowStatusFAILED    ImportExecuteRowStatus = "FAILED"
+	ImportExecuteRowStatusSUCCEEDED ImportExecuteRowStatus = "SUCCEEDED"
+)
+
+// Valid indicates whether the value is a known member of the ImportExecuteRowStatus enum.
+func (e ImportExecuteRowStatus) Valid() bool {
+	switch e {
+	case ImportExecuteRowStatusFAILED:
+		return true
+	case ImportExecuteRowStatusSUCCEEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportPreflightRowStatus.
+const (
+	INVALID ImportPreflightRowStatus = "INVALID"
+	VALID   ImportPreflightRowStatus = "VALID"
+)
+
+// Valid indicates whether the value is a known member of the ImportPreflightRowStatus enum.
+func (e ImportPreflightRowStatus) Valid() bool {
+	switch e {
+	case INVALID:
+		return true
+	case VALID:
 		return true
 	default:
 		return false
@@ -365,6 +435,15 @@ type AuthConfigResponse struct {
 	GoogleClientId string `json:"google_client_id"`
 }
 
+// AutoCreateGroupPreview defines model for AutoCreateGroupPreview.
+type AutoCreateGroupPreview struct {
+	CanonicalKey  string              `json:"canonical_key"`
+	EffectiveFrom openapi_types.Date  `json:"effective_from"`
+	EffectiveTo   *openapi_types.Date `json:"effective_to"`
+	Label         string              `json:"label"`
+	Tiers         TierValueMap        `json:"tiers"`
+}
+
 // BulkAssignInstructorsRequest defines model for BulkAssignInstructorsRequest.
 type BulkAssignInstructorsRequest struct {
 	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
@@ -455,6 +534,9 @@ type CreateTextBlockRequest struct {
 	Content string `json:"content"`
 }
 
+// CsvOperation defines model for CsvOperation.
+type CsvOperation string
+
 // CurrentPersonResponse defines model for CurrentPersonResponse.
 type CurrentPersonResponse struct {
 	AcademicGroupCount int                    `json:"academic_group_count"`
@@ -481,6 +563,14 @@ type ErrorResponse struct {
 	Code    string          `json:"code"`
 	Details *map[string]any `json:"details"`
 	Message string          `json:"message"`
+}
+
+// ExecuteImportRequest defines model for ExecuteImportRequest.
+type ExecuteImportRequest struct {
+	AcademicGroupIds        *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	ConfirmAutoCreateGroups bool                  `json:"confirm_auto_create_groups"`
+	CsvText                 string                `json:"csv_text"`
+	Operation               CsvOperation          `json:"operation"`
 }
 
 // FileObject defines model for FileObject.
@@ -531,6 +621,67 @@ type HealthResponse struct {
 
 // HealthResponseStatus defines model for HealthResponse.Status.
 type HealthResponseStatus string
+
+// ImportExecuteResponse defines model for ImportExecuteResponse.
+type ImportExecuteResponse struct {
+	CreatedGroups []AcademicGroup    `json:"created_groups"`
+	ErrorCsv      *string            `json:"error_csv"`
+	FailedRows    int                `json:"failed_rows"`
+	Operation     CsvOperation       `json:"operation"`
+	Results       []ImportExecuteRow `json:"results"`
+	SucceededRows int                `json:"succeeded_rows"`
+	TotalRows     int                `json:"total_rows"`
+}
+
+// ImportExecuteRow defines model for ImportExecuteRow.
+type ImportExecuteRow struct {
+	ErrorCode    *string                `json:"error_code"`
+	ErrorMessage *string                `json:"error_message"`
+	RowNumber    int                    `json:"row_number"`
+	Status       ImportExecuteRowStatus `json:"status"`
+	Values       map[string]string      `json:"values"`
+}
+
+// ImportExecuteRowStatus defines model for ImportExecuteRowStatus.
+type ImportExecuteRowStatus string
+
+// ImportPreflightResponse defines model for ImportPreflightResponse.
+type ImportPreflightResponse struct {
+	AutoCreateGroups []AutoCreateGroupPreview `json:"auto_create_groups"`
+	Headers          []string                 `json:"headers"`
+	InvalidRows      int                      `json:"invalid_rows"`
+	Operation        CsvOperation             `json:"operation"`
+	Rows             []ImportPreflightRow     `json:"rows"`
+	TotalRows        int                      `json:"total_rows"`
+	ValidRows        int                      `json:"valid_rows"`
+}
+
+// ImportPreflightRow defines model for ImportPreflightRow.
+type ImportPreflightRow struct {
+	ErrorCode    *string                  `json:"error_code"`
+	ErrorMessage *string                  `json:"error_message"`
+	RowNumber    int                      `json:"row_number"`
+	Status       ImportPreflightRowStatus `json:"status"`
+	Values       map[string]string        `json:"values"`
+}
+
+// ImportPreflightRowStatus defines model for ImportPreflightRowStatus.
+type ImportPreflightRowStatus string
+
+// ImportTemplate defines model for ImportTemplate.
+type ImportTemplate struct {
+	Description              string       `json:"description"`
+	Headers                  []string     `json:"headers"`
+	Label                    string       `json:"label"`
+	Operation                CsvOperation `json:"operation"`
+	RequiresAcademicGroupIds bool         `json:"requires_academic_group_ids"`
+	SupportsAutoCreateGroups bool         `json:"supports_auto_create_groups"`
+}
+
+// ImportTemplateListResponse defines model for ImportTemplateListResponse.
+type ImportTemplateListResponse struct {
+	Items []ImportTemplate `json:"items"`
+}
 
 // MapSubjectGroupsRequest defines model for MapSubjectGroupsRequest.
 type MapSubjectGroupsRequest struct {
@@ -619,6 +770,13 @@ type PlacementTransitionRequest struct {
 	EffectiveAt           time.Time          `json:"effective_at"`
 	StudentId             openapi_types.UUID `json:"student_id"`
 	TargetAcademicGroupId openapi_types.UUID `json:"target_academic_group_id"`
+}
+
+// PreflightImportRequest defines model for PreflightImportRequest.
+type PreflightImportRequest struct {
+	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	CsvText          string                `json:"csv_text"`
+	Operation        CsvOperation          `json:"operation"`
 }
 
 // PresignDownloadResponse defines model for PresignDownloadResponse.
@@ -1025,6 +1183,12 @@ type PresignFileUploadJSONRequestBody = PresignUploadRequest
 // MoveFileObjectJSONRequestBody defines body for MoveFileObject for application/json ContentType.
 type MoveFileObjectJSONRequestBody = MoveFileRequest
 
+// ExecuteImportJSONRequestBody defines body for ExecuteImport for application/json ContentType.
+type ExecuteImportJSONRequestBody = ExecuteImportRequest
+
+// PreflightImportJSONRequestBody defines body for PreflightImport for application/json ContentType.
+type PreflightImportJSONRequestBody = PreflightImportRequest
+
 // CreatePersonJSONRequestBody defines body for CreatePerson for application/json ContentType.
 type CreatePersonJSONRequestBody = CreatePersonRequest
 
@@ -1162,6 +1326,18 @@ type ServerInterface interface {
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(w http.ResponseWriter, r *http.Request)
+	// ExecuteImport Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
+	// (POST /api/v1/imports/execute)
+	ExecuteImport(w http.ResponseWriter, r *http.Request)
+	// PreflightImport Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
+	// (POST /api/v1/imports/preflight)
+	PreflightImport(w http.ResponseWriter, r *http.Request)
+	// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+	// (GET /api/v1/imports/templates)
+	ListImportTemplates(w http.ResponseWriter, r *http.Request)
+	// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+	// (GET /api/v1/imports/templates/{operation}/download)
+	DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation)
 	// ListPeople List institutional people directory
 	// (GET /api/v1/people)
 	ListPeople(w http.ResponseWriter, r *http.Request, params ListPeopleParams)
@@ -1443,6 +1619,30 @@ func (_ Unimplemented) MoveFileObject(w http.ResponseWriter, r *http.Request, id
 // GetAPIHealth API v1 readiness check
 // (GET /api/v1/health)
 func (_ Unimplemented) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExecuteImport Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
+// (POST /api/v1/imports/execute)
+func (_ Unimplemented) ExecuteImport(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreflightImport Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
+// (POST /api/v1/imports/preflight)
+func (_ Unimplemented) PreflightImport(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+// (GET /api/v1/imports/templates)
+func (_ Unimplemented) ListImportTemplates(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+// (GET /api/v1/imports/templates/{operation}/download)
+func (_ Unimplemented) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2228,6 +2428,74 @@ func (siw *ServerInterfaceWrapper) GetAPIHealth(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAPIHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExecuteImport operation middleware
+func (siw *ServerInterfaceWrapper) ExecuteImport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExecuteImport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreflightImport operation middleware
+func (siw *ServerInterfaceWrapper) PreflightImport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreflightImport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListImportTemplates operation middleware
+func (siw *ServerInterfaceWrapper) ListImportTemplates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListImportTemplates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadImportTemplate operation middleware
+func (siw *ServerInterfaceWrapper) DownloadImportTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "operation" -------------
+	var operation CsvOperation
+
+	err = runtime.BindStyledParameterWithOptions("simple", "operation", chi.URLParam(r, "operation"), &operation, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "operation", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadImportTemplate(w, r, operation)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3670,6 +3938,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/files/{id}", wrapper.DeleteFileObject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/imports/templates", wrapper.ListImportTemplates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/imports/templates/{operation}/download", wrapper.DownloadImportTemplate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/imports/preflight", wrapper.PreflightImport)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/imports/execute", wrapper.ExecuteImport)
 	})
 
 	return r
@@ -5566,6 +5846,309 @@ func (response GetAPIHealth503JSONResponse) VisitGetAPIHealthResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImportRequestObject struct {
+	Body *ExecuteImportJSONRequestBody
+}
+
+type ExecuteImportResponseObject interface {
+	VisitExecuteImportResponse(w http.ResponseWriter) error
+}
+
+type ExecuteImport200JSONResponse ImportExecuteResponse
+
+func (response ExecuteImport200JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImport400JSONResponse ErrorResponse
+
+func (response ExecuteImport400JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImport401JSONResponse ErrorResponse
+
+func (response ExecuteImport401JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImport403JSONResponse ErrorResponse
+
+func (response ExecuteImport403JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImport404JSONResponse ErrorResponse
+
+func (response ExecuteImport404JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExecuteImport409JSONResponse ErrorResponse
+
+func (response ExecuteImport409JSONResponse) VisitExecuteImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreflightImportRequestObject struct {
+	Body *PreflightImportJSONRequestBody
+}
+
+type PreflightImportResponseObject interface {
+	VisitPreflightImportResponse(w http.ResponseWriter) error
+}
+
+type PreflightImport200JSONResponse ImportPreflightResponse
+
+func (response PreflightImport200JSONResponse) VisitPreflightImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreflightImport400JSONResponse ErrorResponse
+
+func (response PreflightImport400JSONResponse) VisitPreflightImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreflightImport401JSONResponse ErrorResponse
+
+func (response PreflightImport401JSONResponse) VisitPreflightImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreflightImport403JSONResponse ErrorResponse
+
+func (response PreflightImport403JSONResponse) VisitPreflightImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreflightImport404JSONResponse ErrorResponse
+
+func (response PreflightImport404JSONResponse) VisitPreflightImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListImportTemplatesRequestObject struct {
+}
+
+type ListImportTemplatesResponseObject interface {
+	VisitListImportTemplatesResponse(w http.ResponseWriter) error
+}
+
+type ListImportTemplates200JSONResponse ImportTemplateListResponse
+
+func (response ListImportTemplates200JSONResponse) VisitListImportTemplatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListImportTemplates401JSONResponse ErrorResponse
+
+func (response ListImportTemplates401JSONResponse) VisitListImportTemplatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListImportTemplates403JSONResponse ErrorResponse
+
+func (response ListImportTemplates403JSONResponse) VisitListImportTemplatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImportTemplateRequestObject struct {
+	Operation CsvOperation `json:"operation"`
+}
+
+type DownloadImportTemplateResponseObject interface {
+	VisitDownloadImportTemplateResponse(w http.ResponseWriter) error
+}
+
+type DownloadImportTemplate200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type DownloadImportTemplate200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       DownloadImportTemplate200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadImportTemplate200TextcsvResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadImportTemplate400JSONResponse ErrorResponse
+
+func (response DownloadImportTemplate400JSONResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImportTemplate401JSONResponse ErrorResponse
+
+func (response DownloadImportTemplate401JSONResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImportTemplate403JSONResponse ErrorResponse
+
+func (response DownloadImportTemplate403JSONResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8419,6 +9002,18 @@ type StrictServerInterface interface {
 	// GetAPIHealth API v1 readiness check
 	// (GET /api/v1/health)
 	GetAPIHealth(ctx context.Context, request GetAPIHealthRequestObject) (GetAPIHealthResponseObject, error)
+	// ExecuteImport Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
+	// (POST /api/v1/imports/execute)
+	ExecuteImport(ctx context.Context, request ExecuteImportRequestObject) (ExecuteImportResponseObject, error)
+	// PreflightImport Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
+	// (POST /api/v1/imports/preflight)
+	PreflightImport(ctx context.Context, request PreflightImportRequestObject) (PreflightImportResponseObject, error)
+	// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+	// (GET /api/v1/imports/templates)
+	ListImportTemplates(ctx context.Context, request ListImportTemplatesRequestObject) (ListImportTemplatesResponseObject, error)
+	// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+	// (GET /api/v1/imports/templates/{operation}/download)
+	DownloadImportTemplate(ctx context.Context, request DownloadImportTemplateRequestObject) (DownloadImportTemplateResponseObject, error)
 	// ListPeople List institutional people directory
 	// (GET /api/v1/people)
 	ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error)
@@ -9352,6 +9947,118 @@ func (sh *strictHandler) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAPIHealthResponseObject); ok {
 		if err := validResponse.VisitGetAPIHealthResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExecuteImport operation middleware
+func (sh *strictHandler) ExecuteImport(w http.ResponseWriter, r *http.Request) {
+	var request ExecuteImportRequestObject
+
+	var body ExecuteImportJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExecuteImport(ctx, request.(ExecuteImportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExecuteImport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExecuteImportResponseObject); ok {
+		if err := validResponse.VisitExecuteImportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreflightImport operation middleware
+func (sh *strictHandler) PreflightImport(w http.ResponseWriter, r *http.Request) {
+	var request PreflightImportRequestObject
+
+	var body PreflightImportJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreflightImport(ctx, request.(PreflightImportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreflightImport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreflightImportResponseObject); ok {
+		if err := validResponse.VisitPreflightImportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListImportTemplates operation middleware
+func (sh *strictHandler) ListImportTemplates(w http.ResponseWriter, r *http.Request) {
+	var request ListImportTemplatesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListImportTemplates(ctx, request.(ListImportTemplatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListImportTemplates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListImportTemplatesResponseObject); ok {
+		if err := validResponse.VisitListImportTemplatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadImportTemplate operation middleware
+func (sh *strictHandler) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation) {
+	var request DownloadImportTemplateRequestObject
+
+	request.Operation = operation
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadImportTemplate(ctx, request.(DownloadImportTemplateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadImportTemplate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadImportTemplateResponseObject); ok {
+		if err := validResponse.VisitDownloadImportTemplateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -89,11 +89,20 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
   });
 
   if (canManagePeople(role)) {
-    links.push({
-      to: "/manage/people",
-      label: "Manage People",
-      description: "Create accounts, grant or revoke roles, and manage access.",
-    });
+    links.push(
+      {
+        to: "/manage/people",
+        label: "Manage People",
+        description:
+          "Create accounts, grant or revoke roles, and manage access.",
+      },
+      {
+        to: "/imports",
+        label: "CSV Imports",
+        description:
+          "Bulk import cohorts, students, placements, subjects, and staff via CSV.",
+      },
+    );
   }
 
   links.push({

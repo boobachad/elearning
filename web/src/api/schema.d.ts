@@ -950,6 +950,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/imports/templates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List all 7 CSV bulk import templates with dynamic hierarchy headers */
+    get: operations["listImportTemplates"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/imports/templates/{operation}/download": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download UTF-8 BOM CSV header template for an import operation */
+    get: operations["downloadImportTemplate"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/imports/preflight": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview */
+    post: operations["preflightImport"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/imports/execute": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV */
+    post: operations["executeImport"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1598,6 +1666,86 @@ export interface components {
     MoveFileRequest: {
       /** Format: uuid */
       target_section_id: string;
+    };
+    /** @enum {string} */
+    CsvOperation:
+      | "ACADEMIC_GROUP_CREATE"
+      | "STUDENT_ONBOARDING"
+      | "PROGRESSION"
+      | "CORRECTION"
+      | "SUBJECT_CONTEXT_ASSIGNMENT"
+      | "SPECIAL_GROUP_MEMBERSHIP"
+      | "EMPLOYEE_ONBOARDING";
+    ImportTemplate: {
+      operation: components["schemas"]["CsvOperation"];
+      label: string;
+      description: string;
+      headers: string[];
+      requires_academic_group_ids: boolean;
+      supports_auto_create_groups: boolean;
+    };
+    ImportTemplateListResponse: {
+      items: components["schemas"]["ImportTemplate"][];
+    };
+    AutoCreateGroupPreview: {
+      canonical_key: string;
+      label: string;
+      tiers: components["schemas"]["TierValueMap"];
+      /** Format: date */
+      effective_from: string;
+      /** Format: date */
+      effective_to?: string | null;
+    };
+    /** @enum {string} */
+    ImportPreflightRowStatus: "VALID" | "INVALID";
+    ImportPreflightRow: {
+      row_number: number;
+      status: components["schemas"]["ImportPreflightRowStatus"];
+      values: {
+        [key: string]: string;
+      };
+      error_code?: string | null;
+      error_message?: string | null;
+    };
+    ImportPreflightResponse: {
+      operation: components["schemas"]["CsvOperation"];
+      headers: string[];
+      total_rows: number;
+      valid_rows: number;
+      invalid_rows: number;
+      auto_create_groups: components["schemas"]["AutoCreateGroupPreview"][];
+      rows: components["schemas"]["ImportPreflightRow"][];
+    };
+    PreflightImportRequest: {
+      operation: components["schemas"]["CsvOperation"];
+      csv_text: string;
+      academic_group_ids?: string[];
+    };
+    ExecuteImportRequest: {
+      operation: components["schemas"]["CsvOperation"];
+      csv_text: string;
+      academic_group_ids?: string[];
+      confirm_auto_create_groups: boolean;
+    };
+    /** @enum {string} */
+    ImportExecuteRowStatus: "SUCCEEDED" | "FAILED";
+    ImportExecuteRow: {
+      row_number: number;
+      status: components["schemas"]["ImportExecuteRowStatus"];
+      values: {
+        [key: string]: string;
+      };
+      error_code?: string | null;
+      error_message?: string | null;
+    };
+    ImportExecuteResponse: {
+      operation: components["schemas"]["CsvOperation"];
+      total_rows: number;
+      succeeded_rows: number;
+      failed_rows: number;
+      created_groups: components["schemas"]["AcademicGroup"][];
+      results: components["schemas"]["ImportExecuteRow"][];
+      error_csv?: string | null;
     };
   };
   responses: never;
@@ -5208,6 +5356,223 @@ export interface operations {
       };
       /** @description File not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  listImportTemplates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Available CSV import templates */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportTemplateListResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  downloadImportTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        operation: components["schemas"]["CsvOperation"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description BOM-prefixed CSV template header file */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "text/csv": string;
+        };
+      };
+      /** @description Invalid import operation or hierarchy not configured */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  preflightImport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PreflightImportRequest"];
+      };
+    };
+    responses: {
+      /** @description Preflight validation and auto-create group summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportPreflightResponse"];
+        };
+      };
+      /** @description Invalid CSV headers, malformed CSV, or missing required context */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Referenced academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  executeImport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExecuteImportRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk import execution results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportExecuteResponse"];
+        };
+      };
+      /** @description Invalid CSV headers, malformed CSV, or missing required context */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Referenced academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Missing academic group auto-creation confirmation required */
+      409: {
         headers: {
           [name: string]: unknown;
         };

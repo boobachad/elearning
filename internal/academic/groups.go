@@ -18,10 +18,10 @@ import (
 
 // CreateAcademicGroup validates tier values against academic_hierarchy_levels and creates a cohort.
 func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicGroupInput) (AcademicGroup, error) {
-	effFrom := normalizeDate(input.EffectiveFrom)
+	effFrom := NormalizeDate(input.EffectiveFrom)
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := normalizeDate(*input.EffectiveTo)
+		d := NormalizeDate(*input.EffectiveTo)
 		if d.Before(effFrom) {
 			return AcademicGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -43,7 +43,7 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 			return badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before creating academic groups")
 		}
 
-		tiersDisplay, tiersLower, canonicalKey, valErr := buildAcademicGroupTiers(cfg.Levels, input.Tiers)
+		tiersDisplay, tiersLower, canonicalKey, valErr := BuildAcademicGroupTiers(cfg.Levels, input.Tiers)
 		if valErr != nil {
 			return valErr
 		}
@@ -58,7 +58,7 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 		}
 
 		for attempt := 0; attempt < 5; attempt++ {
-			anchorID, genErr := generateAnchorID()
+			anchorID, genErr := GenerateAnchorID()
 			if genErr != nil {
 				return genErr
 			}
@@ -80,7 +80,7 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 				return fmt.Errorf("create academic group: %w", insErr)
 			}
 
-			group, mapErr := toAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			group, mapErr := ToAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return mapErr
 			}
@@ -93,6 +93,94 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 		return AcademicGroup{}, err
 	}
 	return created, nil
+}
+
+// EnsureAcademicGroupByTiersTx resolves an AcademicGroup by canonical_key inside tx or creates it
+// when missing. Returns (group, created, err).
+func (s *Service) EnsureAcademicGroupByTiersTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	levels []HierarchyLevel,
+	rawTiers map[string]*string,
+	effectiveFrom time.Time,
+	effectiveTo *time.Time,
+) (AcademicGroup, bool, error) {
+	if len(levels) == 0 {
+		return AcademicGroup{}, false, badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before creating academic groups")
+	}
+	if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
+		return AcademicGroup{}, false, fmt.Errorf("acquire hierarchy lock: %w", lockErr)
+	}
+
+	tiersDisplay, tiersLower, canonicalKey, valErr := BuildAcademicGroupTiers(levels, rawTiers)
+	if valErr != nil {
+		return AcademicGroup{}, false, valErr
+	}
+
+	qtx := s.queries.WithTx(tx)
+	existing, err := qtx.GetAcademicGroupByCanonicalKey(ctx, canonicalKey)
+	if err == nil {
+		group, mapErr := ToAcademicGroup(levels, existing.ID, existing.AnchorID, existing.CanonicalKey, existing.Tiers, existing.EffectiveFrom, existing.EffectiveTo, existing.LifecycleState, existing.CreatedAt, existing.UpdatedAt)
+		return group, false, mapErr
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return AcademicGroup{}, false, fmt.Errorf("lookup academic group by canonical_key: %w", err)
+	}
+
+	effFrom := NormalizeDate(effectiveFrom)
+	var effTo *time.Time
+	if effectiveTo != nil {
+		d := NormalizeDate(*effectiveTo)
+		if d.Before(effFrom) {
+			return AcademicGroup{}, false, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
+		}
+		effTo = &d
+	}
+
+	tiersJSON, err := json.Marshal(tiersDisplay)
+	if err != nil {
+		return AcademicGroup{}, false, fmt.Errorf("marshal tiers: %w", err)
+	}
+	tiersLowerJSON, err := json.Marshal(tiersLower)
+	if err != nil {
+		return AcademicGroup{}, false, fmt.Errorf("marshal tiers_lower: %w", err)
+	}
+
+	for attempt := 0; attempt < 5; attempt++ {
+		anchorID, genErr := GenerateAnchorID()
+		if genErr != nil {
+			return AcademicGroup{}, false, genErr
+		}
+		row, insErr := qtx.CreateAcademicGroup(ctx, db.CreateAcademicGroupParams{
+			AnchorID:      anchorID,
+			CanonicalKey:  canonicalKey,
+			Tiers:         tiersJSON,
+			TiersLower:    tiersLowerJSON,
+			EffectiveFrom: pgDate(effFrom),
+			EffectiveTo:   pgOptionalDate(effTo),
+		})
+		if insErr != nil {
+			if isUniqueViolation(insErr, "academic_groups_anchor_id_key") {
+				continue
+			}
+			if isUniqueViolation(insErr, "academic_groups_canonical_key_key") {
+				existingRow, lookupErr := qtx.GetAcademicGroupByCanonicalKey(ctx, canonicalKey)
+				if lookupErr != nil {
+					return AcademicGroup{}, false, fmt.Errorf("lookup academic group after race: %w", lookupErr)
+				}
+				group, mapErr := ToAcademicGroup(levels, existingRow.ID, existingRow.AnchorID, existingRow.CanonicalKey, existingRow.Tiers, existingRow.EffectiveFrom, existingRow.EffectiveTo, existingRow.LifecycleState, existingRow.CreatedAt, existingRow.UpdatedAt)
+				return group, false, mapErr
+			}
+			return AcademicGroup{}, false, fmt.Errorf("auto-create academic group: %w", insErr)
+		}
+
+		group, mapErr := ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+		if mapErr != nil {
+			return AcademicGroup{}, false, mapErr
+		}
+		return group, true, nil
+	}
+	return AcademicGroup{}, false, fmt.Errorf("failed to generate unique academic group anchor_id")
 }
 
 // ListAcademicGroups executes a role-scoped faceted prefix query over academic_groups.
@@ -135,7 +223,7 @@ func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPri
 
 	groups := make([]AcademicGroup, 0, len(rows))
 	for _, r := range rows {
-		g, mapErr := toAcademicGroup(cfg.Levels, r.ID, r.AnchorID, r.CanonicalKey, r.Tiers, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
+		g, mapErr := ToAcademicGroup(cfg.Levels, r.ID, r.AnchorID, r.CanonicalKey, r.Tiers, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
 		if mapErr != nil {
 			return nil, mapErr
 		}
@@ -307,7 +395,7 @@ func (s *Service) BulkCloseAcademicGroups(ctx context.Context, groupIDs []uuid.U
 	if len(uniqueIDs) == 0 {
 		return BulkCloseResult{}, badRequestError(ErrCodeBadRequest, "At least one academic_group_id is required")
 	}
-	effTo := normalizeDate(effectiveTo)
+	effTo := NormalizeDate(effectiveTo)
 
 	var result BulkCloseResult
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -338,7 +426,7 @@ func (s *Service) BulkCloseAcademicGroups(ctx context.Context, groupIDs []uuid.U
 				skipped = append(skipped, gid)
 				continue
 			}
-			effFrom := normalizeDate(row.EffectiveFrom.Time)
+			effFrom := NormalizeDate(row.EffectiveFrom.Time)
 			if effTo.Before(effFrom) {
 				return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be before group effective_from")
 			}
@@ -431,7 +519,7 @@ func (s *Service) RevokeAcademicGroupInstructor(ctx context.Context, slug string
 
 // ResolveAcademicGroupIDBySlug resolves an academic group's UUID from its canonical slug or UUID without loading detail joins.
 func (s *Service) ResolveAcademicGroupIDBySlug(ctx context.Context, slug string) (uuid.UUID, error) {
-	if anchor, ok := extractTrailingAnchorID(slug); ok {
+	if anchor, ok := ExtractTrailingAnchorID(slug); ok {
 		row, err := s.queries.GetAcademicGroupByAnchorID(ctx, anchor)
 		if err == nil {
 			return uuidFromPG(row.ID)
@@ -455,10 +543,10 @@ func (s *Service) ResolveAcademicGroupIDBySlug(ctx context.Context, slug string)
 }
 
 func (s *Service) resolveAcademicGroup(ctx context.Context, q *db.Queries, levels []HierarchyLevel, slug string) (AcademicGroup, error) {
-	if anchor, ok := extractTrailingAnchorID(slug); ok {
+	if anchor, ok := ExtractTrailingAnchorID(slug); ok {
 		row, err := q.GetAcademicGroupByAnchorID(ctx, anchor)
 		if err == nil {
-			return toAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			return ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return AcademicGroup{}, fmt.Errorf("lookup academic group by anchor: %w", err)
@@ -468,7 +556,7 @@ func (s *Service) resolveAcademicGroup(ctx context.Context, q *db.Queries, level
 	if uid, parseErr := uuid.Parse(strings.TrimSpace(slug)); parseErr == nil {
 		row, err := q.GetAcademicGroupByID(ctx, pgUUID(uid))
 		if err == nil {
-			return toAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			return ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return AcademicGroup{}, fmt.Errorf("lookup academic group by id: %w", err)
@@ -511,7 +599,9 @@ func ensureAcademicGroupVisible(ctx context.Context, q *db.Queries, groupID uuid
 	}
 }
 
-func buildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (map[string]*string, map[string]*string, string, error) {
+// BuildAcademicGroupTiers normalizes raw tier values against hierarchy levels and returns
+// display tiers, lowercased tiers, and the deterministic canonical_key.
+func BuildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (map[string]*string, map[string]*string, string, error) {
 	known := make(map[string]struct{}, len(levels))
 	normalizedIn := make(map[string]*string, len(raw))
 	for _, lvl := range levels {
@@ -609,7 +699,8 @@ func matchesOtherFilters(tiersLower map[string]*string, filters map[string]strin
 	return true
 }
 
-func toAcademicGroup(
+// ToAcademicGroup maps a database academic_groups row into the canonical domain AcademicGroup.
+func ToAcademicGroup(
 	levels []HierarchyLevel,
 	pgID pgtype.UUID,
 	anchorID, canonicalKey string,
@@ -637,7 +728,7 @@ func toAcademicGroup(
 		Label:          label,
 		CanonicalKey:   canonicalKey,
 		Tiers:          tiers,
-		EffectiveFrom:  normalizeDate(effFrom.Time),
+		EffectiveFrom:  NormalizeDate(effFrom.Time),
 		EffectiveTo:    dateFromPG(effTo),
 		LifecycleState: lifecycleState,
 		CreatedAt:      createdAt.Time.UTC(),

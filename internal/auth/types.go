@@ -94,6 +94,7 @@ const (
 	CapStudentAcademicGroupTransition  Capability = "student.academic_group.transition"
 	CapStudentAcademicGroupCorrection Capability = "student.academic_group.correction"
 	CapStudentAcademicGroupConclude   Capability = "student.academic_group.conclude"
+	CapStudentOnboard                 Capability = "student.onboard"
 	CapSessionCreate                  Capability = "session.create"
 	CapSessionUpdate                  Capability = "session.update"
 	CapSessionEnd                     Capability = "session.end"
@@ -128,6 +129,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapStudentAcademicGroupTransition: true,
 		CapStudentAcademicGroupCorrection: true,
 		CapStudentAcademicGroupConclude:   true,
+		CapStudentOnboard:                 true,
 		CapSessionCreate:                  true,
 		CapSessionUpdate:                  true,
 		CapSessionEnd:                     true,
@@ -159,6 +161,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapStudentAcademicGroupTransition: true,
 		CapStudentAcademicGroupCorrection: true,
 		CapStudentAcademicGroupConclude:   true,
+		CapStudentOnboard:                 true,
 		CapSessionCreate:                  true,
 		CapSessionUpdate:                  true,
 		CapSessionEnd:                     true,

@@ -91,7 +91,8 @@ func slugifySegment(raw string) string {
 	return strings.Trim(s, "-")
 }
 
-func generateAnchorID() (string, error) {
+// GenerateAnchorID returns a cryptographically random 8-char alphanumeric anchor_id.
+func GenerateAnchorID() (string, error) {
 	buf := make([]byte, 8)
 	for i := range buf {
 		n, err := rand.Int(rand.Reader, anchorMaxRand)
@@ -103,7 +104,8 @@ func generateAnchorID() (string, error) {
 	return string(buf), nil
 }
 
-func extractTrailingAnchorID(slug string) (string, bool) {
+// ExtractTrailingAnchorID extracts the trailing 8-char anchor_id from a canonical slug or raw anchor_id.
+func ExtractTrailingAnchorID(slug string) (string, bool) {
 	trimmed := strings.TrimSpace(slug)
 	if len(trimmed) == 8 && !strings.Contains(trimmed, "-") {
 		return trimmed, true
@@ -117,12 +119,13 @@ func extractTrailingAnchorID(slug string) (string, bool) {
 	return "", false
 }
 
-func normalizeDate(t time.Time) time.Time {
+// NormalizeDate truncates t to midnight UTC.
+func NormalizeDate(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func pgDate(t time.Time) pgtype.Date {
-	d := normalizeDate(t)
+	d := NormalizeDate(t)
 	return pgtype.Date{Time: d, Valid: true}
 }
 
@@ -137,7 +140,7 @@ func dateFromPG(d pgtype.Date) *time.Time {
 	if !d.Valid {
 		return nil
 	}
-	t := normalizeDate(d.Time)
+	t := NormalizeDate(d.Time)
 	return &t
 }
 

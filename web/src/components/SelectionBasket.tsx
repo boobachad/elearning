@@ -1,11 +1,59 @@
 import { ShoppingBasket, X } from "lucide-react";
 import { useCallback, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import type { AcademicGroup, GroupLifecycleState } from "../api/client";
 import {
   type BulkActionMode,
   type BulkCompletionDetails,
   SummaryGateModal,
 } from "./SummaryGateModal";
+
+export const SELECTION_BASKET_STORAGE_KEY = "newelearn_selection_basket";
+
+/** Reads persisted Selection Basket AcademicGroups from sessionStorage. */
+export function readStagedBasketGroups(): AcademicGroup[] {
+  if (typeof window === "undefined" || !window.sessionStorage) {
+    return [];
+  }
+  try {
+    const raw = window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (item): item is AcademicGroup =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as AcademicGroup).id === "string" &&
+        typeof (item as AcademicGroup).label === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Persists staged Selection Basket AcademicGroups into sessionStorage. */
+export function writeStagedBasketGroups(groups: AcademicGroup[]): void {
+  if (typeof window === "undefined" || !window.sessionStorage) {
+    return;
+  }
+  try {
+    if (groups.length === 0) {
+      window.sessionStorage.removeItem(SELECTION_BASKET_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      SELECTION_BASKET_STORAGE_KEY,
+      JSON.stringify(groups),
+    );
+  } catch {
+    // Ignore storage quota errors in restricted browser contexts.
+  }
+}
 
 export interface SelectionBasketProps {
   items: AcademicGroup[];
@@ -27,12 +75,16 @@ function BasketContents({
   onRemoveItem,
   onClearBasket,
   onOpenAction,
+  onNavigateCsv,
 }: {
   items: AcademicGroup[];
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
   onOpenAction: (mode: BulkActionMode) => void;
+  onNavigateCsv?: () => void;
 }) {
+  const inRouter = useInRouterContext();
+  const csvTarget = "/imports?operation=SUBJECT_CONTEXT_ASSIGNMENT";
   return (
     <div className="flex h-full flex-col gap-4">
       <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-3">
@@ -107,6 +159,31 @@ function BasketContents({
         >
           Map subjects
         </button>
+        {items.length === 0 ? (
+          <button
+            type="button"
+            disabled
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong opacity-50"
+          >
+            Subject CSV assignment
+          </button>
+        ) : inRouter ? (
+          <Link
+            to={csvTarget}
+            onClick={onNavigateCsv}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Subject CSV assignment
+          </Link>
+        ) : (
+          <a
+            href={csvTarget}
+            onClick={onNavigateCsv}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Subject CSV assignment
+          </a>
+        )}
         <button
           type="button"
           disabled={items.length === 0}
@@ -221,6 +298,7 @@ export function SelectionBasket({
               onRemoveItem={onRemoveItem}
               onClearBasket={onClearBasket}
               onOpenAction={openAction}
+              onNavigateCsv={() => setMobileOpen(false)}
             />
           </div>
         </dialog>

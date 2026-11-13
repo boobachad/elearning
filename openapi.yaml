@@ -2717,6 +2717,160 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/imports/templates:
+    get:
+      operationId: listImportTemplates
+      summary: List all 7 CSV bulk import templates with dynamic hierarchy headers
+      responses:
+        "200":
+          description: Available CSV import templates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportTemplateListResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/imports/templates/{operation}/download:
+    get:
+      operationId: downloadImportTemplate
+      summary: Download UTF-8 BOM CSV header template for an import operation
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/CsvOperation"
+      responses:
+        "200":
+          description: BOM-prefixed CSV template header file
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Invalid import operation or hierarchy not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/imports/preflight:
+    post:
+      operationId: preflightImport
+      summary: Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreflightImportRequest"
+      responses:
+        "200":
+          description: Preflight validation and auto-create group summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportPreflightResponse"
+        "400":
+          description: Invalid CSV headers, malformed CSV, or missing required context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Referenced academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/imports/execute:
+    post:
+      operationId: executeImport
+      summary: Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExecuteImportRequest"
+      responses:
+        "200":
+          description: Bulk import execution results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportExecuteResponse"
+        "400":
+          description: Invalid CSV headers, malformed CSV, or missing required context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Referenced academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Missing academic group auto-creation confirmation required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     Role:
@@ -4489,3 +4643,233 @@ components:
         target_section_id:
           type: string
           format: uuid
+
+    CsvOperation:
+      type: string
+      enum:
+        - ACADEMIC_GROUP_CREATE
+        - STUDENT_ONBOARDING
+        - PROGRESSION
+        - CORRECTION
+        - SUBJECT_CONTEXT_ASSIGNMENT
+        - SPECIAL_GROUP_MEMBERSHIP
+        - EMPLOYEE_ONBOARDING
+
+    ImportTemplate:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - label
+        - description
+        - headers
+        - requires_academic_group_ids
+        - supports_auto_create_groups
+      properties:
+        operation:
+          $ref: "#/components/schemas/CsvOperation"
+        label:
+          type: string
+        description:
+          type: string
+        headers:
+          type: array
+          items:
+            type: string
+        requires_academic_group_ids:
+          type: boolean
+        supports_auto_create_groups:
+          type: boolean
+
+    ImportTemplateListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportTemplate"
+
+    AutoCreateGroupPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - canonical_key
+        - label
+        - tiers
+        - effective_from
+      properties:
+        canonical_key:
+          type: string
+        label:
+          type: string
+        tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+
+    ImportPreflightRowStatus:
+      type: string
+      enum:
+        - VALID
+        - INVALID
+
+    ImportPreflightRow:
+      type: object
+      additionalProperties: false
+      required:
+        - row_number
+        - status
+        - values
+      properties:
+        row_number:
+          type: integer
+        status:
+          $ref: "#/components/schemas/ImportPreflightRowStatus"
+        values:
+          type: object
+          additionalProperties:
+            type: string
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+
+    ImportPreflightResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - headers
+        - total_rows
+        - valid_rows
+        - invalid_rows
+        - auto_create_groups
+        - rows
+      properties:
+        operation:
+          $ref: "#/components/schemas/CsvOperation"
+        headers:
+          type: array
+          items:
+            type: string
+        total_rows:
+          type: integer
+        valid_rows:
+          type: integer
+        invalid_rows:
+          type: integer
+        auto_create_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AutoCreateGroupPreview"
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportPreflightRow"
+
+    PreflightImportRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - csv_text
+      properties:
+        operation:
+          $ref: "#/components/schemas/CsvOperation"
+        csv_text:
+          type: string
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    ExecuteImportRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - csv_text
+        - confirm_auto_create_groups
+      properties:
+        operation:
+          $ref: "#/components/schemas/CsvOperation"
+        csv_text:
+          type: string
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        confirm_auto_create_groups:
+          type: boolean
+
+    ImportExecuteRowStatus:
+      type: string
+      enum:
+        - SUCCEEDED
+        - FAILED
+
+    ImportExecuteRow:
+      type: object
+      additionalProperties: false
+      required:
+        - row_number
+        - status
+        - values
+      properties:
+        row_number:
+          type: integer
+        status:
+          $ref: "#/components/schemas/ImportExecuteRowStatus"
+        values:
+          type: object
+          additionalProperties:
+            type: string
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+
+    ImportExecuteResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - total_rows
+        - succeeded_rows
+        - failed_rows
+        - created_groups
+        - results
+      properties:
+        operation:
+          $ref: "#/components/schemas/CsvOperation"
+        total_rows:
+          type: integer
+        succeeded_rows:
+          type: integer
+        failed_rows:
+          type: integer
+        created_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportExecuteRow"
+        error_csv:
+          type: string
+          nullable: true

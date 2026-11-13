@@ -21,10 +21,10 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 		return SpecialGroup{}, badRequestError(ErrCodeBadRequest, "Special group name is required")
 	}
 	desc := trimOptionalString(input.Description)
-	effFrom := normalizeDate(input.EffectiveFrom)
+	effFrom := NormalizeDate(input.EffectiveFrom)
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := normalizeDate(*input.EffectiveTo)
+		d := NormalizeDate(*input.EffectiveTo)
 		if d.Before(effFrom) {
 			return SpecialGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -35,7 +35,7 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 		for attempt := 0; attempt < 5; attempt++ {
-			anchorID, genErr := generateAnchorID()
+			anchorID, genErr := GenerateAnchorID()
 			if genErr != nil {
 				return genErr
 			}
@@ -148,14 +148,14 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 
 		effFrom := existing.EffectiveFrom
 		if input.EffectiveFrom != nil {
-			effFrom = normalizeDate(*input.EffectiveFrom)
+			effFrom = NormalizeDate(*input.EffectiveFrom)
 		}
 
 		effTo := existing.EffectiveTo
 		if input.ClearEffectiveTo {
 			effTo = nil
 		} else if input.EffectiveTo != nil {
-			d := normalizeDate(*input.EffectiveTo)
+			d := NormalizeDate(*input.EffectiveTo)
 			effTo = &d
 		}
 
@@ -192,7 +192,7 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 
 // CloseSpecialGroup sets effective_to on a SpecialGroup after validating effective_to >= effective_from.
 func (s *Service) CloseSpecialGroup(ctx context.Context, slug string, effectiveTo time.Time) (SpecialGroup, error) {
-	effTo := normalizeDate(effectiveTo)
+	effTo := NormalizeDate(effectiveTo)
 
 	var closed SpecialGroup
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -342,7 +342,7 @@ func (s *Service) RevokeSpecialGroupInstructor(ctx context.Context, slug string,
 }
 
 func (s *Service) resolveSpecialGroup(ctx context.Context, q *db.Queries, slug string) (SpecialGroup, error) {
-	if anchor, ok := extractTrailingAnchorID(slug); ok {
+	if anchor, ok := ExtractTrailingAnchorID(slug); ok {
 		row, err := q.GetSpecialGroupByAnchorID(ctx, anchor)
 		if err == nil {
 			return toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
@@ -463,7 +463,7 @@ func toSpecialGroup(
 		Slug:           FormatSpecialGroupSlug(name, anchorID),
 		Name:           name,
 		Description:    description,
-		EffectiveFrom:  normalizeDate(effFrom.Time),
+		EffectiveFrom:  NormalizeDate(effFrom.Time),
 		EffectiveTo:    dateFromPG(effTo),
 		LifecycleState: lifecycleState,
 		CreatedAt:      createdAt.Time.UTC(),

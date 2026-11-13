@@ -36,7 +36,11 @@ import {
   reconcileCompatibleTiers,
   type TierSelectionMap,
 } from "../components/PrefixFilterBar";
-import { SelectionBasket } from "../components/SelectionBasket";
+import {
+  readStagedBasketGroups,
+  SelectionBasket,
+  writeStagedBasketGroups,
+} from "../components/SelectionBasket";
 import type { BulkCompletionDetails } from "../components/SummaryGateModal";
 
 function deriveLifecycleState(
@@ -624,9 +628,17 @@ export function GroupsPage() {
   const [lifecycle, setLifecycle] = useState<GroupLifecycleFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [compatNotice, setCompatNotice] = useState<string | null>(null);
-  const [basketMap, setBasketMap] = useState<Map<string, AcademicGroup>>(
-    () => new Map(),
-  );
+  const [basketMap, setBasketMap] = useState<Map<string, AcademicGroup>>(() => {
+    const initial = new Map<string, AcademicGroup>();
+    for (const grp of readStagedBasketGroups()) {
+      initial.set(grp.id, grp);
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    writeStagedBasketGroups([...basketMap.values()]);
+  }, [basketMap]);
   const [hierarchyModalOpen, setHierarchyModalOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
 

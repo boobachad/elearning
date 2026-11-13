@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarClock,
+  FileSpreadsheet,
   FolderKanban,
   GraduationCap,
   Home,
@@ -64,6 +65,12 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
     if (canInspectAllSessions(role)) {
       items.push({ to: "/sessions", label: "Sessions", icon: CalendarClock });
     }
+    items.push({
+      to: "/imports",
+      label: "CSV Imports",
+      icon: FileSpreadsheet,
+      end: true,
+    });
   } else {
     items.push(
       { to: "/sessions", label: "My Sessions", icon: CalendarClock },

@@ -81,6 +81,9 @@ function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
   if (pathname === "/manage/people") {
     return [{ label: "Home", to: "/" }, { label: "Manage People" }];
   }
+  if (pathname === "/imports") {
+    return [{ label: "Home", to: "/" }, { label: "CSV Imports" }];
+  }
   if (pathname === "/settings") {
     return [{ label: "Home", to: "/" }, { label: "Settings" }];
   }

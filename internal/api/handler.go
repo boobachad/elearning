@@ -9,6 +9,7 @@ import (
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/db"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
@@ -26,14 +27,15 @@ const (
 
 // Server implements StrictServerInterface over concrete PostgreSQL and domain services.
 type Server struct {
-	pool     *pgxpool.Pool
-	queries  *db.Queries
-	auth     *auth.Service
-	person   *person.Service
-	academic *academic.Service
-	storage  *storage.Service
-	session  *session.Service
-	logger   *slog.Logger
+	pool      *pgxpool.Pool
+	queries   *db.Queries
+	auth      *auth.Service
+	person    *person.Service
+	academic  *academic.Service
+	storage   *storage.Service
+	session   *session.Service
+	csvImport *csvimport.Service
+	logger    *slog.Logger
 }
 
 // NewServer constructs an API strict-server handler.
@@ -44,20 +46,22 @@ func NewServer(
 	academicSvc *academic.Service,
 	storageSvc *storage.Service,
 	sessionSvc *session.Service,
+	csvImportSvc *csvimport.Service,
 	logger *slog.Logger,
 ) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Server{
-		pool:     pool,
-		queries:  db.New(pool),
-		auth:     authSvc,
-		person:   personSvc,
-		academic: academicSvc,
-		storage:  storageSvc,
-		session:  sessionSvc,
-		logger:   logger,
+		pool:      pool,
+		queries:   db.New(pool),
+		auth:      authSvc,
+		person:    personSvc,
+		academic:  academicSvc,
+		storage:   storageSvc,
+		session:   sessionSvc,
+		csvImport: csvImportSvc,
+		logger:    logger,
 	}
 }
 
@@ -557,6 +561,12 @@ func mapDomainError(err error) (int, ErrorResponse, bool) {
 		return seErr.Status, ErrorResponse{
 			Code:    seErr.Code,
 			Message: seErr.Message,
+		}, true
+	}
+	if csvErr, ok := csvimport.AsError(err); ok {
+		return csvErr.Status, ErrorResponse{
+			Code:    csvErr.Code,
+			Message: csvErr.Message,
 		}, true
 	}
 	return 0, ErrorResponse{}, false

@@ -13,6 +13,7 @@ import (
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
@@ -30,17 +31,18 @@ const (
 
 // RouterOptions configures the HTTP router, concrete domain services, embedded SPA, and logger.
 type RouterOptions struct {
-	Pool            *pgxpool.Pool
-	WebFS           fs.FS
-	Logger          *slog.Logger
-	AuthConfig      auth.Config
-	AuthService     *auth.Service
-	PersonService   *person.Service
-	AcademicService *academic.Service
-	StorageService  *storage.Service
-	SessionService  *session.Service
-	S3Endpoint      string
-	S3UseSSL        bool
+	Pool             *pgxpool.Pool
+	WebFS            fs.FS
+	Logger           *slog.Logger
+	AuthConfig       auth.Config
+	AuthService      *auth.Service
+	PersonService    *person.Service
+	AcademicService  *academic.Service
+	StorageService   *storage.Service
+	SessionService   *session.Service
+	CSVImportService *csvimport.Service
+	S3Endpoint       string
+	S3UseSSL         bool
 }
 
 var publicRoutes = map[string]bool{
@@ -98,6 +100,10 @@ var routeCapabilities = map[string]auth.Capability{
 	"POST /api/v1/files/complete":                                        auth.CapSessionMaterials,
 	"PATCH /api/v1/files/{id}/move":                                      auth.CapSessionMaterials,
 	"DELETE /api/v1/files/{id}":                                          auth.CapSessionMaterials,
+	"GET /api/v1/imports/templates":                                      auth.CapStudentOnboard,
+	"GET /api/v1/imports/templates/{operation}/download":                 auth.CapStudentOnboard,
+	"POST /api/v1/imports/preflight":                                     auth.CapStudentOnboard,
+	"POST /api/v1/imports/execute":                                       auth.CapStudentOnboard,
 }
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
@@ -133,6 +139,10 @@ func NewRouter(opts RouterOptions) http.Handler {
 	if sessionSvc == nil {
 		sessionSvc = session.NewService(opts.Pool, storageSvc)
 	}
+	csvImportSvc := opts.CSVImportService
+	if csvImportSvc == nil {
+		csvImportSvc = csvimport.NewService(opts.Pool, academicSvc)
+	}
 
 	cspHeader := buildContentSecurityPolicy(opts.S3Endpoint, opts.S3UseSSL)
 
@@ -143,7 +153,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 	r.Use(securityHeadersMiddleware(cspHeader))
 	r.Use(authSvc.CSRFMiddleware)
 
-	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, logger)
+	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, csvImportSvc, logger)
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("invalid api request", "error", err)

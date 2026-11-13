@@ -78,6 +78,25 @@ SELECT
 FROM academic_groups
 WHERE id = $1;
 
+-- name: GetAcademicGroupByCanonicalKey :one
+SELECT
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM academic_groups
+WHERE canonical_key = $1;
+
 -- name: ListAcademicGroups :many
 SELECT
     ag.id,

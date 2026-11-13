@@ -19,6 +19,7 @@ import { GroupDetailPage } from "./pages/GroupDetailPage";
 import { GroupSubjectPage } from "./pages/GroupSubjectPage";
 import { GroupsPage } from "./pages/GroupsPage";
 import { HomePage } from "./pages/HomePage";
+import { ImportsPage } from "./pages/ImportsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ManagePeoplePage } from "./pages/ManagePeoplePage";
 import { PeopleDirectoryPage } from "./pages/PeopleDirectoryPage";
@@ -172,6 +173,7 @@ export function AppShell() {
               <Route path="/people" element={<PeopleDirectoryPage />} />
               <Route element={<RequireManagementRole />}>
                 <Route path="/manage/people" element={<ManagePeoplePage />} />
+                <Route path="/imports" element={<ImportsPage />} />
               </Route>
               <Route path="/settings" element={<SettingsPage />} />
             </Route>

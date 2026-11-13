@@ -125,6 +125,26 @@ export type CompleteUploadRequest =
 export type PresignDownloadResponse =
   components["schemas"]["PresignDownloadResponse"];
 export type MoveFileRequest = components["schemas"]["MoveFileRequest"];
+export type CsvOperation = components["schemas"]["CsvOperation"];
+export type ImportTemplate = components["schemas"]["ImportTemplate"];
+export type ImportTemplateListResponse =
+  components["schemas"]["ImportTemplateListResponse"];
+export type AutoCreateGroupPreview =
+  components["schemas"]["AutoCreateGroupPreview"];
+export type ImportPreflightRowStatus =
+  components["schemas"]["ImportPreflightRowStatus"];
+export type ImportPreflightRow = components["schemas"]["ImportPreflightRow"];
+export type ImportPreflightResponse =
+  components["schemas"]["ImportPreflightResponse"];
+export type PreflightImportRequest =
+  components["schemas"]["PreflightImportRequest"];
+export type ExecuteImportRequest =
+  components["schemas"]["ExecuteImportRequest"];
+export type ImportExecuteRowStatus =
+  components["schemas"]["ImportExecuteRowStatus"];
+export type ImportExecuteRow = components["schemas"]["ImportExecuteRow"];
+export type ImportExecuteResponse =
+  components["schemas"]["ImportExecuteResponse"];
 
 export const NONE_TIER_VALUE = "__none__";
 

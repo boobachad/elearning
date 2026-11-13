@@ -400,6 +400,57 @@ func (q *Queries) GetAcademicGroupByAnchorID(ctx context.Context, anchorID strin
 	return i, err
 }
 
+const getAcademicGroupByCanonicalKey = `-- name: GetAcademicGroupByCanonicalKey :one
+SELECT
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM academic_groups
+WHERE canonical_key = $1
+`
+
+type GetAcademicGroupByCanonicalKeyRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	CanonicalKey   string             `json:"canonical_key"`
+	Tiers          []byte             `json:"tiers"`
+	TiersLower     []byte             `json:"tiers_lower"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupByCanonicalKey(ctx context.Context, canonicalKey string) (GetAcademicGroupByCanonicalKeyRow, error) {
+	row := q.db.QueryRow(ctx, getAcademicGroupByCanonicalKey, canonicalKey)
+	var i GetAcademicGroupByCanonicalKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.AnchorID,
+		&i.CanonicalKey,
+		&i.Tiers,
+		&i.TiersLower,
+		&i.EffectiveFrom,
+		&i.EffectiveTo,
+		&i.LifecycleState,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getAcademicGroupByID = `-- name: GetAcademicGroupByID :one
 SELECT
     id,

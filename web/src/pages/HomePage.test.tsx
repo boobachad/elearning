@@ -390,6 +390,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "Special Groups", href: "/special-groups" },
           { label: "Subjects", href: "/subjects" },
           { label: "Sessions", href: "/sessions" },
+          { label: "CSV Imports", href: "/imports" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
           { label: "Settings", href: "/settings" },
@@ -402,6 +403,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "Sessions", href: "/sessions" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
+          { label: "CSV Imports", href: "/imports" },
           { label: "Settings", href: "/settings" },
         ],
       },
@@ -416,6 +418,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "Special Groups", href: "/special-groups" },
           { label: "Subjects", href: "/subjects" },
           { label: "Sessions", href: "/sessions" },
+          { label: "CSV Imports", href: "/imports" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
           { label: "Settings", href: "/settings" },
@@ -428,6 +431,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "Sessions", href: "/sessions" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
+          { label: "CSV Imports", href: "/imports" },
           { label: "Settings", href: "/settings" },
         ],
       },
@@ -568,11 +572,13 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         }));
       expect(workspaceAnchors).toEqual(spec.workspaceLinks);
 
-      // Zero unbuilt Slice 4/5 dead links or placeholder text
+      // Zero unbuilt Slice 5 dead links or placeholder text
       const allHrefs = screen
         .getAllByRole("link")
         .map((el) => el.getAttribute("href"));
-      expect(allHrefs).not.toContain("/imports");
+      if (spec.role !== "ADMIN" && spec.role !== "MANAGEMENT") {
+        expect(allHrefs).not.toContain("/imports");
+      }
       expect(allHrefs).not.toContain("/audit-logs");
       expect(document.body.textContent).not.toMatch(/Placeholder|Coming soon/i);
 
