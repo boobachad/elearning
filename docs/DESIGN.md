@@ -206,7 +206,7 @@ The palette adapts USWDS's blue and cool-gray grade scales so every surface, for
 
 Built on a structured **2-zone institutional shell** over `#f7f8fa` canvas:
 - **Left Navigation Rail (`rail-navy`, `#162e51`):**
-  - **Expanded (`232px` / `w-58`):** Default on Launchpad (`/`), `/groups`, `/groups/{slug}`, `/special-groups`, `/subjects`, `/sessions`, `/people`, `/persons/{id}`, `/manage/people`, `/settings`. (Phase 2 `/imports` and `/audit-logs` routes are not yet shipped.)
+  - **Expanded (`232px` / `w-58`):** Default on Launchpad (`/`), `/groups`, `/groups/{slug}`, `/special-groups`, `/subjects`, `/sessions`, `/people`, `/persons/{id}`, `/manage/people`, `/imports`, `/audit-logs`, `/settings`.
   - **Collapsed Icon Rail (`64px` / `w-16`):** Automatically defaulted on dense authoring/inspection routes (`/sessions/{slug}`, `/groups/{slug}/subjects/{code}`), toggleable via header rail button with `title` and `sr-only` accessible labels.
   - **Mobile (`< 768px`):** Collapses into a native `<dialog>` slide-over drawer (`max-w-[80vw]`) triggered from the top bar menu button.
 - **Sticky Top Header Bar (`56px` / `h-14`, `#ffffff`, `1px` bottom border `#dfe1e2`):**

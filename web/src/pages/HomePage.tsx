@@ -10,6 +10,7 @@ import {
 import { useAuth } from "../auth/AuthProvider";
 import {
   canInspectAllSessions,
+  canManageAcademic,
   canManagePeople,
   canReadAuditLogs,
   canViewSessionContent,
@@ -70,7 +71,9 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
     links.push({
       to: "/subjects",
       label: "Subjects",
-      description: "Browse and manage academic subjects and group mappings.",
+      description: canManageAcademic(role)
+        ? "Browse and manage academic subjects and group mappings."
+        : "Browse academic subjects and group mappings.",
     });
   }
 

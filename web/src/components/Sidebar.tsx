@@ -23,6 +23,7 @@ import {
   canManageAcademic,
   canManagePeople,
   canReadAuditLogs,
+  canViewSubjects,
 } from "../auth/roles";
 
 interface SidebarProps {
@@ -79,6 +80,9 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
       { to: "/groups", label: "Academic Groups", icon: GraduationCap },
       { to: "/special-groups", label: "Special Groups", icon: FolderKanban },
     );
+    if (canViewSubjects(role)) {
+      items.push({ to: "/subjects", label: "Subjects", icon: BookOpen });
+    }
   }
 
   items.push({ to: "/people", label: "People", icon: Users, end: true });

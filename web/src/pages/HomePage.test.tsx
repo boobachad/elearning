@@ -449,6 +449,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "My Sessions", href: "/sessions" },
           { label: "Academic Groups", href: "/groups" },
           { label: "Special Groups", href: "/special-groups" },
+          { label: "Subjects", href: "/subjects" },
           { label: "People", href: "/people" },
           { label: "Settings", href: "/settings" },
         ],
