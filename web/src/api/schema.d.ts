@@ -1018,6 +1018,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/audit-logs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query append-only mutation audit logs (ADMIN and MANAGEMENT only) */
+    get: operations["listAuditLogs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1746,6 +1763,33 @@ export interface components {
       created_groups: components["schemas"]["AcademicGroup"][];
       results: components["schemas"]["ImportExecuteRow"][];
       error_csv?: string | null;
+    };
+    /** @enum {string} */
+    AuditOutcome: "SUCCESS" | "FAILURE";
+    /** @enum {string} */
+    AuditOutcomeFilter: "ALL" | "SUCCESS" | "FAILURE";
+    AuditLogEntry: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      actor_id?: string | null;
+      actor_name: string;
+      actor_email: string;
+      actor_active_role: string;
+      operation: string;
+      target_type: string;
+      target_id: string;
+      outcome: components["schemas"]["AuditOutcome"];
+      metadata: {
+        [key: string]: unknown;
+      };
+      request_id: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    AuditLogListResponse: {
+      items: components["schemas"]["AuditLogEntry"][];
+      total: number;
     };
   };
   responses: never;
@@ -5573,6 +5617,61 @@ export interface operations {
       };
       /** @description Missing academic group auto-creation confirmation required */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  listAuditLogs: {
+    parameters: {
+      query?: {
+        outcome?: components["schemas"]["AuditOutcomeFilter"];
+        operation?: string;
+        q?: string;
+        from?: string;
+        to?: string;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Paginated audit log records */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditLogListResponse"];
+        };
+      };
+      /** @description Invalid filter parameters */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability (audit_log.read required) */
+      403: {
         headers: {
           [name: string]: unknown;
         };

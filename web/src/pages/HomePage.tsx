@@ -11,6 +11,7 @@ import { useAuth } from "../auth/AuthProvider";
 import {
   canInspectAllSessions,
   canManagePeople,
+  canReadAuditLogs,
   canViewSessionContent,
   canViewSubjects,
 } from "../auth/roles";
@@ -103,6 +104,15 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
           "Bulk import cohorts, students, placements, subjects, and staff via CSV.",
       },
     );
+  }
+
+  if (canReadAuditLogs(role)) {
+    links.push({
+      to: "/audit-logs",
+      label: "Audit Logs",
+      description:
+        "Inspect append-only mutation and sign-in records across the workspace.",
+    });
   }
 
   links.push({

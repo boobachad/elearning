@@ -11,10 +11,15 @@ import {
 } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
-import { canManagePeople, canViewSubjects } from "./auth/roles";
+import {
+  canManagePeople,
+  canReadAuditLogs,
+  canViewSubjects,
+} from "./auth/roles";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import "./index.css";
+import { AuditLogsPage } from "./pages/AuditLogsPage";
 import { GroupDetailPage } from "./pages/GroupDetailPage";
 import { GroupSubjectPage } from "./pages/GroupSubjectPage";
 import { GroupsPage } from "./pages/GroupsPage";
@@ -69,6 +74,14 @@ function RequireSubjectsRole() {
   const { person } = useAuth();
   if (!person || !canViewSubjects(person.active_role)) {
     return <Navigate to="/groups" replace />;
+  }
+  return <Outlet />;
+}
+
+function RequireAuditLogsRole() {
+  const { person } = useAuth();
+  if (!person || !canReadAuditLogs(person.active_role)) {
+    return <Navigate to="/" replace />;
   }
   return <Outlet />;
 }
@@ -174,6 +187,9 @@ export function AppShell() {
               <Route element={<RequireManagementRole />}>
                 <Route path="/manage/people" element={<ManagePeoplePage />} />
                 <Route path="/imports" element={<ImportsPage />} />
+              </Route>
+              <Route element={<RequireAuditLogsRole />}>
+                <Route path="/audit-logs" element={<AuditLogsPage />} />
               </Route>
               <Route path="/settings" element={<SettingsPage />} />
             </Route>

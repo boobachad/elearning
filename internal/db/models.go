@@ -45,6 +45,21 @@ type AcademicHierarchyLevel struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type AuditLog struct {
+	ID              pgtype.UUID        `json:"id"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	ActorName       string             `json:"actor_name"`
+	ActorEmail      string             `json:"actor_email"`
+	ActorActiveRole string             `json:"actor_active_role"`
+	Operation       string             `json:"operation"`
+	TargetType      string             `json:"target_type"`
+	TargetID        string             `json:"target_id"`
+	Outcome         string             `json:"outcome"`
+	Metadata        []byte             `json:"metadata"`
+	RequestID       string             `json:"request_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
 type EmployeeAffiliation struct {
 	PersonID   pgtype.UUID        `json:"person_id"`
 	EmployeeID string             `json:"employee_id"`

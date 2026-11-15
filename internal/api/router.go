@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
+	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/person"
@@ -27,7 +32,36 @@ type bridgeContextKey string
 const (
 	responseWriterContextKey bridgeContextKey = "api_http_response_writer"
 	httpRequestContextKey    bridgeContextKey = "api_http_request"
+
+	defaultAuthBurst    = 30
+	defaultAuthWindow   = time.Minute
+	defaultUploadBurst  = 120
+	defaultUploadWindow = time.Minute
 )
+
+// RateLimitConfig configures per-client-IP rate limiting for authentication and upload presign routes.
+type RateLimitConfig struct {
+	AuthBurst    int
+	AuthWindow   time.Duration
+	UploadBurst  int
+	UploadWindow time.Duration
+}
+
+func (c RateLimitConfig) withDefaults() RateLimitConfig {
+	if c.AuthBurst <= 0 {
+		c.AuthBurst = defaultAuthBurst
+	}
+	if c.AuthWindow <= 0 {
+		c.AuthWindow = defaultAuthWindow
+	}
+	if c.UploadBurst <= 0 {
+		c.UploadBurst = defaultUploadBurst
+	}
+	if c.UploadWindow <= 0 {
+		c.UploadWindow = defaultUploadWindow
+	}
+	return c
+}
 
 // RouterOptions configures the HTTP router, concrete domain services, embedded SPA, and logger.
 type RouterOptions struct {
@@ -41,6 +75,8 @@ type RouterOptions struct {
 	StorageService   *storage.Service
 	SessionService   *session.Service
 	CSVImportService *csvimport.Service
+	AuditRecorder    *audit.Recorder
+	RateLimit        RateLimitConfig
 	S3Endpoint       string
 	S3UseSSL         bool
 }
@@ -104,6 +140,7 @@ var routeCapabilities = map[string]auth.Capability{
 	"GET /api/v1/imports/templates/{operation}/download":                 auth.CapStudentOnboard,
 	"POST /api/v1/imports/preflight":                                     auth.CapStudentOnboard,
 	"POST /api/v1/imports/execute":                                       auth.CapStudentOnboard,
+	"GET /api/v1/audit-logs":                                             auth.CapAuditLogRead,
 }
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
@@ -114,6 +151,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	logger = slog.New(audit.NewRedactingHandler(logger.Handler()))
 
 	if err := mime.AddExtensionType(".woff2", "font/woff2"); err != nil {
 		logger.Warn("register woff2 mime type", "error", err)
@@ -143,17 +181,23 @@ func NewRouter(opts RouterOptions) http.Handler {
 	if csvImportSvc == nil {
 		csvImportSvc = csvimport.NewService(opts.Pool, academicSvc)
 	}
+	auditRecorder := opts.AuditRecorder
+	if auditRecorder == nil {
+		auditRecorder = audit.NewRecorder(opts.Pool)
+	}
 
 	cspHeader := buildContentSecurityPolicy(opts.S3Endpoint, opts.S3UseSSL)
+	rateLimiter := newIPRateLimiter(opts.RateLimit.withDefaults())
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(slogMiddleware(logger))
 	r.Use(recoverJSONMiddleware(logger))
 	r.Use(securityHeadersMiddleware(cspHeader))
+	r.Use(rateLimiter.middleware)
 	r.Use(authSvc.CSRFMiddleware)
 
-	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, csvImportSvc, logger)
+	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, csvImportSvc, auditRecorder, logger)
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("invalid api request", "error", err)
@@ -347,4 +391,102 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 	if _, err := w.Write(append(payload, '\n')); err != nil {
 		return
 	}
+}
+
+type ipRateLimiter struct {
+	cfg     RateLimitConfig
+	mu      sync.Mutex
+	buckets map[string][]time.Time
+}
+
+func newIPRateLimiter(cfg RateLimitConfig) *ipRateLimiter {
+	return &ipRateLimiter{
+		cfg:     cfg,
+		buckets: make(map[string][]time.Time),
+	}
+}
+
+func (l *ipRateLimiter) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		var scope string
+		var limit int
+		var window time.Duration
+
+		switch r.URL.Path {
+		case "/api/v1/auth/login", "/api/v1/auth/google":
+			scope = "auth"
+			limit = l.cfg.AuthBurst
+			window = l.cfg.AuthWindow
+		case "/api/v1/files/presign":
+			scope = "upload"
+			limit = l.cfg.UploadBurst
+			window = l.cfg.UploadWindow
+		default:
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		ip := extractClientIP(r)
+		allowed, retryAfterSecs := l.allow(scope+":"+ip, limit, window, time.Now().UTC())
+		if !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSecs))
+			writeJSONError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many requests. Please try again later.")
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (l *ipRateLimiter) allow(key string, limit int, window time.Duration, now time.Time) (bool, int) {
+	cutoff := now.Add(-window)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if len(l.buckets) > 1024 {
+		for k, times := range l.buckets {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(l.buckets, k)
+			}
+		}
+	}
+
+	existing := l.buckets[key]
+	pruned := existing[:0]
+	for _, ts := range existing {
+		if ts.After(cutoff) {
+			pruned = append(pruned, ts)
+		}
+	}
+
+	if len(pruned) >= limit {
+		l.buckets[key] = pruned
+		retrySecs := int(math.Ceil(pruned[0].Add(window).Sub(now).Seconds()))
+		if retrySecs < 1 {
+			retrySecs = 1
+		}
+		return false, retrySecs
+	}
+
+	pruned = append(pruned, now)
+	l.buckets[key] = pruned
+	return true, 0
+}
+
+func extractClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	trimmed := strings.TrimSpace(r.RemoteAddr)
+	if trimmed == "" {
+		return "unknown"
+	}
+	return trimmed
 }

@@ -104,6 +104,7 @@ const (
 	CapSessionBlocks                  Capability = "session.blocks.*"
 	CapSessionAdminEnd                Capability = "session.admin.end"
 	CapSessionAdminParticipantsUpdate Capability = "session.admin.participants.update"
+	CapAuditLogRead                   Capability = "audit_log.read"
 )
 
 var capabilityMatrix = map[Role]map[Capability]bool{
@@ -139,6 +140,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapSessionBlocks:                  true,
 		CapSessionAdminEnd:                true,
 		CapSessionAdminParticipantsUpdate: true,
+		CapAuditLogRead:                   true,
 	},
 	RoleManagement: {
 		CapPersonRead:                     true,
@@ -171,6 +173,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapSessionBlocks:                  true,
 		CapSessionAdminEnd:                true,
 		CapSessionAdminParticipantsUpdate: true,
+		CapAuditLogRead:                   true,
 	},
 	RoleFaculty: {
 		CapPersonRead:                true,

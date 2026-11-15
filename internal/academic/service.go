@@ -107,16 +107,32 @@ func GenerateAnchorID() (string, error) {
 // ExtractTrailingAnchorID extracts the trailing 8-char anchor_id from a canonical slug or raw anchor_id.
 func ExtractTrailingAnchorID(slug string) (string, bool) {
 	trimmed := strings.TrimSpace(slug)
-	if len(trimmed) == 8 && !strings.Contains(trimmed, "-") {
-		return trimmed, true
+	if isAnchorCandidate(trimmed) {
+		return strings.ToLower(trimmed), true
 	}
 	if idx := strings.LastIndex(trimmed, "-"); idx >= 0 {
 		candidate := trimmed[idx+1:]
-		if len(candidate) == 8 {
-			return candidate, true
+		if isAnchorCandidate(candidate) {
+			return strings.ToLower(candidate), true
 		}
 	}
 	return "", false
+}
+
+func isAnchorCandidate(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		isLower := c >= 'a' && c <= 'z'
+		isUpper := c >= 'A' && c <= 'Z'
+		if !isDigit && !isLower && !isUpper {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeDate truncates t to midnight UTC.

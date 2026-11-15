@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/db"
@@ -35,6 +37,7 @@ type Server struct {
 	storage   *storage.Service
 	session   *session.Service
 	csvImport *csvimport.Service
+	audit     *audit.Recorder
 	logger    *slog.Logger
 }
 
@@ -47,6 +50,7 @@ func NewServer(
 	storageSvc *storage.Service,
 	sessionSvc *session.Service,
 	csvImportSvc *csvimport.Service,
+	auditRecorder *audit.Recorder,
 	logger *slog.Logger,
 ) *Server {
 	if logger == nil {
@@ -61,6 +65,7 @@ func NewServer(
 		storage:   storageSvc,
 		session:   sessionSvc,
 		csvImport: csvImportSvc,
+		audit:     auditRecorder,
 		logger:    logger,
 	}
 }
@@ -153,6 +158,17 @@ func (s *Server) PostAuthGoogle(ctx context.Context, request PostAuthGoogleReque
 		if !handled {
 			return nil, err
 		}
+		s.recordAudit(ctx, audit.Entry{
+			ActorActiveRole: "ANONYMOUS",
+			Operation:       "auth.google",
+			TargetType:      "person_session",
+			TargetID:        "anonymous",
+			Outcome:         audit.OutcomeFailure,
+			Metadata: map[string]any{
+				"error_code": errResp.Code,
+				"force":      force,
+			},
+		})
 		switch status {
 		case http.StatusBadRequest:
 			return PostAuthGoogle400JSONResponse(errResp), nil
@@ -172,6 +188,9 @@ func (s *Server) PostAuthGoogle(ctx context.Context, request PostAuthGoogleReque
 		return nil, err
 	}
 	s.auth.SetSessionCookies(w, issued)
+	s.recordActorAudit(ctx, issued.Principal, "auth.google", "person_session", issued.Principal.SessionID.String(), audit.OutcomeSuccess, map[string]any{
+		"force": force,
+	})
 	return PostAuthGoogle200JSONResponse(toCurrentPersonResponse(current)), nil
 }
 
@@ -185,12 +204,25 @@ func (s *Server) PostAuthLogin(ctx context.Context, request PostAuthLoginRequest
 	}
 
 	force := request.Body.Force != nil && *request.Body.Force
+	emailAttempt := strings.ToLower(strings.TrimSpace(string(request.Body.Email)))
 	issued, err := s.auth.AuthenticatePassword(ctx, string(request.Body.Email), request.Body.Password, force)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
 			return nil, err
 		}
+		s.recordAudit(ctx, audit.Entry{
+			ActorEmail:      emailAttempt,
+			ActorActiveRole: "ANONYMOUS",
+			Operation:       "auth.login",
+			TargetType:      "person_session",
+			TargetID:        "anonymous",
+			Outcome:         audit.OutcomeFailure,
+			Metadata: map[string]any{
+				"error_code": errResp.Code,
+				"force":      force,
+			},
+		})
 		switch status {
 		case http.StatusBadRequest:
 			return PostAuthLogin400JSONResponse(errResp), nil
@@ -208,6 +240,9 @@ func (s *Server) PostAuthLogin(ctx context.Context, request PostAuthLoginRequest
 		return nil, err
 	}
 	s.auth.SetSessionCookies(w, issued)
+	s.recordActorAudit(ctx, issued.Principal, "auth.login", "person_session", issued.Principal.SessionID.String(), audit.OutcomeSuccess, map[string]any{
+		"force": force,
+	})
 	return PostAuthLogin200JSONResponse(toCurrentPersonResponse(current)), nil
 }
 
@@ -225,6 +260,7 @@ func (s *Server) PostAuthLogout(ctx context.Context, _ PostAuthLogoutRequestObje
 		return nil, err
 	}
 	s.auth.ClearSessionCookies(w)
+	s.recordActorAudit(ctx, session, "auth.logout", "person_session", session.SessionID.String(), audit.OutcomeSuccess, nil)
 	return PostAuthLogout200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -243,6 +279,11 @@ func (s *Server) PostAuthSwitchContext(ctx context.Context, request PostAuthSwit
 		if !handled {
 			return nil, err
 		}
+		s.recordActorAudit(ctx, session, "auth.switch_context", "person_session", session.SessionID.String(), audit.OutcomeFailure, map[string]any{
+			"from_role":  string(session.ActiveRole),
+			"to_role":    string(request.Body.Role),
+			"error_code": errResp.Code,
+		})
 		switch status {
 		case http.StatusBadRequest:
 			return PostAuthSwitchContext400JSONResponse(errResp), nil
@@ -259,6 +300,10 @@ func (s *Server) PostAuthSwitchContext(ctx context.Context, request PostAuthSwit
 	if err != nil {
 		return nil, err
 	}
+	s.recordActorAudit(ctx, session, "auth.switch_context", "person_session", session.SessionID.String(), audit.OutcomeSuccess, map[string]any{
+		"from_role": string(session.ActiveRole),
+		"to_role":   string(updated.ActiveRole),
+	})
 	return PostAuthSwitchContext200JSONResponse(toCurrentPersonResponse(current)), nil
 }
 
@@ -276,6 +321,9 @@ func (s *Server) PutAuthPassword(ctx context.Context, request PutAuthPasswordReq
 		if !handled {
 			return nil, err
 		}
+		s.recordActorAudit(ctx, session, "auth.password.update", "person", session.PersonID.String(), audit.OutcomeFailure, map[string]any{
+			"error_code": errResp.Code,
+		})
 		switch status {
 		case http.StatusBadRequest:
 			return PutAuthPassword400JSONResponse(errResp), nil
@@ -288,6 +336,7 @@ func (s *Server) PutAuthPassword(ctx context.Context, request PutAuthPasswordReq
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "auth.password.update", "person", session.PersonID.String(), audit.OutcomeSuccess, nil)
 	return PutAuthPassword200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -372,6 +421,9 @@ func (s *Server) CreatePerson(ctx context.Context, request CreatePersonRequestOb
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "person.create", "person", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"roles": request.Body.Roles,
+	})
 	return CreatePerson201JSONResponse(toAPIPersonSummary(created)), nil
 }
 
@@ -424,6 +476,7 @@ func (s *Server) DeactivatePerson(ctx context.Context, request DeactivatePersonR
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "person.deactivate", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
 	return DeactivatePerson200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 
@@ -460,6 +513,9 @@ func (s *Server) AddPersonRole(ctx context.Context, request AddPersonRoleRequest
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "person.roles.add", "person", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"role": string(request.Body.Role),
+	})
 	return AddPersonRole200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 
@@ -487,6 +543,9 @@ func (s *Server) RemovePersonRole(ctx context.Context, request RemovePersonRoleR
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "person.roles.remove", "person", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"role": string(request.Role),
+	})
 	return RemovePersonRole200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 
@@ -509,6 +568,7 @@ func (s *Server) UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoo
 		}
 	}
 
+	s.recordAuditFromContext(ctx, "person.google.unlink", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
 	return UnlinkPersonGoogle200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 
@@ -567,6 +627,12 @@ func mapDomainError(err error) (int, ErrorResponse, bool) {
 		return csvErr.Status, ErrorResponse{
 			Code:    csvErr.Code,
 			Message: csvErr.Message,
+		}, true
+	}
+	if auErr, ok := audit.AsError(err); ok {
+		return auErr.Status, ErrorResponse{
+			Code:    auErr.Code,
+			Message: auErr.Message,
 		}, true
 	}
 	return 0, ErrorResponse{}, false

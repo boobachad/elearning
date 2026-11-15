@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/google/uuid"
@@ -159,6 +160,13 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "csv_import.execute", "csv_import", string(res.Operation), audit.OutcomeSuccess, map[string]any{
+		"operation":            string(res.Operation),
+		"total_rows":           res.TotalRows,
+		"succeeded_rows":       res.SucceededRows,
+		"failed_rows":          res.FailedRows,
+		"created_groups_count": len(res.CreatedGroups),
+	})
 	return ExecuteImport200JSONResponse(toAPIImportExecuteResponse(res)), nil
 }
 

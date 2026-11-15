@@ -2871,6 +2871,79 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/audit-logs:
+    get:
+      operationId: listAuditLogs
+      summary: Query append-only mutation audit logs (ADMIN and MANAGEMENT only)
+      parameters:
+        - name: outcome
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/AuditOutcomeFilter"
+        - name: operation
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Paginated audit log records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogListResponse"
+        "400":
+          description: Invalid filter parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability (audit_log.read required)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     Role:
@@ -4873,3 +4946,76 @@ components:
         error_csv:
           type: string
           nullable: true
+
+    AuditOutcome:
+      type: string
+      enum:
+        - SUCCESS
+        - FAILURE
+
+    AuditOutcomeFilter:
+      type: string
+      enum:
+        - ALL
+        - SUCCESS
+        - FAILURE
+
+    AuditLogEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - actor_name
+        - actor_email
+        - actor_active_role
+        - operation
+        - target_type
+        - target_id
+        - outcome
+        - metadata
+        - request_id
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+          nullable: true
+        actor_name:
+          type: string
+        actor_email:
+          type: string
+        actor_active_role:
+          type: string
+        operation:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: string
+        outcome:
+          $ref: "#/components/schemas/AuditOutcome"
+        metadata:
+          type: object
+          additionalProperties: true
+        request_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    AuditLogListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogEntry"
+        total:
+          type: integer

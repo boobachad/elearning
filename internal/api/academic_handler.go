@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -25,7 +26,8 @@ func (s *Server) GetAcademicHierarchy(ctx context.Context, _ GetAcademicHierarch
 }
 
 func (s *Server) PutAcademicHierarchy(ctx context.Context, request PutAcademicHierarchyRequestObject) (PutAcademicHierarchyResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return PutAcademicHierarchy401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -59,6 +61,9 @@ func (s *Server) PutAcademicHierarchy(ctx context.Context, request PutAcademicHi
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "academic_hierarchy.manage", "academic_hierarchy", "global", audit.OutcomeSuccess, map[string]any{
+		"level_count": len(cfg.Levels),
+	})
 	return PutAcademicHierarchy200JSONResponse(toAPIAcademicHierarchyResponse(cfg)), nil
 }
 
@@ -103,7 +108,8 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 }
 
 func (s *Server) CreateAcademicGroup(ctx context.Context, request CreateAcademicGroupRequestObject) (CreateAcademicGroupResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CreateAcademicGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -137,6 +143,10 @@ func (s *Server) CreateAcademicGroup(ctx context.Context, request CreateAcademic
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "academic_group.create", "academic_group", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id":     created.AnchorID,
+		"canonical_key": created.CanonicalKey,
+	})
 	return CreateAcademicGroup201JSONResponse(toAPIAcademicGroup(created)), nil
 }
 
@@ -183,7 +193,8 @@ func (s *Server) GetAcademicGroupTierOptions(ctx context.Context, request GetAca
 }
 
 func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseAcademicGroupsRequestObject) (BulkCloseAcademicGroupsResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return BulkCloseAcademicGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -208,6 +219,10 @@ func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseA
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "academic_group.bulk_close", "academic_group", "bulk", audit.OutcomeSuccess, map[string]any{
+		"academic_group_ids": apiUUIDStrings(request.Body.AcademicGroupIds),
+		"updated_count":      res.UpdatedCount,
+	})
 	return BulkCloseAcademicGroups200JSONResponse{
 		UpdatedCount: res.UpdatedCount,
 		SkippedIds:   toAPIUUIDSlice(res.SkippedIDs),
@@ -215,7 +230,8 @@ func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseA
 }
 
 func (s *Server) BulkAssignAcademicInstructors(ctx context.Context, request BulkAssignAcademicInstructorsRequestObject) (BulkAssignAcademicInstructorsResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return BulkAssignAcademicInstructors401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -243,6 +259,11 @@ func (s *Server) BulkAssignAcademicInstructors(ctx context.Context, request Bulk
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "instructor.group.assign", "academic_group", "bulk", audit.OutcomeSuccess, map[string]any{
+		"academic_group_ids": apiUUIDStrings(request.Body.AcademicGroupIds),
+		"instructor_ids":     apiUUIDStrings(request.Body.InstructorIds),
+		"assigned_count":     count,
+	})
 	return BulkAssignAcademicInstructors200JSONResponse{AssignedCount: count}, nil
 }
 
@@ -340,7 +361,8 @@ func (s *Server) GetAcademicGroupRoster(ctx context.Context, request GetAcademic
 }
 
 func (s *Server) AddAcademicGroupRosterMember(ctx context.Context, request AddAcademicGroupRosterMemberRequestObject) (AddAcademicGroupRosterMemberResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return AddAcademicGroupRosterMember401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -387,11 +409,16 @@ func (s *Server) AddAcademicGroupRosterMember(ctx context.Context, request AddAc
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "student.academic_group.place", "academic_group_membership", placement.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"student_id":        placement.StudentID.String(),
+		"academic_group_id": placement.AcademicGroupID.String(),
+	})
 	return AddAcademicGroupRosterMember201JSONResponse(toAPIStudentPlacement(placement)), nil
 }
 
 func (s *Server) RevokeAcademicGroupInstructor(ctx context.Context, request RevokeAcademicGroupInstructorRequestObject) (RevokeAcademicGroupInstructorResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return RevokeAcademicGroupInstructor401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
@@ -411,11 +438,15 @@ func (s *Server) RevokeAcademicGroupInstructor(ctx context.Context, request Revo
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "instructor.group.revoke", "academic_group", request.Slug, audit.OutcomeSuccess, map[string]any{
+		"instructor_id": uuid.UUID(request.InstructorId).String(),
+	})
 	return RevokeAcademicGroupInstructor200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
 func (s *Server) CreateInitialPlacement(ctx context.Context, request CreateInitialPlacementRequestObject) (CreateInitialPlacementResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CreateInitialPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -451,11 +482,16 @@ func (s *Server) CreateInitialPlacement(ctx context.Context, request CreateIniti
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "student.academic_group.place", "academic_group_membership", placement.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"student_id":        placement.StudentID.String(),
+		"academic_group_id": placement.AcademicGroupID.String(),
+	})
 	return CreateInitialPlacement201JSONResponse(toAPIStudentPlacement(placement)), nil
 }
 
 func (s *Server) TransitionPlacement(ctx context.Context, request TransitionPlacementRequestObject) (TransitionPlacementResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return TransitionPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -486,11 +522,16 @@ func (s *Server) TransitionPlacement(ctx context.Context, request TransitionPlac
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "student.academic_group.transition", "academic_group_membership", placement.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"student_id":               placement.StudentID.String(),
+		"target_academic_group_id": placement.AcademicGroupID.String(),
+	})
 	return TransitionPlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
 }
 
 func (s *Server) CorrectionPlacement(ctx context.Context, request CorrectionPlacementRequestObject) (CorrectionPlacementResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CorrectionPlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -520,11 +561,16 @@ func (s *Server) CorrectionPlacement(ctx context.Context, request CorrectionPlac
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "student.academic_group.correction", "academic_group_membership", placement.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"student_id":               placement.StudentID.String(),
+		"target_academic_group_id": placement.AcademicGroupID.String(),
+	})
 	return CorrectionPlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
 }
 
 func (s *Server) ConcludePlacement(ctx context.Context, request ConcludePlacementRequestObject) (ConcludePlacementResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return ConcludePlacement401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -550,6 +596,10 @@ func (s *Server) ConcludePlacement(ctx context.Context, request ConcludePlacemen
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "student.academic_group.conclude", "academic_group_membership", placement.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"student_id":        placement.StudentID.String(),
+		"academic_group_id": placement.AcademicGroupID.String(),
+	})
 	return ConcludePlacement200JSONResponse(toAPIStudentPlacement(placement)), nil
 }
 
@@ -585,7 +635,8 @@ func (s *Server) ListSpecialGroups(ctx context.Context, request ListSpecialGroup
 }
 
 func (s *Server) CreateSpecialGroup(ctx context.Context, request CreateSpecialGroupRequestObject) (CreateSpecialGroupResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CreateSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -620,6 +671,10 @@ func (s *Server) CreateSpecialGroup(ctx context.Context, request CreateSpecialGr
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "special_group.create", "special_group", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": created.AnchorID,
+		"name":      created.Name,
+	})
 	return CreateSpecialGroup201JSONResponse(toAPISpecialGroup(created)), nil
 }
 
@@ -648,7 +703,8 @@ func (s *Server) GetSpecialGroupBySlug(ctx context.Context, request GetSpecialGr
 }
 
 func (s *Server) UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGroupRequestObject) (UpdateSpecialGroupResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return UpdateSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -691,11 +747,15 @@ func (s *Server) UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGr
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "special_group.update", "special_group", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": updated.AnchorID,
+	})
 	return UpdateSpecialGroup200JSONResponse(toAPISpecialGroup(updated)), nil
 }
 
 func (s *Server) CloseSpecialGroup(ctx context.Context, request CloseSpecialGroupRequestObject) (CloseSpecialGroupResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CloseSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -719,11 +779,15 @@ func (s *Server) CloseSpecialGroup(ctx context.Context, request CloseSpecialGrou
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "special_group.close", "special_group", closed.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": closed.AnchorID,
+	})
 	return CloseSpecialGroup200JSONResponse(toAPISpecialGroup(closed)), nil
 }
 
 func (s *Server) AddSpecialGroupMembers(ctx context.Context, request AddSpecialGroupMembersRequestObject) (AddSpecialGroupMembersResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return AddSpecialGroupMembers401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -747,11 +811,15 @@ func (s *Server) AddSpecialGroupMembers(ctx context.Context, request AddSpecialG
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "special_group.members.add", "special_group", detail.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"person_ids": apiUUIDStrings(request.Body.PersonIds),
+	})
 	return AddSpecialGroupMembers200JSONResponse(toAPISpecialGroupDetail(detail)), nil
 }
 
 func (s *Server) RemoveSpecialGroupMember(ctx context.Context, request RemoveSpecialGroupMemberRequestObject) (RemoveSpecialGroupMemberResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return RemoveSpecialGroupMember401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
@@ -771,11 +839,15 @@ func (s *Server) RemoveSpecialGroupMember(ctx context.Context, request RemoveSpe
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "special_group.members.remove", "special_group", request.Slug, audit.OutcomeSuccess, map[string]any{
+		"person_id": uuid.UUID(request.PersonId).String(),
+	})
 	return RemoveSpecialGroupMember200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
 func (s *Server) AddSpecialGroupInstructors(ctx context.Context, request AddSpecialGroupInstructorsRequestObject) (AddSpecialGroupInstructorsResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return AddSpecialGroupInstructors401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -799,11 +871,15 @@ func (s *Server) AddSpecialGroupInstructors(ctx context.Context, request AddSpec
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "instructor.group.assign", "special_group", detail.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"instructor_ids": apiUUIDStrings(request.Body.InstructorIds),
+	})
 	return AddSpecialGroupInstructors200JSONResponse(toAPISpecialGroupDetail(detail)), nil
 }
 
 func (s *Server) RevokeSpecialGroupInstructor(ctx context.Context, request RevokeSpecialGroupInstructorRequestObject) (RevokeSpecialGroupInstructorResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return RevokeSpecialGroupInstructor401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
@@ -823,6 +899,9 @@ func (s *Server) RevokeSpecialGroupInstructor(ctx context.Context, request Revok
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "instructor.group.revoke", "special_group", request.Slug, audit.OutcomeSuccess, map[string]any{
+		"instructor_id": uuid.UUID(request.InstructorId).String(),
+	})
 	return RevokeSpecialGroupInstructor200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -859,7 +938,8 @@ func (s *Server) ListSubjects(ctx context.Context, request ListSubjectsRequestOb
 }
 
 func (s *Server) CreateSubject(ctx context.Context, request CreateSubjectRequestObject) (CreateSubjectResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return CreateSubject401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -883,11 +963,15 @@ func (s *Server) CreateSubject(ctx context.Context, request CreateSubjectRequest
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "subject.create", "subject", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"subject_code": created.SubjectCode,
+	})
 	return CreateSubject201JSONResponse(toAPISubject(created)), nil
 }
 
 func (s *Server) UpdateSubject(ctx context.Context, request UpdateSubjectRequestObject) (UpdateSubjectResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return UpdateSubject401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -911,11 +995,15 @@ func (s *Server) UpdateSubject(ctx context.Context, request UpdateSubjectRequest
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, session, "subject.update", "subject", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"subject_code": updated.SubjectCode,
+	})
 	return UpdateSubject200JSONResponse(toAPISubject(updated)), nil
 }
 
 func (s *Server) MapSubjectToGroups(ctx context.Context, request MapSubjectToGroupsRequestObject) (MapSubjectToGroupsResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return MapSubjectToGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	if request.Body == nil {
@@ -940,6 +1028,11 @@ func (s *Server) MapSubjectToGroups(ctx context.Context, request MapSubjectToGro
 		}
 	}
 
+	s.recordActorAudit(ctx, session, "subject.context_assignment.add", "subject", res.SubjectID.String(), audit.OutcomeSuccess, map[string]any{
+		"academic_group_ids": apiUUIDStrings(request.Body.AcademicGroupIds),
+		"mapped_count":       res.MappedCount,
+		"total_group_count":  res.TotalGroupCount,
+	})
 	return MapSubjectToGroups200JSONResponse{
 		SubjectId:       openapi_types.UUID(res.SubjectID),
 		MappedCount:     res.MappedCount,

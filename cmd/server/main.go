@@ -13,6 +13,7 @@ import (
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
 	"github.com/boobachad/elearning/internal/csvimport"
@@ -37,9 +38,9 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+	logger := slog.New(audit.NewRedactingHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: cfg.LogLevel,
-	}))
+	})))
 	logger.Info("configuration loaded", "config", cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -73,6 +74,7 @@ func run() error {
 
 	academicSvc := academic.NewService(pool)
 	csvImportSvc := csvimport.NewService(pool, academicSvc)
+	auditRecorder := audit.NewRecorder(pool)
 
 	router := api.NewRouter(api.RouterOptions{
 		Pool:             pool,
@@ -91,6 +93,7 @@ func run() error {
 		StorageService:   storageSvc,
 		SessionService:   sessionSvc,
 		CSVImportService: csvImportSvc,
+		AuditRecorder:    auditRecorder,
 	})
 
 	srv := &http.Server{

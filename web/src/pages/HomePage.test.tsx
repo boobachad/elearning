@@ -393,6 +393,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "CSV Imports", href: "/imports" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
+          { label: "Audit Logs", href: "/audit-logs" },
           { label: "Settings", href: "/settings" },
         ],
         workspaceLinks: [
@@ -404,6 +405,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
           { label: "CSV Imports", href: "/imports" },
+          { label: "Audit Logs", href: "/audit-logs" },
           { label: "Settings", href: "/settings" },
         ],
       },
@@ -421,6 +423,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "CSV Imports", href: "/imports" },
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
+          { label: "Audit Logs", href: "/audit-logs" },
           { label: "Settings", href: "/settings" },
         ],
         workspaceLinks: [
@@ -432,6 +435,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
           { label: "People", href: "/people" },
           { label: "Manage People", href: "/manage/people" },
           { label: "CSV Imports", href: "/imports" },
+          { label: "Audit Logs", href: "/audit-logs" },
           { label: "Settings", href: "/settings" },
         ],
       },
@@ -572,14 +576,17 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         }));
       expect(workspaceAnchors).toEqual(spec.workspaceLinks);
 
-      // Zero unbuilt Slice 5 dead links or placeholder text
+      // Zero unauthorized links or placeholder text
       const allHrefs = screen
         .getAllByRole("link")
         .map((el) => el.getAttribute("href"));
       if (spec.role !== "ADMIN" && spec.role !== "MANAGEMENT") {
         expect(allHrefs).not.toContain("/imports");
+        expect(allHrefs).not.toContain("/audit-logs");
+      } else {
+        expect(allHrefs).toContain("/imports");
+        expect(allHrefs).toContain("/audit-logs");
       }
-      expect(allHrefs).not.toContain("/audit-logs");
       expect(document.body.textContent).not.toMatch(/Placeholder|Coming soon/i);
 
       unmount();

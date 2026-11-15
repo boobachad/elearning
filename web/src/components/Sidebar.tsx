@@ -8,6 +8,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ScrollText,
   Settings,
   User,
   UserCog,
@@ -21,6 +22,7 @@ import {
   canInspectAllSessions,
   canManageAcademic,
   canManagePeople,
+  canReadAuditLogs,
 } from "../auth/roles";
 
 interface SidebarProps {
@@ -86,6 +88,15 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
       to: "/manage/people",
       label: "Manage People",
       icon: UserCog,
+      end: true,
+    });
+  }
+
+  if (canReadAuditLogs(role)) {
+    items.push({
+      to: "/audit-logs",
+      label: "Audit Logs",
+      icon: ScrollText,
       end: true,
     });
   }

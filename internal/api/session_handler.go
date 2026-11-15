@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
@@ -104,6 +105,10 @@ func (s *Server) CreateSession(ctx context.Context, request CreateSessionRequest
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.create", "teaching_session", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id":  created.AnchorID,
+		"group_type": created.GroupType,
+	})
 	return CreateSession201JSONResponse(toAPISessionDetail(created)), nil
 }
 
@@ -159,6 +164,9 @@ func (s *Server) UpdateSession(ctx context.Context, request UpdateSessionRequest
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.update", "teaching_session", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": updated.AnchorID,
+	})
 	return UpdateSession200JSONResponse(toAPISessionDetail(updated)), nil
 }
 
@@ -184,6 +192,7 @@ func (s *Server) DeleteSession(ctx context.Context, request DeleteSessionRequest
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.delete", "teaching_session", request.Slug, audit.OutcomeSuccess, nil)
 	return DeleteSession200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -210,6 +219,9 @@ func (s *Server) EndSession(ctx context.Context, request EndSessionRequestObject
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.end", "teaching_session", ended.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": ended.AnchorID,
+	})
 	return EndSession200JSONResponse(toAPISessionDetail(ended)), nil
 }
 
@@ -253,6 +265,9 @@ func (s *Server) UpdateSessionGroups(ctx context.Context, request UpdateSessionG
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.participants.update", "teaching_session", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": updated.AnchorID,
+	})
 	return UpdateSessionGroups200JSONResponse(toAPISessionDetail(updated)), nil
 }
 
@@ -279,6 +294,9 @@ func (s *Server) RemoveSessionGroup(ctx context.Context, request RemoveSessionGr
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.participants.update", "teaching_session", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"removed_group_id": uuid.UUID(request.GroupId).String(),
+	})
 	return RemoveSessionGroup200JSONResponse(toAPISessionDetail(updated)), nil
 }
 
@@ -308,6 +326,9 @@ func (s *Server) CreateSessionTextBlock(ctx context.Context, request CreateSessi
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.blocks.create", "session_text_block", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"session_id": created.SessionID.String(),
+	})
 	return CreateSessionTextBlock201JSONResponse(toAPITextBlock(created)), nil
 }
 
@@ -337,6 +358,9 @@ func (s *Server) UpdateSessionTextBlock(ctx context.Context, request UpdateSessi
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.blocks.update", "session_text_block", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"session_id": updated.SessionID.String(),
+	})
 	return UpdateSessionTextBlock200JSONResponse(toAPITextBlock(updated)), nil
 }
 
@@ -371,6 +395,9 @@ func (s *Server) ReorderSessionTextBlocks(ctx context.Context, request ReorderSe
 	for _, b := range blocks {
 		out = append(out, toAPITextBlock(b))
 	}
+	s.recordActorAudit(ctx, actor, "session.blocks.reorder", "teaching_session", request.Slug, audit.OutcomeSuccess, map[string]any{
+		"block_count": len(blocks),
+	})
 	return ReorderSessionTextBlocks200JSONResponse{Items: out}, nil
 }
 
@@ -394,6 +421,9 @@ func (s *Server) DeleteSessionTextBlock(ctx context.Context, request DeleteSessi
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.blocks.delete", "session_text_block", uuid.UUID(request.BlockId).String(), audit.OutcomeSuccess, map[string]any{
+		"session_slug": request.Slug,
+	})
 	return DeleteSessionTextBlock200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -425,6 +455,10 @@ func (s *Server) CreateMaterialSection(ctx context.Context, request CreateMateri
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.section.create", "material_section", created.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"session_id": created.SessionID.String(),
+		"name":       created.Name,
+	})
 	return CreateMaterialSection201JSONResponse(toAPIMaterialSection(created)), nil
 }
 
@@ -456,6 +490,10 @@ func (s *Server) RenameMaterialSection(ctx context.Context, request RenameMateri
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.section.rename", "material_section", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"session_id": updated.SessionID.String(),
+		"name":       updated.Name,
+	})
 	return RenameMaterialSection200JSONResponse(toAPIMaterialSection(updated)), nil
 }
 
@@ -479,6 +517,9 @@ func (s *Server) DeleteMaterialSection(ctx context.Context, request DeleteMateri
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.section.delete", "material_section", uuid.UUID(request.SectionId).String(), audit.OutcomeSuccess, map[string]any{
+		"session_slug": request.Slug,
+	})
 	return DeleteMaterialSection200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
@@ -531,6 +572,10 @@ func (s *Server) PresignFileUpload(ctx context.Context, request PresignFileUploa
 		}
 	}
 
+	s.recordActorAudit(ctx, actor, "session.materials.file.presign", "file_object", res.FileID.String(), audit.OutcomeSuccess, map[string]any{
+		"material_section_id": res.MaterialSectionID.String(),
+		"filename":            request.Body.Filename,
+	})
 	return PresignFileUpload200JSONResponse{
 		FileId:            openapi_types.UUID(res.FileID),
 		MaterialSectionId: openapi_types.UUID(res.MaterialSectionID),
@@ -569,6 +614,10 @@ func (s *Server) CompleteFileUpload(ctx context.Context, request CompleteFileUpl
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.file.complete", "file_object", completed.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"session_id": completed.SessionID.String(),
+		"filename":   completed.Filename,
+	})
 	return CompleteFileUpload200JSONResponse(toAPIFileObject(completed)), nil
 }
 
@@ -632,6 +681,9 @@ func (s *Server) MoveFileObject(ctx context.Context, request MoveFileObjectReque
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.file.move", "file_object", moved.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"target_section_id": moved.MaterialSectionID.String(),
+	})
 	return MoveFileObject200JSONResponse(toAPIFileObject(moved)), nil
 }
 
@@ -655,6 +707,7 @@ func (s *Server) DeleteFileObject(ctx context.Context, request DeleteFileObjectR
 			return nil, err
 		}
 	}
+	s.recordActorAudit(ctx, actor, "session.materials.file.delete", "file_object", uuid.UUID(request.Id).String(), audit.OutcomeSuccess, nil)
 	return DeleteFileObject200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 

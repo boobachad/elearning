@@ -85,6 +85,11 @@ export function canUnlinkGoogle(activeRole: Role): boolean {
   return activeRole === "ADMIN";
 }
 
+/** Returns true when activeRole grants read access to append-only audit logs (/audit-logs). */
+export function canReadAuditLogs(activeRole: Role): boolean {
+  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+}
+
 /** Returns roles that actorRole is permitted to assign or revoke under vertical hierarchy. */
 export function assignableRolesForActor(actorRole: Role): Role[] {
   if (actorRole === "ADMIN") {

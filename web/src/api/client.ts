@@ -145,6 +145,11 @@ export type ImportExecuteRowStatus =
 export type ImportExecuteRow = components["schemas"]["ImportExecuteRow"];
 export type ImportExecuteResponse =
   components["schemas"]["ImportExecuteResponse"];
+export type AuditOutcome = components["schemas"]["AuditOutcome"];
+export type AuditOutcomeFilter = components["schemas"]["AuditOutcomeFilter"];
+export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
+export type AuditLogListResponse =
+  components["schemas"]["AuditLogListResponse"];
 
 export const NONE_TIER_VALUE = "__none__";
 

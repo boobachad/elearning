@@ -1280,17 +1280,7 @@ func generateAnchorID() (string, error) {
 }
 
 func extractTrailingAnchorID(slug string) (string, bool) {
-	trimmed := strings.TrimSpace(slug)
-	if len(trimmed) == 8 && !strings.Contains(trimmed, "-") {
-		return trimmed, true
-	}
-	if idx := strings.LastIndex(trimmed, "-"); idx >= 0 {
-		candidate := trimmed[idx+1:]
-		if len(candidate) == 8 {
-			return candidate, true
-		}
-	}
-	return "", false
+	return academic.ExtractTrailingAnchorID(slug)
 }
 
 func dedupeAndSortUUIDs(in []uuid.UUID) []uuid.UUID {
