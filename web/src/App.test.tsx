@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -826,7 +827,7 @@ describe("App shell, routing, role switching, and password settings", () => {
     });
     expect(sidebar).toHaveClass("w-16");
     expect(
-      screen.getByRole("link", { name: /\+ Start session/i }),
+      screen.getByRole("link", { name: /^Start session$/i }),
     ).toHaveAttribute("href", "/sessions?start=1");
     expect(screen.getByRole("link", { name: "My Sessions" })).toHaveAttribute(
       "href",
@@ -846,7 +847,7 @@ describe("App shell, routing, role switching, and password settings", () => {
     });
     expect(sidebar).toHaveClass("w-58");
 
-    // Switch role to ADMIN -> Sidebar shows "Sessions" without "+ Start session" CTA
+    // Switch role to ADMIN -> Sidebar shows "Sessions" without "Start session" CTA
     fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "ADMIN" }));
     await waitFor(() => {
@@ -856,7 +857,7 @@ describe("App shell, routing, role switching, and password settings", () => {
       );
     });
     expect(
-      screen.queryByRole("link", { name: /\+ Start session/i }),
+      screen.queryByRole("link", { name: /^Start session$/i }),
     ).not.toBeInTheDocument();
 
     unmount();
@@ -1064,7 +1065,11 @@ describe("App shell, routing, role switching, and password settings", () => {
     ).not.toBeInTheDocument();
 
     // Click Start session button on GroupSubjectPage -> opens Start Session dialog on /sessions
-    fireEvent.click(screen.getByRole("link", { name: "Start session" }));
+    fireEvent.click(
+      within(screen.getByRole("main")).getByRole("link", {
+        name: "Start session",
+      }),
+    );
 
     await waitFor(() => {
       expect(

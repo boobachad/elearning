@@ -164,14 +164,14 @@ function getPrimaryCta(
   if (role === "FACULTY" || role === "GUEST_INSTRUCTOR") {
     return {
       to: "/sessions?start=1",
-      label: "+ Start session",
+      label: "Start session",
       title: "Start session",
     };
   }
   if (canManageAcademic(role)) {
     return {
       to: "/groups",
-      label: "+ Create group",
+      label: "Create group",
       title: "Create group",
     };
   }

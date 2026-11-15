@@ -381,7 +381,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
     }> = [
       {
         role: "ADMIN",
-        ctaLabel: "+ Create group",
+        ctaLabel: "Create group",
         ctaHref: "/groups",
         sidebarLinks: [
           { label: "Home", href: "/" },
@@ -411,7 +411,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       },
       {
         role: "MANAGEMENT",
-        ctaLabel: "+ Create group",
+        ctaLabel: "Create group",
         ctaHref: "/groups",
         sidebarLinks: [
           { label: "Home", href: "/" },
@@ -441,7 +441,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       },
       {
         role: "FACULTY",
-        ctaLabel: "+ Start session",
+        ctaLabel: "Start session",
         ctaHref: "/sessions?start=1",
         sidebarLinks: [
           { label: "Home", href: "/" },
@@ -465,7 +465,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       },
       {
         role: "GUEST_INSTRUCTOR",
-        ctaLabel: "+ Start session",
+        ctaLabel: "Start session",
         ctaHref: "/sessions?start=1",
         sidebarLinks: [
           { label: "Home", href: "/" },
@@ -816,7 +816,9 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       expect(screen.getByText("ROS2 Workshop")).toBeInTheDocument();
     });
 
-    const startLink = screen.getByRole("link", { name: "Start session" });
+    const startLink = within(screen.getByRole("main")).getByRole("link", {
+      name: "Start session",
+    });
     expect(startLink).toHaveAttribute(
       "href",
       "/sessions?start=1&group_type=SPECIAL&special_group_id=sg-1",

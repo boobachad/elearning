@@ -144,57 +144,69 @@ export function PrefixFilterBar({
     onSearchQueryChange("");
   };
 
+  const hasAnyFilterApplied =
+    hasAnyActiveFilter || lifecycle !== "ALL" || searchQuery.trim() !== "";
+
   return (
     <section
       aria-label="Filter academic groups"
       className="space-y-4 rounded-md border border-border-hairline bg-surface p-4"
     >
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {orderedLevels.map((level) => {
-          const levelOpts = optionsByKey.get(level.key);
-          const currentValue = selectedTiers[level.key] ?? "";
+      {orderedLevels.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {orderedLevels.map((level) => {
+            const levelOpts = optionsByKey.get(level.key);
+            const currentValue = selectedTiers[level.key] ?? "";
 
-          const comboboxOptions: ComboboxOption[] = [
-            { value: "", label: "Any" },
-          ];
-          if (!level.is_required) {
-            comboboxOptions.push({
-              value: NONE_TIER_VALUE,
-              label: "(None)",
-            });
-          }
+            const comboboxOptions: ComboboxOption[] = [
+              { value: "", label: "Any" },
+            ];
+            if (!level.is_required) {
+              comboboxOptions.push({
+                value: NONE_TIER_VALUE,
+                label: "(None)",
+              });
+            }
 
-          const distinctValues = levelOpts?.values ?? [];
-          for (const val of distinctValues) {
-            comboboxOptions.push({ value: val, label: val });
-          }
+            const distinctValues = levelOpts?.values ?? [];
+            for (const val of distinctValues) {
+              comboboxOptions.push({ value: val, label: val });
+            }
 
-          if (
-            currentValue &&
-            currentValue !== NONE_TIER_VALUE &&
-            !distinctValues.some(
-              (v) => v.toLowerCase() === currentValue.toLowerCase(),
-            )
-          ) {
-            comboboxOptions.push({ value: currentValue, label: currentValue });
-          }
+            if (
+              currentValue &&
+              currentValue !== NONE_TIER_VALUE &&
+              !distinctValues.some(
+                (v) => v.toLowerCase() === currentValue.toLowerCase(),
+              )
+            ) {
+              comboboxOptions.push({
+                value: currentValue,
+                label: currentValue,
+              });
+            }
 
-          return (
-            <Combobox
-              key={level.key}
-              id={`tier-filter-${level.key}`}
-              label={level.label}
-              value={currentValue}
-              options={comboboxOptions}
-              placeholder="Any"
-              onChange={(val) => handleTierUpdate(level.key, val)}
-            />
-          );
-        })}
-      </div>
+            return (
+              <Combobox
+                key={level.key}
+                id={`tier-filter-${level.key}`}
+                label={level.label}
+                value={currentValue}
+                options={comboboxOptions}
+                placeholder="Any"
+                onChange={(val) => handleTierUpdate(level.key, val)}
+              />
+            );
+          })}
+        </div>
+      ) : null}
 
-      <div className="flex flex-col gap-4 border-t border-border-hairline pt-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
+      <div
+        className={`flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between ${
+          orderedLevels.length > 0 ? "border-t border-border-hairline pt-4" : ""
+        }`.trim()}
+      >
+        <div className="shrink-0 space-y-1.5">
           <span className="block text-sm font-medium text-ink-strong">
             Lifecycle
           </span>
@@ -211,7 +223,7 @@ export function PrefixFilterBar({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onLifecycleChange(option.value)}
-                  className={`rounded-xs px-3 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                  className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                     active
                       ? "bg-primary text-surface"
                       : "text-ink-strong hover:bg-surface"
@@ -224,7 +236,7 @@ export function PrefixFilterBar({
           </fieldset>
         </div>
 
-        <div className="w-full space-y-1.5 lg:max-w-xs">
+        <div className="w-full min-w-0 space-y-1.5 lg:max-w-xs">
           <label
             htmlFor="groups-search"
             className="block text-sm font-medium text-ink-strong"
@@ -300,7 +312,7 @@ export function PrefixFilterBar({
         />
       ) : null}
 
-      {totalResults === 0 && !isLoading ? (
+      {totalResults === 0 && !isLoading && hasAnyFilterApplied ? (
         <AlertBanner
           variant="warning"
           message="No academic groups match the current filters."
