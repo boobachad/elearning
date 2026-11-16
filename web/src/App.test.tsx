@@ -1104,3 +1104,123 @@ describe("App shell, routing, role switching, and password settings", () => {
     });
   });
 });
+
+describe("Design v2 SSOT, self-hosted fonts, and @theme token parity", () => {
+  interface NodeFsModule {
+    existsSync: (path: string) => boolean;
+    readFileSync: (path: string, encoding: "utf8") => string;
+    statSync: (path: string) => { size: number };
+  }
+
+  async function loadPaths() {
+    const specifier = "node:fs";
+    const fs = (await import(/* @vite-ignore */ specifier)) as NodeFsModule;
+    const webRoot = fs.existsSync("src/index.css") ? "." : "web";
+    return {
+      fs,
+      webRoot,
+      indexCssRaw: fs.readFileSync(`${webRoot}/src/index.css`, "utf8"),
+      designMdRaw: fs.readFileSync(`${webRoot}/../docs/DESIGN.md`, "utf8"),
+      designJsonRaw: fs.readFileSync(
+        `${webRoot}/../.impeccable/design.json`,
+        "utf8",
+      ),
+    };
+  }
+
+  it('places @import "tailwindcss"; before all @font-face rules and declares Newsreader, Public Sans, and JetBrains Mono with metric-override fallbacks', async () => {
+    const { indexCssRaw } = await loadPaths();
+    const trimmedCss = indexCssRaw.replace(/\/\*[\s\S]*?\*\//g, "").trimStart();
+    expect(trimmedCss.startsWith('@import "tailwindcss";')).toBe(true);
+
+    const importIndex = indexCssRaw.indexOf('@import "tailwindcss";');
+    const firstFontFaceIndex = indexCssRaw.indexOf("@font-face");
+    expect(importIndex).toBeGreaterThanOrEqual(0);
+    expect(firstFontFaceIndex).toBeGreaterThan(importIndex);
+
+    expect(indexCssRaw).toContain('font-family: "Public Sans"');
+    expect(indexCssRaw).toContain('font-family: "Newsreader"');
+    expect(indexCssRaw).toContain('font-family: "JetBrains Mono"');
+    expect(indexCssRaw).toContain('font-family: "Public Sans Fallback"');
+    expect(indexCssRaw).toContain('font-family: "Newsreader Fallback"');
+    expect(indexCssRaw).toContain('font-family: "JetBrains Mono Fallback"');
+  });
+
+  it("self-hosts every @font-face WOFF2 file in web/public/fonts/ with non-zero bytes and zero external font URLs or Inter references", async () => {
+    const { fs, webRoot, indexCssRaw, designMdRaw, designJsonRaw } =
+      await loadPaths();
+
+    const fontUrlMatches = Array.from(
+      indexCssRaw.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g),
+    ).map((match) => match[1]);
+
+    expect(fontUrlMatches.length).toBeGreaterThanOrEqual(6);
+    expect(fontUrlMatches).toContain(
+      "/fonts/public-sans-latin-400-normal.woff2",
+    );
+    expect(fontUrlMatches.some((url) => url.includes("newsreader"))).toBe(true);
+    expect(fontUrlMatches.some((url) => url.includes("jetbrains-mono"))).toBe(
+      true,
+    );
+
+    for (const url of fontUrlMatches) {
+      expect(url.startsWith("/fonts/")).toBe(true);
+      expect(url).toMatch(/\.woff2$/);
+      const fontPath = `${webRoot}/public${url}`;
+      expect(fs.existsSync(fontPath)).toBe(true);
+      expect(fs.statSync(fontPath).size).toBeGreaterThan(0);
+    }
+
+    for (const source of [indexCssRaw, designMdRaw, designJsonRaw]) {
+      expect(source).not.toMatch(/url\(\s*["']?https?:\/\//i);
+      expect(source).not.toMatch(/\bInter\b/);
+    }
+  });
+
+  it("validates .impeccable/design.json schemaVersion 2 and 1:1 color token parity between docs/DESIGN.md frontmatter and web/src/index.css @theme", async () => {
+    const { indexCssRaw, designMdRaw, designJsonRaw } = await loadPaths();
+
+    const parsedDesignJson = JSON.parse(designJsonRaw) as {
+      schemaVersion: number;
+      extensions?: { colorMeta?: Record<string, unknown> };
+    };
+    expect(parsedDesignJson.schemaVersion).toBe(2);
+    expect(parsedDesignJson.extensions?.colorMeta).toBeDefined();
+
+    const frontmatterMatch = designMdRaw.match(/^---\n([\s\S]*?)\n---/);
+    expect(frontmatterMatch).not.toBeNull();
+    const frontmatter = frontmatterMatch?.[1] ?? "";
+
+    const colorsSectionMatch = frontmatter.match(
+      /^colors:\n((?: {2}[^\n]+\n?)+)/m,
+    );
+    expect(colorsSectionMatch).not.toBeNull();
+    const yamlColors: Record<string, string> = {};
+    for (const line of (colorsSectionMatch?.[1] ?? "").split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const colonIdx = trimmed.indexOf(":");
+      expect(colonIdx).toBeGreaterThan(0);
+      const key = trimmed.slice(0, colonIdx).trim();
+      const rawVal = trimmed.slice(colonIdx + 1).trim();
+      yamlColors[key] = rawVal.replace(/^"(.*)"$/, "$1");
+    }
+
+    const themeMatch = indexCssRaw.match(/@theme\s*\{([\s\S]*?)\n\}/);
+    expect(themeMatch).not.toBeNull();
+    const themeColors: Record<string, string> = {};
+    for (const match of (themeMatch?.[1] ?? "").matchAll(
+      /--color-([a-z0-9-]+):\s*([^;]+);/g,
+    )) {
+      themeColors[match[1]] = match[2].trim();
+    }
+
+    expect(Object.keys(yamlColors).sort()).toEqual(
+      Object.keys(themeColors).sort(),
+    );
+    expect(yamlColors).toEqual(themeColors);
+    expect(themeColors.primary).toBe("#164e87");
+    expect(themeColors["rail-surface"]).toBe("#efede7");
+    expect(themeColors.canvas).toBe("#f7f6f2");
+  });
+});

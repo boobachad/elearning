@@ -1,358 +1,368 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-05T08:56:00Z",
-  "title": "Design System: newelearn",
+  "generatedAt": "2026-12-06T05:15:00Z",
+  "title": "Design System: newelearn (v2 — Editorial Academic Ledger)",
   "extensions": {
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Civic Action Blue",
-        "canonical": "oklch(48% 0.14 252)",
-        "tonalRamp": ["#0b223d", "#12345c", "#1a4480", "#005ea2", "#2672b5", "#5a9bd4", "#a8cce8", "#e8f0f8"]
+        "displayName": "Deep Slate-Cobalt",
+        "canonical": "oklch(42.3% 0.114 252.4)",
+        "tonalRamp": [
+          "oklch(24.0% 0.072 252.8)",
+          "oklch(34.5% 0.095 252.8)",
+          "oklch(42.3% 0.114 252.4)",
+          "oklch(58.0% 0.102 250.0)",
+          "oklch(79.0% 0.056 247.5)",
+          "oklch(92.6% 0.026 245.5)",
+          "oklch(95.2% 0.015 246.2)"
+        ]
       },
       "primary-hover": {
         "role": "primary",
-        "displayName": "Deep Action Navy",
-        "canonical": "oklch(39% 0.12 256)",
-        "tonalRamp": ["#091a33", "#112b52", "#1a4480", "#28589c", "#4273b8", "#6d96cf", "#a6c1e6", "#dfe9f7"]
+        "displayName": "Deep Cobalt Hover",
+        "canonical": "oklch(34.5% 0.095 252.8)"
       },
       "primary-soft": {
         "role": "primary",
-        "displayName": "Soft Blue Selection",
-        "canonical": "oklch(92% 0.03 245)",
-        "tonalRamp": ["#162e51", "#244778", "#3a659e", "#5b86bd", "#87add6", "#b2cde8", "#d9e8f6", "#f0f6fc"]
+        "displayName": "Soft Cobalt Selection",
+        "canonical": "oklch(92.6% 0.026 245.5)"
       },
-      "rail-navy": {
-        "role": "primary",
-        "displayName": "Institutional Rail Navy",
-        "canonical": "oklch(30% 0.08 256)",
-        "tonalRamp": ["#0b182c", "#11233e", "#162e51", "#1f3f6e", "#32588d", "#5c7eae", "#9cb3d1", "#dce5f2"]
+      "rail-surface": {
+        "role": "neutral",
+        "displayName": "Warm Stone Rail",
+        "canonical": "oklch(94.4% 0.008 86.2)",
+        "tonalRamp": [
+          "oklch(22.5% 0.006 248.0)",
+          "oklch(31.2% 0.010 248.5)",
+          "oklch(47.4% 0.012 252.2)",
+          "oklch(55.8% 0.011 251.0)",
+          "oklch(91.5% 0.011 85.8)",
+          "oklch(94.4% 0.008 86.2)",
+          "oklch(97.3% 0.006 91.4)",
+          "oklch(100% 0 0)"
+        ]
       },
-      "rail-navy-hover": {
-        "role": "primary",
-        "displayName": "Rail Hover Navy",
-        "canonical": "oklch(36% 0.09 255)",
-        "tonalRamp": ["#0d1d36", "#162e51", "#1f3f6e", "#2d528a", "#4a6fa3", "#7393bf", "#a8bddb", "#e1eaf5"]
+      "rail-hover": {
+        "role": "neutral",
+        "displayName": "Rail Hover Stone",
+        "canonical": "oklch(91.5% 0.011 85.8)"
       },
       "canvas": {
         "role": "neutral",
-        "displayName": "Cool Paper Canvas",
-        "canonical": "oklch(98% 0.004 250)",
-        "tonalRamp": ["#1b1b1b", "#383b40", "#565c65", "#7a808a", "#a3a8b0", "#c9cdd2", "#e5e7eb", "#f7f8fa"]
+        "displayName": "Warm Paper Canvas",
+        "canonical": "oklch(97.3% 0.006 91.4)"
+      },
+      "canvas-well": {
+        "role": "neutral",
+        "displayName": "Stone Inset Well",
+        "canonical": "oklch(94.4% 0.008 86.2)"
       },
       "surface": {
         "role": "neutral",
-        "displayName": "Pure Surface",
-        "canonical": "oklch(100% 0 0)",
-        "tonalRamp": ["#1b1b1b", "#3d4043", "#5f6368", "#80868b", "#a9aeb1", "#dadce0", "#f1f3f4", "#ffffff"]
+        "displayName": "Pure Reading Surface",
+        "canonical": "oklch(100% 0 0)"
       },
       "surface-muted": {
         "role": "neutral",
-        "displayName": "Muted Table Header",
-        "canonical": "oklch(96% 0.005 250)",
-        "tonalRamp": ["#1b1b1b", "#373a40", "#565c65", "#767c85", "#9da3ac", "#c4c9d0", "#dfe1e2", "#f0f2f5"]
+        "displayName": "Warm Muted Header",
+        "canonical": "oklch(95.4% 0.008 88.6)"
       },
       "surface-tint": {
-        "role": "neutral",
-        "displayName": "Tinted Basket Wash",
-        "canonical": "oklch(95% 0.015 245)",
-        "tonalRamp": ["#162e51", "#284975", "#406799", "#6086b5", "#86a7cf", "#b0c7e3", "#d4e3f2", "#e8f0f8"]
+        "role": "primary",
+        "displayName": "Tinted Selection Wash",
+        "canonical": "oklch(95.2% 0.015 246.2)"
       },
       "ink-strong": {
         "role": "neutral",
         "displayName": "Strong Ink",
-        "canonical": "oklch(22% 0 0)",
-        "tonalRamp": ["#111111", "#1b1b1b", "#333333", "#525252", "#737373", "#9e9e9e", "#cfcfcf", "#f2f2f2"]
+        "canonical": "oklch(22.5% 0.006 248.0)"
       },
       "ink-body": {
         "role": "neutral",
         "displayName": "Body Ink",
-        "canonical": "oklch(32% 0.015 250)",
-        "tonalRamp": ["#16191d", "#2e343b", "#454d56", "#606973", "#818993", "#a7aeb6", "#cfd4d9", "#eff1f3"]
+        "canonical": "oklch(31.2% 0.010 248.5)"
       },
       "ink-muted": {
         "role": "neutral",
         "displayName": "Muted Ink",
-        "canonical": "oklch(47% 0.018 252)",
-        "tonalRamp": ["#1e2125", "#383d44", "#565c65", "#71767a", "#91969c", "#b5b9be", "#d8dbde", "#f0f2f4"]
+        "canonical": "oklch(47.4% 0.012 252.2)"
       },
       "border-hairline": {
         "role": "neutral",
-        "displayName": "Hairline Border",
-        "canonical": "oklch(91% 0.004 240)",
-        "tonalRamp": ["#242628", "#43474a", "#65696d", "#898d91", "#adb1b4", "#c8cbcd", "#dfe1e2", "#f4f5f6"]
+        "displayName": "Translucent Hairline",
+        "canonical": "color-mix(in oklch, oklch(22.5% 0.006 248.0) 9%, transparent)"
       },
       "border-control": {
         "role": "neutral",
         "displayName": "Control Stroke",
-        "canonical": "oklch(56% 0.01 250)",
-        "tonalRamp": ["#202325", "#3b3f42", "#565c60", "#71767a", "#92979b", "#b4b8bb", "#d5d8da", "#f0f1f2"]
+        "canonical": "oklch(55.8% 0.011 251.0)"
       },
       "status-green-text": {
         "role": "semantic",
-        "displayName": "Live / Verified Green",
-        "canonical": "oklch(42% 0.11 152)",
-        "tonalRamp": ["#002916", "#004224", "#005a32", "#177547", "#369462", "#65b589", "#a3d6b9", "#e6f4ea"]
+        "displayName": "Live / Verified Green Ink",
+        "canonical": "oklch(42.4% 0.104 156.4)"
       },
       "status-green-soft": {
         "role": "semantic",
-        "displayName": "Live / Verified Wash",
-        "canonical": "oklch(95% 0.025 152)",
-        "tonalRamp": ["#00381e", "#005a32", "#1e7b4c", "#429c6b", "#70b990", "#9fd3b4", "#c8e8d4", "#e6f4ea"]
+        "displayName": "Live / Verified Green Wash",
+        "canonical": "oklch(95.3% 0.023 149.2)"
       },
       "status-green-border": {
         "role": "semantic",
-        "displayName": "Live / Verified Border",
-        "canonical": "oklch(55% 0.13 148)",
-        "tonalRamp": ["#0e3317", "#1d5b2a", "#2e8540", "#45a157", "#69bc78", "#94d4a0", "#c2e8c9", "#e8f7eb"]
+        "displayName": "Live / Verified Green Border",
+        "canonical": "oklch(56.2% 0.132 146.8)"
       },
       "status-amber-text": {
         "role": "semantic",
-        "displayName": "Ended / Warning Amber",
-        "canonical": "oklch(42% 0.11 58)",
-        "tonalRamp": ["#3d1f00", "#5c3000", "#7a4100", "#9c570b", "#bd7424", "#d6964b", "#ecc28c", "#fff4e5"]
+        "displayName": "Ended / Warning Amber Ink",
+        "canonical": "oklch(43.8% 0.118 60.5)"
       },
       "status-amber-soft": {
         "role": "semantic",
-        "displayName": "Ended / Warning Wash",
-        "canonical": "oklch(96% 0.03 75)",
-        "tonalRamp": ["#5c3000", "#7a4100", "#9e5c10", "#bf7c2b", "#db9e4f", "#edc082", "#f7dcb4", "#fff4e5"]
+        "displayName": "Ended / Warning Amber Wash",
+        "canonical": "oklch(96.9% 0.026 75.8)"
       },
       "status-amber-border": {
         "role": "semantic",
-        "displayName": "Ended / Warning Border",
-        "canonical": "oklch(55% 0.15 58)",
-        "tonalRamp": ["#471e00", "#7c3704", "#b45309", "#cf6e1d", "#e38f44", "#f0b478", "#f7d5b0", "#fdf0e0"]
+        "displayName": "Ended / Warning Amber Border",
+        "canonical": "oklch(55.5% 0.146 53.2)"
       },
       "status-slate-text": {
         "role": "semantic",
-        "displayName": "Locked / Closed Slate",
-        "canonical": "oklch(39% 0.02 255)",
-        "tonalRamp": ["#1c2026", "#2c323b", "#3d4551", "#545d6b", "#727b88", "#97a0ab", "#bfc5cd", "#eceef1"]
+        "displayName": "Locked Slate Ink",
+        "canonical": "oklch(38.9% 0.020 256.8)"
       },
       "status-slate-soft": {
         "role": "semantic",
-        "displayName": "Locked / Closed Wash",
-        "canonical": "oklch(95% 0.006 255)",
-        "tonalRamp": ["#2c323b", "#3d4551", "#57606e", "#767f8c", "#979fa9", "#b8bec6", "#d6dae0", "#eceef1"]
+        "displayName": "Locked Slate Wash",
+        "canonical": "oklch(94.6% 0.005 247.9)"
       },
       "status-slate-border": {
         "role": "semantic",
-        "displayName": "Locked / Closed Border",
-        "canonical": "oklch(75% 0.008 240)",
-        "tonalRamp": ["#2c3033", "#494d50", "#696e71", "#898e91", "#a9aeb1", "#c2c6c8", "#dbdddf", "#f2f3f4"]
+        "displayName": "Locked Slate Border",
+        "canonical": "oklch(74.8% 0.008 238.5)"
       },
       "status-teal-text": {
         "role": "semantic",
-        "displayName": "Special Group Teal",
-        "canonical": "oklch(40% 0.07 198)",
-        "tonalRamp": ["#06282b", "#0a3d41", "#0f5257", "#1e6e74", "#3b8c92", "#69adb2", "#a5d2d5", "#e3f2f3"]
+        "displayName": "Special Group Teal Ink",
+        "canonical": "oklch(41.2% 0.068 202.8)"
       },
       "status-teal-soft": {
         "role": "semantic",
-        "displayName": "Special Group Wash",
-        "canonical": "oklch(95% 0.015 198)",
-        "tonalRamp": ["#0a3d41", "#0f5257", "#236f75", "#438e94", "#6cacb1", "#98c9cd", "#c1e1e3", "#e3f2f3"]
+        "displayName": "Special Group Teal Wash",
+        "canonical": "oklch(94.8% 0.016 198.4)"
       },
       "status-red-text": {
         "role": "semantic",
-        "displayName": "Error / Destructive Red",
-        "canonical": "oklch(42% 0.16 25)",
-        "tonalRamp": ["#4a0b0b", "#741313", "#9e1c1c", "#be2c2c", "#d64d4d", "#e57d7d", "#f2b5b5", "#fdecec"]
+        "displayName": "Destructive / Blocker Red Ink",
+        "canonical": "oklch(44.2% 0.165 26.8)"
       },
       "status-red-soft": {
         "role": "semantic",
-        "displayName": "Error Wash",
-        "canonical": "oklch(95% 0.025 22)",
-        "tonalRamp": ["#741313", "#9e1c1c", "#be3232", "#d55454", "#e67f7f", "#f2aaaa", "#f9cfcf", "#fdecec"]
+        "displayName": "Destructive / Blocker Red Wash",
+        "canonical": "oklch(94.8% 0.023 19.5)"
       },
       "status-red-border": {
         "role": "semantic",
-        "displayName": "Error Border",
-        "canonical": "oklch(56% 0.19 25)",
-        "tonalRamp": ["#5e1310", "#9b241f", "#d83933", "#e2554f", "#eb7974", "#f3a29e", "#f9cbc9", "#fdecec"]
+        "displayName": "Destructive / Blocker Red Border",
+        "canonical": "oklch(57.8% 0.188 26.4)"
       }
     },
     "typographyMeta": {
+      "display": {
+        "displayName": "Editorial Session Title",
+        "purpose": "Reserved strictly for SessionDetailPage h1 session titles and h2 block headings inside 68ch reading sheets (Newsreader)."
+      },
       "headline": {
         "displayName": "Page Headline",
-        "purpose": "Top-of-page H1 titles across authenticated views and /login."
+        "purpose": "Primary route headings across Launchpad, Groups, Sessions, People, Imports, and Audit Logs (Public Sans 600)."
       },
       "title": {
         "displayName": "Section Title",
-        "purpose": "Major timeline sections (1.25rem) and Launchpad/modal subheaders (1.125rem / 1rem)."
+        "purpose": "Launchpad section headers, modal titles, drawer titles, and MaterialSection headings."
       },
       "body": {
-        "displayName": "Prose / GFM Text Block",
-        "purpose": "Markdown text blocks constrained to 70ch max reading measure."
+        "displayName": "Reading Prose",
+        "purpose": "Long-form GFM Teaching Session Text Blocks constrained to 68ch measure (Public Sans 400, 1.68 leading)."
       },
       "ui": {
         "displayName": "UI Control & Table Cell",
-        "purpose": "Buttons, inputs, combobox options, navigation links, and data table cells."
+        "purpose": "Buttons, inputs, comboboxes, navigation links, and virtualized @tanstack/react-table rows."
       },
       "label": {
-        "displayName": "Label & Metadata",
-        "purpose": "Badges, filter chips, timestamps, helper text, and table column headers."
+        "displayName": "Metadata & Eyebrow",
+        "purpose": "Status badges, timestamps, tabular-nums counters, and uppercase tracking-[0.08em] section eyebrows."
       },
       "mono": {
-        "displayName": "Monospace Identifier",
-        "purpose": "Subject codes, anchor IDs, employee/enrollment IDs, filenames, and SHA-256 digests."
+        "displayName": "Identifier Monospace",
+        "purpose": "subject_code, enrollment_number, employee_id, anchor_id, filenames, SHA-256 digests, and kbd chips with font-variant-ligatures: none."
       }
     },
     "shadows": [
       {
+        "name": "resting",
+        "value": "none",
+        "purpose": "Cards, tables, and reading sheets rely on 1px translucent hairlines and tonal nesting with zero resting drop shadow."
+      },
+      {
+        "name": "control",
+        "value": "0 1px 2px rgba(26, 28, 30, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85)",
+        "purpose": "Optical micro-elevation for secondary buttons, active rail pills, and segmented controls."
+      },
+      {
+        "name": "primary",
+        "value": "0 1px 2px rgba(15, 58, 102, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
+        "purpose": "Subtle specular top edge and tactile grounding on primary and destructive buttons."
+      },
+      {
         "name": "popover",
-        "value": "0 4px 16px rgba(27, 27, 27, 0.12)",
-        "purpose": "Applied strictly to floating dropdown menus, combobox listboxes, native dialog modals, and the mobile sticky basket bar."
+        "value": "0 8px 24px -4px rgba(26, 28, 30, 0.12), 0 2px 6px -1px rgba(26, 28, 30, 0.06)",
+        "purpose": "Floating overlays only: TopBar menus, All tiers popover, Cmd+K Command Palette, modals, slide-over drawers, and mobile bottom bar."
       }
     ],
     "motion": [
       {
-        "name": "transition-standard",
-        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
-        "purpose": "Color, border, and desktop rail width transitions across interactive controls."
+        "name": "press",
+        "value": "120ms cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Tactile active:scale-[0.985] press feedback on interactive buttons."
       },
       {
-        "name": "live-pulse",
-        "value": "pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
-        "purpose": "LIVE session indicator dot and loading skeletons (disabled under prefers-reduced-motion: reduce)."
+        "name": "state",
+        "value": "140ms cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Hover, color, border, and GPU-only opacity/transform state transitions."
+      },
+      {
+        "name": "accordion",
+        "value": "160ms cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "CSS Grid grid-template-rows 0fr -> 1fr expansion on MaterialSectionAccordion."
+      },
+      {
+        "name": "view-transition",
+        "value": "120ms cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Progressive document.startViewTransition() cross-fade for route and detail tab switches."
+      },
+      {
+        "name": "skeleton-delay",
+        "value": "150ms threshold",
+        "purpose": "Suppress loading skeletons until pending fetch exceeds 150ms so prefetched routes never flicker."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Disables LIVE dot pulse, transitions, and view transitions immediately."
       }
     ],
     "breakpoints": [
-      { "name": "sm", "value": "640px" },
-      { "name": "md", "value": "768px" },
-      { "name": "lg", "value": "1024px" },
-      { "name": "xl", "value": "1280px" }
+      {
+        "name": "mobile",
+        "value": "< 768px",
+        "purpose": "Single-column workspace with fixed 5-slot bottom quick-bar and <dialog> navigation drawer."
+      },
+      {
+        "name": "tablet",
+        "value": "768px - 1023px",
+        "purpose": "Explicitly toggleable left stone rail; SelectionBasket collapses to bottom summary bar + sheet."
+      },
+      {
+        "name": "desktop",
+        "value": "1024px - 1279px",
+        "purpose": "2-column Groups split (table + sticky 340px SelectionBasket) and 8/4 Launchpad grid."
+      },
+      {
+        "name": "wide",
+        "value": ">= 1280px",
+        "purpose": "Centered max-w-7xl (1280px) workspace framing 68ch editorial reading sheets cleanly."
+      }
     ]
   },
   "components": [
     {
-      "name": "Primary Button",
+      "name": "Primary & Secondary Actions",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Primary form and header CTA using Civic Action Blue.",
-      "html": "<button type=\"button\" class=\"ds-btn-primary\">Start session</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: none; border-radius: var(--radius-sm); background: var(--color-primary); color: var(--color-surface); font-family: var(--font-sans); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background-color 150ms ease; } .ds-btn-primary:hover { background: var(--color-primary-hover); } .ds-btn-primary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }"
+      "description": "Tactile 36px buttons with 6px radius, specular micro-elevation, and strict single-accent slate-cobalt primary styling.",
+      "html": "<div class=\"ds-row\"><button type=\"button\" class=\"ds-btn ds-btn-primary\">Open session</button><button type=\"button\" class=\"ds-btn ds-btn-secondary\">End session</button><button type=\"button\" class=\"ds-btn ds-btn-destructive\">Close terms</button></div>",
+      "css": ".ds-row{display:flex;gap:8px;align-items:center;font-family:'Public Sans',sans-serif}.ds-btn{height:36px;padding:0 14px;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;transition:background-color 140ms cubic-bezier(.2,0,0,1),transform 120ms cubic-bezier(.2,0,0,1)}.ds-btn:active{transform:scale(.985)}.ds-btn:focus-visible{outline:2px solid #164e87;outline-offset:2px}.ds-btn-primary{background:#164e87;color:#fff;border:1px solid #0f3a66;box-shadow:0 1px 2px rgba(15,58,102,.22),inset 0 1px 0 rgba(255,255,255,.16)}.ds-btn-primary:hover{background:#0f3a66}.ds-btn-secondary{background:#fff;color:#1a1c1e;border:1px solid #6f747a;box-shadow:0 1px 2px rgba(26,28,30,.05),inset 0 1px 0 rgba(255,255,255,.85)}.ds-btn-secondary:hover{background:#f2f0ea}.ds-btn-destructive{background:#9e1c1c;color:#fff;border:1px solid #7f1515;box-shadow:0 1px 2px rgba(158,28,28,.22),inset 0 1px 0 rgba(255,255,255,.16)}"
     },
     {
-      "name": "Secondary Outline Button",
-      "kind": "button",
+      "name": "Unified Stone Rail Navigation Item",
+      "kind": "nav",
       "refersTo": "button-secondary",
-      "description": "Default neutral action button with 1px control stroke.",
-      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Configure hierarchy</button>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: 1px solid var(--color-border-control); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-ink-strong); font-family: var(--font-sans); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background-color 150ms ease; } .ds-btn-secondary:hover { background: var(--color-surface-muted); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }"
+      "description": "Active state lifts onto a crisp white pill with 1px hairline border and cobalt icon tint — zero side-stripe borders and zero hover-expand width reflow.",
+      "html": "<nav class=\"ds-rail\"><a class=\"ds-nav-item is-active\" href=\"#\">Teaching Sessions</a><a class=\"ds-nav-item\" href=\"#\">Academic Groups</a></nav>",
+      "css": ".ds-rail{background:#efede7;padding:8px;width:216px;border-right:1px solid rgba(26,28,30,.09);display:grid;gap:4px;font-family:'Public Sans',sans-serif}.ds-nav-item{display:flex;align-items:center;height:36px;padding:0 10px;border-radius:6px;font-size:14px;font-weight:500;color:#575c63;text-decoration:none;border:1px solid transparent;transition:background-color 140ms cubic-bezier(.2,0,0,1)}.ds-nav-item:hover{background:#e6e3da;color:#1a1c1e}.ds-nav-item.is-active{background:#fff;color:#1a1c1e;border-color:rgba(26,28,30,.09);box-shadow:0 1px 2px rgba(26,28,30,.05),inset 0 1px 0 rgba(255,255,255,.85)}.ds-nav-item:focus-visible{outline:2px solid #164e87;outline-offset:2px}"
     },
     {
-      "name": "Destructive Button",
-      "kind": "button",
-      "refersTo": "button-destructive",
-      "description": "Solid red button reserved for confirmed destructive mutations.",
-      "html": "<button type=\"button\" class=\"ds-btn-destructive\">Delete session</button>",
-      "css": ".ds-btn-destructive { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: none; border-radius: var(--radius-sm); background: var(--color-status-red-text); color: var(--color-surface); font-family: var(--font-sans); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: opacity 150ms ease; } .ds-btn-destructive:hover { opacity: 0.9; } .ds-btn-destructive:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }"
-    },
-    {
-      "name": "Searchable Combobox Field",
-      "kind": "input",
-      "refersTo": "input-field",
-      "description": "USWDS-style labeled combobox with control stroke and focus outline.",
-      "html": "<div class=\"ds-field\"><label class=\"ds-label\" for=\"ds-tier\">Department</label><div class=\"ds-combo-wrap\"><input id=\"ds-tier\" type=\"text\" class=\"ds-input\" value=\"Computer Science\" placeholder=\"Select or type...\" /><svg class=\"ds-combo-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg></div></div>",
-      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-sans); } .ds-label { font-size: 0.875rem; font-weight: 500; color: var(--color-ink-strong); } .ds-combo-wrap { position: relative; } .ds-input { width: 100%; height: 40px; padding: 0 36px 0 12px; border: 1px solid var(--color-border-control); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-ink-strong); font-family: var(--font-sans); font-size: 0.875rem; } .ds-input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; } .ds-combo-icon { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--color-ink-muted); pointer-events: none; }"
-    },
-    {
-      "name": "Session Lifecycle Badges",
+      "name": "Session Status Badges",
       "kind": "chip",
       "refersTo": "badge-live",
-      "description": "Explicit LIVE, ENDED, and LOCKED state badges with semantic fills and borders.",
-      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge ds-badge-live\"><span class=\"ds-live-dot\" aria-hidden=\"true\"></span>LIVE</span><span class=\"ds-badge ds-badge-ended\">ENDED</span><span class=\"ds-badge ds-badge-locked\"><svg class=\"ds-lock-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/></svg>LOCKED</span></div>",
-      "css": ".ds-badge-row { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans); } .ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-xs); border: 1px solid; font-size: 0.75rem; font-weight: 600; } .ds-badge-live { border-color: var(--color-status-green-border); background: var(--color-status-green-soft); color: var(--color-status-green-text); } .ds-live-dot { width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--color-status-green-border); } .ds-badge-ended { border-color: var(--color-status-amber-border); background: var(--color-status-amber-soft); color: var(--color-status-amber-text); } .ds-badge-locked { border-color: var(--color-status-slate-border); background: var(--color-status-slate-soft); color: var(--color-status-slate-text); } .ds-lock-icon { width: 12px; height: 12px; }"
+      "description": "Two-step high-contrast semantic pills with 4px concentric radius and tabular-nums alignment.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-live\">LIVE</span><span class=\"ds-badge ds-ended\">ENDED · 18:42:10 left</span><span class=\"ds-badge ds-locked\">LOCKED</span></div>",
+      "css": ".ds-badges{display:flex;gap:8px;align-items:center;font-family:'Public Sans',sans-serif}.ds-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;border:1px solid transparent}.ds-live{background:#e6f4ea;color:#005a32;border-color:#2e8540}.ds-ended{background:#fff4e5;color:#7a4100;border-color:#b45309}.ds-locked{background:#eceef1;color:#3d4551;border-color:#a9aeb1}"
     },
     {
-      "name": "USWDS Alert Banner",
+      "name": "Date-Badged Session Timeline Row",
       "kind": "card",
       "refersTo": "card-surface",
-      "description": "Left 4px semantic accent alert banner for warnings, lock notices, and errors.",
-      "html": "<div role=\"alert\" class=\"ds-alert-warning\"><svg class=\"ds-alert-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><div class=\"ds-alert-body\"><p class=\"ds-alert-title\">Review impact before confirming</p><p class=\"ds-alert-msg\">Editable until Dec 6, 2026, 09:00 AM (23h 41m remaining).</p></div></div>",
-      "css": ".ds-alert-warning { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border: 1px solid var(--color-status-amber-border); border-left-width: 4px; border-radius: var(--radius-sm); background: var(--color-status-amber-soft); color: var(--color-status-amber-text); font-family: var(--font-sans); } .ds-alert-icon { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; } .ds-alert-body { display: flex; flex-direction: column; gap: 4px; } .ds-alert-title { margin: 0; font-size: 0.875rem; font-weight: 600; } .ds-alert-msg { margin: 0; font-size: 0.875rem; line-height: 1.375; }"
-    },
-    {
-      "name": "Rail Navigation Item",
-      "kind": "nav",
-      "refersTo": "button-primary",
-      "description": "Institutional navy rail navigation link with active primary fill.",
-      "html": "<nav class=\"ds-rail\"><a href=\"#\" class=\"ds-rail-item ds-rail-active\">Academic Groups</a><a href=\"#\" class=\"ds-rail-item\">Subjects</a></nav>",
-      "css": ".ds-rail { display: flex; flex-direction: column; gap: 4px; width: 232px; padding: 8px; background: var(--color-rail-navy); font-family: var(--font-sans); } .ds-rail-item { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); color: var(--color-primary-soft); font-size: 0.875rem; font-weight: 500; text-decoration: none; transition: background-color 150ms ease, color 150ms ease; } .ds-rail-item:hover { background: var(--color-rail-navy-hover); color: var(--color-surface); } .ds-rail-active { background: var(--color-primary); color: var(--color-surface); } .ds-rail-item:focus-visible { outline: 2px solid var(--color-surface); outline-offset: 2px; }"
-    },
-    {
-      "name": "Flat Material Section Accordion",
-      "kind": "custom",
-      "refersTo": "card-surface",
-      "description": "1px-bordered collapsible material container with normalized section name and file count.",
-      "html": "<div class=\"ds-section\"><div class=\"ds-section-head\"><span class=\"ds-section-title\">Lecture_Slides</span><span class=\"ds-section-count\">4 files</span></div><div class=\"ds-section-row\"><span class=\"ds-file-name\">01_intro_notes.pdf</span><span class=\"ds-sha-badge\">SHA-256 verified</span></div></div>",
-      "css": ".ds-section { border: 1px solid var(--color-border-hairline); border-radius: var(--radius-md); background: var(--color-surface); overflow: hidden; font-family: var(--font-sans); } .ds-section-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--color-border-hairline); background: var(--color-surface-muted); } .ds-section-title { font-size: 1rem; font-weight: 600; color: var(--color-ink-strong); } .ds-section-count { padding: 2px 8px; border: 1px solid var(--color-border-hairline); border-radius: var(--radius-xs); background: var(--color-surface); font-size: 0.75rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-ink-muted); } .ds-section-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; } .ds-file-name { font-family: var(--font-mono); font-size: 0.875rem; font-weight: 500; color: var(--color-ink-strong); } .ds-sha-badge { padding: 2px 6px; border: 1px solid var(--color-status-green-border); border-radius: var(--radius-xs); background: var(--color-status-green-soft); font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-status-green-text); }"
-    },
-    {
-      "name": "Selection Basket Staged Row",
-      "kind": "card",
-      "refersTo": "card-surface",
-      "description": "Staged academic cohort row inside the Selection Basket panel.",
-      "html": "<div class=\"ds-basket-row\"><div class=\"ds-basket-meta\"><p class=\"ds-basket-title\">B.Tech / CSE / 2026 / Sec A</p><div class=\"ds-basket-sub\"><span class=\"ds-badge-open\">OPEN</span><span class=\"ds-anchor-id\">GRP-CSE-2026-A</span></div></div><button type=\"button\" class=\"ds-basket-remove\" aria-label=\"Remove\">×</button></div>",
-      "css": ".ds-basket-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px; border: 1px solid var(--color-border-hairline); border-radius: var(--radius-sm); background: var(--color-canvas); font-family: var(--font-sans); } .ds-basket-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .ds-basket-title { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--color-ink-strong); } .ds-basket-sub { display: flex; align-items: center; gap: 8px; } .ds-badge-open { padding: 2px 6px; border: 1px solid var(--color-status-green-border); border-radius: var(--radius-xs); background: var(--color-status-green-soft); color: var(--color-status-green-text); font-size: 0.75rem; font-weight: 500; } .ds-anchor-id { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-ink-muted); } .ds-basket-remove { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-ink-muted); font-size: 1rem; cursor: pointer; } .ds-basket-remove:hover { background: var(--color-surface-muted); color: var(--color-ink-strong); } .ds-basket-remove:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }"
+      "description": "Square stone date badge connected by a hairline spine to session title, status badge, and no-ligature monospace subject_code.",
+      "html": "<div class=\"ds-timeline-row\"><div class=\"ds-date\"><span class=\"ds-m\">DEC</span><span class=\"ds-d\">05</span></div><div class=\"ds-meta\"><div class=\"ds-title\">Distributed Consensus &amp; Raft Log Replication</div><div class=\"ds-sub\"><span class=\"ds-code\">CS-402</span><span>Dr. R. Nair · B.Tech CSE 2024</span></div></div></div>",
+      "css": ".ds-timeline-row{display:flex;gap:14px;align-items:flex-start;padding:12px 14px;background:#fff;border:1px solid rgba(26,28,30,.09);border-radius:10px;font-family:'Public Sans',sans-serif}.ds-date{width:44px;height:44px;border-radius:6px;background:#efede7;border:1px solid rgba(26,28,30,.09);display:flex;flex-direction:column;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}.ds-m{font-size:10px;font-weight:600;letter-spacing:.08em;color:#575c63}.ds-d{font-size:15px;font-weight:600;color:#1a1c1e;line-height:1.1}.ds-title{font-size:15px;font-weight:600;color:#1a1c1e}.ds-sub{display:flex;gap:8px;align-items:center;margin-top:4px;font-size:13px;color:#575c63}.ds-code{font-family:'JetBrains Mono',monospace;font-variant-ligatures:none;font-size:12px;padding:1px 6px;border-radius:4px;background:#f2f0ea;color:#1a1c1e;border:1px solid rgba(26,28,30,.09)}"
     }
   ],
   "narrative": {
-    "northStar": "The Civic Academic Ledger",
-    "overview": "`newelearn` is an institutional record system for academic cohorts, teaching session timelines, and immutable course materials. Because every authenticated screen operates in **Operate** mode—students retrieving materials, faculty conducting live sessions, and management staging multi-tier cohort changes—the visual system prioritizes scannability, explicit state, and structural honesty over consumer marketplace decoration.\n\nGrounded in the **U.S. Web Design System (USWDS)**, the shipped interface pairs a committed deep-navy navigation rail (`#162e51`) with a cool paper workspace (`#f7f8fa`) and crisp hairline-ruled white cards (`#ffffff`). Dense administrative tables, searchable tier comboboxes, and a persistent Selection Basket Drawer let staff cross-filter university hierarchies without losing context or risking silent wildcard edits.",
-    "keyCharacteristics": [
-      "**USWDS Civic Authority:** High-contrast blue and cool-gray `@theme` tokens in `web/src/index.css` maintaining WCAG 2.1 AA legibility across text and form boundaries.",
-      "**Flat Hairline Modularity:** Dense, scannable containers separated by `1px` hairline borders instead of resting drop shadows, glassmorphism, or decorative gradients.",
-      "**Plain-Language Precision:** Direct, verb-first labels and factual system states (`Sign in`, `Change password`, `Editable until ...`, `Locked — edits closed on ...`) with zero marketing fluff or negative permission disclaimers.",
-      "**Self-Hosted Determinism:** Self-hosted `Public Sans` WOFF2 assets bundled inside `web/public/fonts/` (`font-display: swap`), zero runtime CSS-in-JS."
-    ],
+    "northStar": "The Editorial Academic Ledger",
+    "overview": "newelearn bridges institutional academic operations (multi-tier cohort mutations, 5-stage CSV imports, audit inspection) and calm long-form academic reading (live Teaching Sessions, chronological GFM notes, verified flat Material Sections). A unified warm stone rail (#efede7) flows seamlessly into a warm paper canvas (#f7f6f2) and crisp white sheets (#ffffff), anchored by a single Deep Slate-Cobalt accent (#164e87), self-hosted Public Sans + Newsreader + JetBrains Mono typography with zero CLS, explicit keyboard ergonomics, and strict sub-50ms SPA performance budgets.",
     "rules": [
       {
-        "name": "The USWDS Grade Contrast Rule",
-        "body": "Never place low-contrast gray, saturated orange, or bright yellow text on white or pastel surfaces; every text-to-background pair must maintain `>= 4.5:1` contrast.",
+        "name": "The True One-Accent Rule",
+        "body": "Use Deep Slate-Cobalt (#164e87) exclusively for interactive actions, active selections, and focus outlines. Section eyebrows use muted ink (#575c63) uppercase with 0.08em tracking; semantic hues appear solely for system status.",
         "section": "colors"
       },
       {
-        "name": "The One-Accent Rule",
-        "body": "Use `primary` (`#005ea2`) strictly for interactive actions, active selection, and focus rings—never for decorative bars, multi-hue pastel category tiles, or gradient button glows.",
+        "name": "The WCAG Grade Contrast Rule",
+        "body": "Every text pairing passes >= 4.5:1 WCAG 2.1 AA and every interactive control border passes >= 3:1 non-text contrast.",
         "section": "colors"
       },
       {
-        "name": "The Single-Family Operate Rule",
-        "body": "Never introduce a display serif or secondary sans face; hierarchy comes strictly from weight, size, spacing, and tabular mono identifiers.",
+        "name": "The Prose Measure & Zero-CLS Rule",
+        "body": "Constrain GFM Text Blocks to max-w-[68ch] inside reading sheets. Pair self-hosted Public Sans, Newsreader, and JetBrains Mono WOFF2 files with exact metric-override fallback @font-face rules so CLS remains 0.000.",
         "section": "typography"
       },
       {
-        "name": "The Prose Measure Rule",
-        "body": "Long-form GFM Text Blocks never span full 1280px desktop width; constrain readable prose containers to `max-w-[70ch]`.",
+        "name": "The Tabular & No-Ligature Rule",
+        "body": "Apply tabular-nums to every countdown, date, file size, and badge counter, and font-variant-ligatures: none to every monospace identifier.",
         "section": "typography"
       },
       {
-        "name": "The Flat-By-Default Rule",
-        "body": "Resting surfaces never carry `box-shadow`; state changes communicate through crisp border shifts (`#dfe1e2` to `#005ea2`), subtle background tints (`#e8f0f8` or `#f0f2f5`), and `150ms` color transitions.",
+        "name": "The Explicit Rail Rule",
+        "body": "Never auto-expand the collapsed left rail on pointer hover. Toggle strictly via click or the [ shortcut, using instant floating tooltips for collapsed icon labels.",
+        "section": "layout"
+      },
+      {
+        "name": "The Tonal Nesting & Micro-Elevation Rule",
+        "body": "Resting containers carry zero drop shadow and separate nested contexts via #efede7 / #f2f0ea tonal shifts rather than stacked card borders. Reserve optical micro-elevation (shadow-control / shadow-primary) strictly for clickable controls.",
         "section": "elevation"
       },
       {
-        "name": "The No-Nested-Card Rule",
-        "body": "Do not wrap cards inside bordered cards; inside a white card, separate subsections with `1px` horizontal dividers (`divide-y divide-border-hairline`) or `#f0f2f5` header strips.",
-        "section": "elevation"
+        "name": "The Main-Thread Responsiveness Rule",
+        "body": "Keep INP < 50ms by isolating 1-second countdown intervals in leaf components, backing SelectionBasket with an O(1) Set store, virtualizing tables over 50 rows, and offloading 200 MB SHA-256 preflight hashing to a Web Worker.",
+        "section": "components"
       }
     ],
     "dos": [
-      "**Do** consume semantic tokens (`bg-surface`, `text-ink-muted`, `border-border-hairline`) mapped 1:1 from `@theme` in `web/src/index.css`.",
-      "**Do** keep `1px` hairline borders and generous tabular alignment across all administrative lists, prefix results, and tables.",
-      "**Do** show explicit loading skeletons, zero-result recovery actions (e.g., `Clear filters`), and upfront upload/password constraints before submission.",
-      "**Do** use verb-first, object-specific button labels (`Start session`, `End session`, `Delete session`, `Map subjects`).",
-      "**Do** run `impeccable detect --json --changed` and `just check` after every UI change before closing work."
+      "Consume @theme semantic tokens mapped 1:1 in web/src/index.css.",
+      "Use self-hosted Public Sans (UI & prose), Newsreader (SessionDetailPage reading headings only), and JetBrains Mono (identifiers & code).",
+      "Apply tabular-nums to every count, date, file size, and timer, and font-variant-ligatures: none to monospace identifiers.",
+      "Preserve GLOSSARY.md terms strictly (Person, Active Role, Academic Group, Special Group, Subject, Teaching Session, Material Section, File Object, Audit Log).",
+      "Support Escape dismissal, keyboard focus return, and prefers-reduced-motion: reduce on every modal, popover, drawer, and LIVE indicator."
     ],
     "donts": [
-      "**Don't** put raw hex/rgb/oklch values or arbitrary `bg-[#...]`, `text-[#...]`, or `text-[<px>]` classes in `.tsx`/`.jsx` files.",
-      "**Don't** revive consumer marketplace patterns: rainbow pastel icon-tile grids, gradient glow CTAs, marketing hero banners, tilted login promo cards, or blurred glass sidebars.",
-      "**Don't** invent security theater copy (`\"secure system\"`, `\"institutional password\"`, `\"no impersonation\"`), `\"Visitor Mode\"` badges, or filler subtitles under headings.",
-      "**Don't** nest cards inside cards, use `transition: all`, animate layout properties (`width`, `height`, `top`, `left`), or rely on color alone for status.",
-      "**Don't** use generic `Submit`, `Proceed`, `OK`, or `Click here` labels."
+      "Do not put raw hex, rgb, or oklch literals or arbitrary bg-[#...]/text-[#...] classes in .tsx/.jsx files.",
+      "Do not use overused default sans-serifs or system-default sans fonts that trigger Impeccable's overused-font detector.",
+      "Do not add thick one-sided left accent stripes (side-stripe borders) to active navigation items or cards.",
+      "Do not auto-expand the left navigation rail on pointer hover.",
+      "Do not nest bordered cards inside bordered cards or introduce consumer marketplace clutter."
     ]
   }
 }

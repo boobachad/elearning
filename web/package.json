@@ -29,6 +29,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/newsreader": "^5.3.0",
     "@fontsource/public-sans": "^5.2.0",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.1.0",
