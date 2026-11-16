@@ -73,6 +73,7 @@ func (s *Service) ListPeople(ctx context.Context, query, status string) ([]Perso
 			Phone:            row.Phone,
 			AccountStatus:    row.AccountStatus,
 			Roles:            roles,
+			GoogleLinked:     row.GoogleLinked,
 			EnrollmentNumber: row.EnrollmentNumber,
 			EmployeeID:       row.EmployeeID,
 			CreatedAt:        row.CreatedAt.Time.UTC(),
@@ -101,6 +102,7 @@ func (s *Service) GetPersonDashboard(ctx context.Context, viewerID, targetID, cu
 			Phone:            details.Phone,
 			AccountStatus:    details.AccountStatus,
 			Roles:            roles,
+			GoogleLinked:     details.GoogleLinked,
 			EnrollmentNumber: details.EnrollmentNumber,
 			EmployeeID:       details.EmployeeID,
 			CreatedAt:        details.CreatedAt.Time.UTC(),
@@ -146,6 +148,7 @@ func (s *Service) GetMe(ctx context.Context, session auth.SessionPrincipal) (Cur
 				Phone:            details.Phone,
 				AccountStatus:    details.AccountStatus,
 				Roles:            roles,
+				GoogleLinked:     details.GoogleLinked,
 				EnrollmentNumber: details.EnrollmentNumber,
 				EmployeeID:       details.EmployeeID,
 				CreatedAt:        details.CreatedAt.Time.UTC(),
@@ -257,7 +260,11 @@ func (s *Service) CreatePerson(ctx context.Context, actorRole auth.Role, input C
 }
 
 // DeactivatePerson marks targetID as DEACTIVATED and revokes all active sessions atomically.
-func (s *Service) DeactivatePerson(ctx context.Context, actorRole auth.Role, targetID uuid.UUID) (PersonSummary, error) {
+func (s *Service) DeactivatePerson(ctx context.Context, actorID uuid.UUID, actorRole auth.Role, targetID uuid.UUID) (PersonSummary, error) {
+	if actorID == targetID {
+		return PersonSummary{}, forbiddenError("Cannot deactivate your own account")
+	}
+
 	var updated PersonSummary
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
@@ -493,6 +500,7 @@ func (s *Service) loadPersonSummary(ctx context.Context, q *db.Queries, personID
 		Phone:            details.Phone,
 		AccountStatus:    details.AccountStatus,
 		Roles:            roles,
+		GoogleLinked:     details.GoogleLinked,
 		EnrollmentNumber: details.EnrollmentNumber,
 		EmployeeID:       details.EmployeeID,
 		CreatedAt:        details.CreatedAt.Time.UTC(),

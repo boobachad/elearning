@@ -1091,6 +1091,7 @@ export interface components {
       phone?: string | null;
       account_status: components["schemas"]["AccountStatus"];
       roles: components["schemas"]["Role"][];
+      google_linked: boolean;
       enrollment_number?: string | null;
       employee_id?: string | null;
       /** Format: date-time */

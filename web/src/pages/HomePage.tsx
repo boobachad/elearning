@@ -16,6 +16,7 @@ import {
   canViewSessionContent,
   canViewSubjects,
 } from "../auth/roles";
+import { ParticipatingGroups } from "../components/ParticipatingGroups";
 import { formatStartedAt, SessionStatusBadge } from "./SessionsPage";
 
 interface QuickLink {
@@ -250,15 +251,13 @@ export function HomePage() {
 
                     <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                       <span>Instructor: {session.instructor_name}</span>
-                      {session.groups.map((grp) => (
-                        <span
-                          key={grp.id}
-                          className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs text-ink-body"
-                        >
-                          {grp.name}
-                        </span>
-                      ))}
                     </div>
+
+                    {session.groups.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <ParticipatingGroups groups={session.groups} />
+                      </div>
+                    ) : null}
                   </div>
 
                   {canOpen ? (
@@ -353,15 +352,13 @@ export function HomePage() {
                       <span className="tabular-nums">
                         {formatStartedAt(session.started_at)}
                       </span>
-                      {session.groups.map((grp) => (
-                        <span
-                          key={grp.id}
-                          className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs text-ink-body"
-                        >
-                          {grp.name}
-                        </span>
-                      ))}
                     </div>
+
+                    {session.groups.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <ParticipatingGroups groups={session.groups} />
+                      </div>
+                    ) : null}
                   </div>
 
                   {!canOpen ? (

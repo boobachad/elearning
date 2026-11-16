@@ -458,7 +458,7 @@ func (s *Server) DeactivatePerson(ctx context.Context, request DeactivatePersonR
 		return DeactivatePerson401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
-	updated, err := s.person.DeactivatePerson(ctx, session.ActiveRole, uuid.UUID(request.Id))
+	updated, err := s.person.DeactivatePerson(ctx, session.PersonID, session.ActiveRole, uuid.UUID(request.Id))
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -654,6 +654,7 @@ func toAPIPersonSummary(p person.PersonSummary) PersonSummary {
 		Phone:            p.Phone,
 		AccountStatus:    AccountStatus(p.AccountStatus),
 		Roles:            toAPIRoles(p.Roles),
+		GoogleLinked:     p.GoogleLinked,
 		EnrollmentNumber: p.EnrollmentNumber,
 		EmployeeId:       p.EmployeeID,
 		CreatedAt:        p.CreatedAt,

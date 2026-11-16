@@ -3084,6 +3084,7 @@ components:
         - email
         - account_status
         - roles
+        - google_linked
         - created_at
       properties:
         id:
@@ -3103,6 +3104,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Role"
+        google_linked:
+          type: boolean
         enrollment_number:
           type: string
           nullable: true

@@ -79,9 +79,10 @@ function renderManagePeople(actorRole: Role, initialPeople: PersonSummary[]) {
         phone: inputBody.phone ?? null,
         account_status: "ACTIVE",
         roles: inputBody.roles,
+        google_linked: false,
         enrollment_number: inputBody.enrollment_number ?? null,
         employee_id: inputBody.employee_id ?? null,
-        created_at: "2026-12-01T00:00:00Z",
+        created_at: "2026-01-01T00:00:00Z",
       };
       people = [created, ...people];
       return jsonResponse(created, 201);
@@ -122,6 +123,9 @@ function renderManagePeople(actorRole: Role, initialPeople: PersonSummary[]) {
     }
     if (url.pathname.endsWith("/google") && req.method === "DELETE") {
       const id = url.pathname.split("/")[4];
+      people = people.map((p) =>
+        p.id === id ? { ...p, google_linked: false } : p,
+      );
       return jsonResponse(people.find((p) => p.id === id));
     }
     return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
@@ -152,12 +156,25 @@ afterEach(() => {
 describe("ManagePeoplePage", () => {
   const samplePeople: PersonSummary[] = [
     {
+      id: "11111111-1111-1111-1111-111111111111",
+      name: "Actor User",
+      email: "actor@inst.edu",
+      phone: null,
+      account_status: "ACTIVE",
+      roles: ["ADMIN"],
+      google_linked: true,
+      enrollment_number: null,
+      employee_id: "EMP-ACTOR",
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    {
       id: "aaaa1111-1111-1111-1111-111111111111",
       name: "Mgr Priya",
       email: "priya@inst.edu",
       phone: null,
       account_status: "ACTIVE",
       roles: ["MANAGEMENT"],
+      google_linked: false,
       enrollment_number: null,
       employee_id: "EMP-M1",
       created_at: "2026-01-01T00:00:00Z",
@@ -169,6 +186,7 @@ describe("ManagePeoplePage", () => {
       phone: null,
       account_status: "ACTIVE",
       roles: ["STUDENT", "GUEST_INSTRUCTOR"],
+      google_linked: true,
       enrollment_number: "ENR-01",
       employee_id: "EMP-G1",
       created_at: "2026-01-01T00:00:00Z",
@@ -237,6 +255,22 @@ describe("ManagePeoplePage", () => {
       expect(screen.getByText("Maya Nair")).toBeInTheDocument();
     });
 
+    const selfRow = screen.getByText("Actor User").closest("tr");
+    expect(selfRow).not.toBeNull();
+    if (selfRow) {
+      expect(
+        within(selfRow).queryByRole("button", { name: "Deactivate" }),
+      ).not.toBeInTheDocument();
+    }
+
+    const priyaRow = screen.getByText("Mgr Priya").closest("tr");
+    expect(priyaRow).not.toBeNull();
+    if (priyaRow) {
+      expect(
+        within(priyaRow).getByRole("button", { name: "Google not linked" }),
+      ).toBeDisabled();
+    }
+
     const arjunRow = screen.getByText("Student Arjun").closest("tr");
     expect(arjunRow).not.toBeNull();
     if (!arjunRow) return;
@@ -290,6 +324,9 @@ describe("ManagePeoplePage", () => {
               "/api/v1/persons/bbbb2222-2222-2222-2222-222222222222/google",
         ),
       ).toBe(true);
+      expect(
+        within(arjunRow).getByRole("button", { name: "Google not linked" }),
+      ).toBeDisabled();
     });
 
     fireEvent.click(

@@ -220,7 +220,15 @@ describe("SessionDetailPage", () => {
       ).toBeInTheDocument();
     });
 
-    // Remove second participating group -> leaves 1 group -> remaining remove button disabled
+    // No ACADEMIC / SPECIAL badge in session header; multi-group chips use enlarged text-sm sizing
+    expect(screen.queryByText("ACADEMIC")).not.toBeInTheDocument();
+    expect(screen.queryByText("SPECIAL")).not.toBeInTheDocument();
+    const grp1ChipBefore = screen.getByRole("link", {
+      name: "BTech CS S5",
+    }).parentElement;
+    expect(grp1ChipBefore).toHaveClass("text-sm");
+
+    // Remove second participating group -> leaves 1 group -> remaining remove button disabled & single group emphasized
     const removeGrp2 = screen.getByRole("button", {
       name: "Remove BTech IT S5",
     });
@@ -230,6 +238,15 @@ describe("SessionDetailPage", () => {
     await waitFor(() => {
       expect(screen.queryByText("BTech IT S5")).not.toBeInTheDocument();
     });
+    const grp1ChipAfter = screen.getByRole("link", {
+      name: "BTech CS S5",
+    }).parentElement;
+    expect(grp1ChipAfter).toHaveClass(
+      "border-primary",
+      "bg-surface-tint",
+      "text-base",
+      "font-semibold",
+    );
     const removeLast = screen.getByRole("button", {
       name: "Remove BTech CS S5",
     });

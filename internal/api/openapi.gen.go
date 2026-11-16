@@ -814,6 +814,7 @@ type PersonSummary struct {
 	Email            openapi_types.Email `json:"email"`
 	EmployeeId       *string             `json:"employee_id"`
 	EnrollmentNumber *string             `json:"enrollment_number"`
+	GoogleLinked     bool                `json:"google_linked"`
 	Id               openapi_types.UUID  `json:"id"`
 	Name             string              `json:"name"`
 	Phone            *string             `json:"phone"`

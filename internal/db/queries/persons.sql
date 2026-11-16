@@ -195,6 +195,7 @@ SELECT
     p.email,
     p.phone,
     p.account_status,
+    (p.google_sub IS NOT NULL)::boolean AS google_linked,
     sa.enrollment_number,
     ea.employee_id,
     p.created_at,

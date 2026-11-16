@@ -18,6 +18,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { canStartSession, canViewSessionContent } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import { ParticipatingGroups } from "../components/ParticipatingGroups";
 
 type GroupTypeFilter = "ALL" | SessionGroupType;
 
@@ -396,11 +397,15 @@ function StartSessionDialog({
             />
 
             {selectedGroupDetails.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {selectedGroupDetails.map((grp) => (
                   <span
                     key={grp.id}
-                    className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface-muted px-2 py-1 text-xs font-medium text-ink-strong"
+                    className={
+                      selectedGroupDetails.length === 1
+                        ? "inline-flex items-center gap-1.5 rounded-sm border border-primary bg-surface-tint px-3.5 py-1.5 text-sm font-semibold text-primary-hover"
+                        : "inline-flex items-center gap-1.5 rounded-sm border border-border-hairline bg-surface-muted px-3 py-1 text-sm font-medium text-ink-strong"
+                    }
                   >
                     <span>{grp.label}</span>
                     <button
@@ -412,9 +417,9 @@ function StartSessionDialog({
                         );
                         setSubjectId("");
                       }}
-                      className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:text-status-red-text"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-status-red-text"
                     >
-                      <X className="h-3 w-3" aria-hidden="true" />
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </span>
                 ))}
@@ -515,10 +520,6 @@ export function SessionSummaryList({
 
                   <SessionStatusBadge state={sess.lifecycle_state} />
 
-                  <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
-                    {sess.group_type}
-                  </span>
-
                   {sess.subject_code ? (
                     <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs text-ink-strong">
                       <span className="font-mono font-semibold">
@@ -539,15 +540,13 @@ export function SessionSummaryList({
                   <span className="tabular-nums">
                     Started {formatStartedAt(sess.started_at)}
                   </span>
-                  {sess.groups.map((grp) => (
-                    <span
-                      key={grp.id}
-                      className="rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs text-ink-body"
-                    >
-                      {grp.name}
-                    </span>
-                  ))}
                 </div>
+
+                {sess.groups.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <ParticipatingGroups groups={sess.groups} />
+                  </div>
+                ) : null}
               </div>
 
               {canOpen ? (

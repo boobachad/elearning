@@ -816,6 +816,19 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       expect(screen.getByText("ROS2 Workshop")).toBeInTheDocument();
     });
 
+    // Session summary list omits SPECIAL/ACADEMIC badge and emphasizes single participating group
+    expect(screen.queryByText("SPECIAL")).not.toBeInTheDocument();
+    const roboticsGroupChips = screen.getAllByText("Robotics Club");
+    const sessionGroupChip = roboticsGroupChips.find((el) =>
+      el.parentElement?.classList.contains("border-primary"),
+    );
+    expect(sessionGroupChip?.parentElement).toHaveClass(
+      "border-primary",
+      "bg-surface-tint",
+      "text-sm",
+      "font-semibold",
+    );
+
     const startLink = within(screen.getByRole("main")).getByRole("link", {
       name: "Start session",
     });

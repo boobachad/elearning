@@ -434,10 +434,20 @@ func TestPeopleGovernanceRoleSwitchRevocationAndUniformDashboardHTTP(t *testing.
 		t.Fatalf("expected 401 after active_role removed, got %d", res.status)
 	}
 
+	// ADMIN cannot deactivate their own account.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/persons/"+admin.ID.String()+"/deactivate", nil, &adminCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 when ADMIN self-deactivates, got %d (%s)", res.status, res.body)
+	}
+
 	// ADMIN unlinks Google for mgmt, and deactivates student (revoking student's active session immediately).
 	res = doJSONRequest(t, http.MethodDelete, srv.URL+"/api/v1/persons/"+uuid.UUID(mgmt.Id).String()+"/google", nil, &adminCookies)
 	if res.status != http.StatusOK {
 		t.Fatalf("ADMIN unlink google failed %d: %s", res.status, res.body)
+	}
+	var unlinkedPerson api.PersonSummary
+	if err := json.Unmarshal(res.body, &unlinkedPerson); err != nil || unlinkedPerson.GoogleLinked {
+		t.Fatalf("expected google_linked=false after unlink, got %s (err=%v)", res.body, err)
 	}
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/persons/"+uuid.UUID(student.Id).String()+"/deactivate", nil, &adminCookies)
 	if res.status != http.StatusOK {

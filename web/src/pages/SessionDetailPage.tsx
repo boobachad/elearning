@@ -24,6 +24,7 @@ import { canMutateSessionContent } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { MaterialSectionAccordion } from "../components/MaterialSectionAccordion";
+import { ParticipatingGroups } from "../components/ParticipatingGroups";
 import { PreflightUploader } from "../components/PreflightUploader";
 import { TextBlockEditor } from "../components/TextBlockEditor";
 
@@ -520,10 +521,6 @@ export function SessionDetailPage() {
                 </span>
               )}
 
-              <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
-                {session.group_type}
-              </span>
-
               {session.subject_code ? (
                 <span className="inline-flex items-center gap-1.5 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs text-ink-strong">
                   <span className="font-mono font-semibold">
@@ -564,58 +561,30 @@ export function SessionDetailPage() {
           ) : null}
         </div>
 
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-              Participating groups
-            </span>
-            {session.groups.map((grp) => {
-              const isLastGroup = session.groups.length <= 1;
-              return (
-                <span
-                  key={grp.id}
-                  className="inline-flex items-center gap-1.5 rounded-xs border border-border-hairline bg-surface px-2.5 py-1 text-xs font-medium text-ink-strong"
-                >
-                  <Link
-                    to={
-                      grp.group_type === "ACADEMIC"
-                        ? `/groups/${grp.slug}`
-                        : `/special-groups/${grp.slug}`
-                    }
-                    className="hover:text-primary hover:underline"
-                  >
-                    {grp.name}
-                  </Link>
-                  {canEdit ? (
-                    <button
-                      type="button"
-                      disabled={isLastGroup || busy}
-                      aria-label={`Remove ${grp.name}`}
-                      title={
-                        isLastGroup
-                          ? "Cannot remove the last participating group"
-                          : `Remove ${grp.name}`
-                      }
-                      onClick={() => {
-                        void handleRemoveGroup(grp.id);
-                      }}
-                      className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:bg-surface-muted hover:text-status-red-text disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <X className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </span>
-              );
-            })}
+        <div className="space-y-2.5">
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            Participating groups
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <ParticipatingGroups
+              groups={session.groups}
+              size="detail"
+              linkable
+              canRemove={canEdit}
+              busy={busy}
+              onRemove={(groupId) => {
+                void handleRemoveGroup(groupId);
+              }}
+            />
 
             {canEdit && !addingGroupOpen ? (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setAddingGroupOpen(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-xs border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
               >
-                <Plus className="h-3 w-3" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Add group</span>
               </button>
             ) : null}

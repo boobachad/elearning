@@ -235,11 +235,16 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 		t.Fatalf("create instructor: %v", err)
 	}
 
+	// Self-deactivation is forbidden even for ADMIN.
+	if _, err := svc.DeactivatePerson(ctx, admin.ID, auth.RoleAdmin, admin.ID); err == nil {
+		t.Fatalf("expected ADMIN self-deactivation to fail 403")
+	}
+
 	// MANAGEMENT cannot deactivate ADMIN or MANAGEMENT or mutate their roles.
-	if _, err := svc.DeactivatePerson(ctx, auth.RoleManagement, admin.ID); err == nil {
+	if _, err := svc.DeactivatePerson(ctx, mgmt.ID, auth.RoleManagement, admin.ID); err == nil {
 		t.Fatalf("expected MANAGEMENT deactivate ADMIN to fail 403")
 	}
-	if _, err := svc.DeactivatePerson(ctx, auth.RoleManagement, mgmt.ID); err == nil {
+	if _, err := svc.DeactivatePerson(ctx, mgmt.ID, auth.RoleManagement, mgmt.ID); err == nil {
 		t.Fatalf("expected MANAGEMENT deactivate MANAGEMENT to fail 403")
 	}
 	if _, err := svc.AddRole(ctx, auth.RoleManagement, instructor.ID, person.AddRoleInput{Role: auth.RoleManagement}); err == nil {
@@ -285,9 +290,13 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 		t.Fatalf("expected session to be immediately revoked when active_role FACULTY removed")
 	}
 
-	// UnlinkGoogle clears google_sub so a different google_sub can bind on next login.
-	if _, err := svc.UnlinkGoogle(ctx, instructor.ID); err != nil {
+	// UnlinkGoogle clears google_sub so a different google_sub can bind on next login, and sets GoogleLinked=false.
+	unlinked, err := svc.UnlinkGoogle(ctx, instructor.ID)
+	if err != nil {
 		t.Fatalf("UnlinkGoogle failed: %v", err)
+	}
+	if unlinked.GoogleLinked {
+		t.Fatalf("expected GoogleLinked=false after UnlinkGoogle")
 	}
 	var googleSub *string
 	if err := pool.QueryRow(ctx, `SELECT google_sub FROM persons WHERE id = $1`, instructor.ID).Scan(&googleSub); err != nil {
@@ -311,7 +320,7 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-login after unlink failed: %v", err)
 	}
-	deactivated, err := svc.DeactivatePerson(ctx, auth.RoleManagement, instructor.ID)
+	deactivated, err := svc.DeactivatePerson(ctx, mgmt.ID, auth.RoleManagement, instructor.ID)
 	if err != nil || deactivated.AccountStatus != "DEACTIVATED" {
 		t.Fatalf("DeactivatePerson failed: %+v err=%v", deactivated, err)
 	}

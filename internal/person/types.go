@@ -81,6 +81,7 @@ type PersonSummary struct {
 	Phone            *string
 	AccountStatus    string
 	Roles            []auth.Role
+	GoogleLinked     bool
 	EnrollmentNumber *string
 	EmployeeID       *string
 	CreatedAt        time.Time

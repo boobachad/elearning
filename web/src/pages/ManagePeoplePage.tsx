@@ -760,10 +760,13 @@ export function ManagePeoplePage() {
             </thead>
             <tbody className="divide-y divide-border-hairline">
               {people.map((person) => {
+                const isSelf = person.id === actor.id;
                 const mutable = canMutatePerson(actorRole, person.roles);
                 const grantable = assignableRolesForActor(actorRole).filter(
                   (role) => !person.roles.includes(role),
                 );
+                const canDeactivateTarget =
+                  person.account_status === "ACTIVE" && !isSelf;
                 return (
                   <tr key={person.id} className="hover:bg-canvas align-top">
                     <td className="px-4 py-3">
@@ -827,16 +830,18 @@ export function ManagePeoplePage() {
                           {showUnlinkGoogle ? (
                             <button
                               type="button"
-                              disabled={mutating}
+                              disabled={mutating || !person.google_linked}
                               onClick={() => {
                                 void handleUnlinkGoogle(person);
                               }}
-                              className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+                              className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:cursor-not-allowed disabled:border-border-hairline disabled:bg-surface-muted disabled:text-ink-muted"
                             >
-                              Unlink Google
+                              {person.google_linked
+                                ? "Unlink Google"
+                                : "Google not linked"}
                             </button>
                           ) : null}
-                          {person.account_status === "ACTIVE" ? (
+                          {canDeactivateTarget ? (
                             <button
                               type="button"
                               disabled={mutating}
