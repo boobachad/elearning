@@ -271,7 +271,7 @@ func buildContentSecurityPolicy(s3Endpoint string, s3UseSSL bool) string {
 	if origin := storage.BuildS3Origin(s3Endpoint, s3UseSSL); origin != "" {
 		connectSrc += " " + origin
 	}
-	return "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self'; img-src 'self' data: https:; connect-src " + connectSrc + "; frame-src https://accounts.google.com/gsi/; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+	return "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; worker-src 'self'; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self'; img-src 'self' data: blob: https:; connect-src " + connectSrc + "; frame-src 'self' blob: https://accounts.google.com/gsi/; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
 }
 
 func securityHeadersMiddleware(cspHeader string) func(http.Handler) http.Handler {
@@ -355,8 +355,12 @@ func newSPAHandler(webFS fs.FS, logger *slog.Logger) http.HandlerFunc {
 		}
 
 		cleanPath := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if cleanPath != "" && cleanPath != "." {
+		// Serve index.html directly so /index.html returns 200 with no-cache instead of FileServerFS's 301 redirect.
+		if cleanPath != "" && cleanPath != "." && cleanPath != "index.html" {
 			if info, statErr := fs.Stat(distFS, cleanPath); statErr == nil && info.Mode().IsRegular() {
+				if strings.HasPrefix(cleanPath, "assets/") || strings.HasPrefix(cleanPath, "fonts/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -368,6 +372,7 @@ func newSPAHandler(webFS fs.FS, logger *slog.Logger) http.HandlerFunc {
 			writeJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Frontend entrypoint unavailable")
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {

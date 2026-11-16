@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -96,8 +97,8 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 	t.Parallel()
 	router := newTestRouter(t)
 
-	// SPA root and deep-link fallback serve index.html with CSP and security headers.
-	for _, path := range []string{"/", "/groups/cs-2026-abc12345"} {
+	// SPA root, deep-link fallback, and direct /index.html serve index.html with CSP, no-cache, and security headers.
+	for _, path := range []string{"/", "/groups/cs-2026-abc12345", "/index.html"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -108,12 +109,45 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
 			t.Fatalf("%s: expected text/html, got %q", path, ct)
 		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("%s: expected Cache-Control no-cache, got %q", path, cc)
+		}
 		if !bytes.Contains(rec.Body.Bytes(), []byte("<title>elearning</title>")) {
 			t.Fatalf("%s: expected embedded index.html body", path)
 		}
 		csp := rec.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "font-src 'self'") {
+		directives := make(map[string]string)
+		for _, part := range strings.Split(csp, ";") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			name, value, _ := strings.Cut(trimmed, " ")
+			directives[name] = value
+		}
+		if directives["default-src"] != "'self'" {
+			t.Fatalf("%s: expected default-src 'self' in CSP, got %q", path, csp)
+		}
+		if directives["font-src"] != "'self'" {
 			t.Fatalf("%s: expected strict font-src 'self' in CSP, got %q", path, csp)
+		}
+		if directives["worker-src"] != "'self'" {
+			t.Fatalf("%s: expected worker-src 'self' in CSP, got %q", path, csp)
+		}
+		if directives["img-src"] != "'self' data: blob: https:" {
+			t.Fatalf("%s: expected img-src 'self' data: blob: https: in CSP, got %q", path, csp)
+		}
+		if directives["frame-src"] != "'self' blob: https://accounts.google.com/gsi/" {
+			t.Fatalf("%s: expected frame-src 'self' blob: https://accounts.google.com/gsi/ in CSP, got %q", path, csp)
+		}
+		if directives["object-src"] != "'none'" || directives["frame-ancestors"] != "'none'" || directives["base-uri"] != "'self'" {
+			t.Fatalf("%s: expected strict object-src/frame-ancestors/base-uri in CSP, got %q", path, csp)
+		}
+		if strings.Contains(directives["script-src"], "unsafe-inline") || strings.Contains(directives["script-src"], "*") {
+			t.Fatalf("%s: script-src must not contain unsafe-inline or wildcard, got %q", path, directives["script-src"])
+		}
+		if strings.Contains(directives["frame-src"], "unsafe-inline") || strings.Contains(directives["frame-src"], "*") {
+			t.Fatalf("%s: frame-src must not contain unsafe-inline or wildcard, got %q", path, directives["frame-src"])
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("%s: missing nosniff header", path)
@@ -138,7 +172,7 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 		t.Fatalf("expected HSTS header on HTTPS request")
 	}
 
-	// Self-hosted Public Sans WOFF2 asset is served with font/woff2 MIME type.
+	// Self-hosted Public Sans WOFF2 asset is served with font/woff2 MIME type and immutable Cache-Control.
 	fontReq := httptest.NewRequest(http.MethodGet, "/fonts/public-sans-latin-400-normal.woff2", nil)
 	fontRec := httptest.NewRecorder()
 	router.ServeHTTP(fontRec, fontReq)
@@ -148,8 +182,30 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 	if ct := fontRec.Header().Get("Content-Type"); !strings.Contains(ct, "font/woff2") {
 		t.Fatalf("expected font/woff2 Content-Type, got %q", ct)
 	}
+	if cc := fontRec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("expected immutable Cache-Control for font asset, got %q", cc)
+	}
 	if fontRec.Body.Len() < 1000 {
 		t.Fatalf("expected non-empty WOFF2 font payload, got %d bytes", fontRec.Body.Len())
+	}
+
+	// Built Vite assets under /assets/* are served with immutable Cache-Control.
+	assetEntries, readDirErr := fs.ReadDir(web.DistFS, "dist/assets")
+	if readDirErr == nil {
+		for _, entry := range assetEntries {
+			if entry.IsDir() {
+				continue
+			}
+			assetReq := httptest.NewRequest(http.MethodGet, "/assets/"+entry.Name(), nil)
+			assetRec := httptest.NewRecorder()
+			router.ServeHTTP(assetRec, assetReq)
+			if assetRec.Code != http.StatusOK {
+				t.Fatalf("/assets/%s: expected 200, got %d", entry.Name(), assetRec.Code)
+			}
+			if cc := assetRec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+				t.Fatalf("/assets/%s: expected immutable Cache-Control, got %q", entry.Name(), cc)
+			}
+		}
 	}
 
 	// Unknown /api/* route returns 404 JSON ErrorResponse rather than SPA HTML.
