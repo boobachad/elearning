@@ -82,6 +82,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("HomePage launchpad and Phase 1 navigation", () => {
@@ -850,6 +851,236 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
     expect(groupTypeSelect).toHaveValue("SPECIAL");
     await waitFor(() => {
       expect(within(dialog).getByText("Robotics Club")).toBeInTheDocument();
+    });
+  });
+
+  it("renders 8/4 launchpad cohort counts, <24h ENDED editable priority card for owner only, and isolated LiveElapsedTimer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const baseNow = new Date("2026-12-06T10:00:00Z");
+    vi.setSystemTime(baseNow);
+
+    const faculty = makePerson({
+      id: "fac-own",
+      name: "Prof. Own",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+      academic_group_count: 3,
+      special_group_count: 2,
+    });
+
+    const ownLive = makeSession({
+      id: "sess-live-1",
+      slug: "live-timer-session",
+      title: "Live Timer Session",
+      instructor_id: "fac-own",
+      instructor_name: "Prof. Own",
+      lifecycle_state: "LIVE",
+      started_at: "2026-12-06T09:58:59Z",
+    });
+
+    const ownEditableEnded = makeSession({
+      id: "sess-ended-own",
+      slug: "own-editable-ended",
+      title: "Own Editable Session",
+      instructor_id: "fac-own",
+      instructor_name: "Prof. Own",
+      lifecycle_state: "ENDED",
+      started_at: "2026-12-06T07:00:00Z",
+      ended_at: "2026-12-06T08:00:00Z",
+      editable_until: "2026-12-07T08:00:00Z",
+    });
+
+    const peerEditableEnded = makeSession({
+      id: "sess-ended-peer",
+      slug: "peer-editable-ended",
+      title: "Peer Secret Ended Session",
+      instructor_id: "fac-other",
+      instructor_name: "Prof. Other",
+      lifecycle_state: "ENDED",
+      started_at: "2026-12-06T06:00:00Z",
+      ended_at: "2026-12-06T07:00:00Z",
+      editable_until: "2026-12-07T07:00:00Z",
+    });
+
+    let sessionsFetchCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        sessionsFetchCount += 1;
+        if (url.searchParams.get("lifecycle_state") === "LIVE") {
+          return jsonResponse({ items: [ownLive] });
+        }
+        return jsonResponse({
+          items: [ownLive, ownEditableEnded, peerEditableEnded],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("region", { name: "Cohort summary" }),
+      ).toBeInTheDocument();
+    });
+
+    const summary = screen.getByRole("region", { name: "Cohort summary" });
+    expect(within(summary).getByText("3")).toBeInTheDocument();
+    expect(within(summary).getByText("2")).toBeInTheDocument();
+
+    // Isolated LiveElapsedTimer advances every second without re-fetching sessions
+    const liveSection = screen.getByRole("region", { name: "Live now" });
+    expect(within(liveSection).getByText("00:01:01")).toBeInTheDocument();
+    const fetchesBeforeTick = sessionsFetchCount;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(within(liveSection).getByText("00:01:03")).toBeInTheDocument();
+    expect(sessionsFetchCount).toBe(fetchesBeforeTick);
+
+    // Editable <24h ENDED priority card surfaces ONLY owner's editable session
+    const editableSection = screen.getByRole("region", {
+      name: "Editable window",
+    });
+    expect(
+      within(editableSection).getByRole("link", {
+        name: "Own Editable Session",
+      }),
+    ).toHaveAttribute("href", "/sessions/own-editable-ended");
+    expect(
+      within(editableSection).queryByText("Peer Secret Ended Session"),
+    ).not.toBeInTheDocument();
+
+    // Recent sessions timeline enforces No Peeping on peer session
+    const recentSection = screen.getByRole("region", {
+      name: "Recent sessions",
+    });
+    expect(
+      within(recentSection).getByText("Peer Secret Ended Session"),
+    ).toBeInTheDocument();
+    expect(
+      within(recentSection).queryByRole("link", {
+        name: "Peer Secret Ended Session",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides editable priority card for STUDENT, prefetches session detail on hover/focus, and caps pills at <= 4 per row", async () => {
+    const student = makePerson({
+      id: "stu-1",
+      name: "Neha Verma",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-2026-001",
+      employee_id: null,
+    });
+
+    const manyGroupSession = makeSession({
+      id: "sess-many",
+      slug: "multi-group-ended",
+      title: "Multi Group Ended Session",
+      lifecycle_state: "ENDED",
+      instructor_id: "fac-1",
+      started_at: "not-a-valid-date",
+      ended_at: "2026-12-06T08:00:00Z",
+      editable_until: "2026-12-07T08:00:00Z",
+      groups: [
+        {
+          id: "g1",
+          anchor_id: "AG-1",
+          slug: "g-1",
+          name: "CSE A",
+          group_type: "ACADEMIC",
+        },
+        {
+          id: "g2",
+          anchor_id: "AG-2",
+          slug: "g-2",
+          name: "CSE B",
+          group_type: "ACADEMIC",
+        },
+        {
+          id: "g3",
+          anchor_id: "AG-3",
+          slug: "g-3",
+          name: "ECE A",
+          group_type: "ACADEMIC",
+        },
+        {
+          id: "g4",
+          anchor_id: "AG-4",
+          slug: "g-4",
+          name: "MECH A",
+          group_type: "ACADEMIC",
+        },
+      ],
+    });
+
+    const prefetchedSlugs: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        if (url.searchParams.get("lifecycle_state") === "LIVE") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ items: [manyGroupSession] });
+      }
+      if (url.pathname === "/api/v1/sessions/multi-group-ended") {
+        prefetchedSlugs.push("multi-group-ended");
+        return jsonResponse({
+          ...manyGroupSession,
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const sessionLink = await screen.findByRole("link", {
+      name: "Multi Group Ended Session",
+    });
+
+    // STUDENT must never see instructor editable priority section
+    expect(
+      screen.queryByRole("region", { name: "Editable window" }),
+    ).not.toBeInTheDocument();
+
+    // Invalid started_at degrades gracefully to "—"
+    const recentSection = screen.getByRole("region", {
+      name: "Recent sessions",
+    });
+    expect(within(recentSection).getAllByText("—").length).toBeGreaterThan(0);
+
+    // Group chips capped at 3 (+ 1 subject pill <= 4 pills per row) with +1 more indicator
+    expect(within(recentSection).getByText("CSE A")).toBeInTheDocument();
+    expect(within(recentSection).getByText("CSE B")).toBeInTheDocument();
+    expect(within(recentSection).getByText("ECE A")).toBeInTheDocument();
+    expect(within(recentSection).queryByText("MECH A")).not.toBeInTheDocument();
+    expect(within(recentSection).getByText("+1 more")).toBeInTheDocument();
+
+    // Hover/focus prefetches session detail
+    fireEvent.pointerEnter(sessionLink);
+    await waitFor(() => {
+      expect(prefetchedSlugs).toContain("multi-group-ended");
     });
   });
 });

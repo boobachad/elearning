@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, Plus, Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
@@ -15,10 +15,16 @@ import {
   toApiRequestError,
 } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { canStartSession, canViewSessionContent } from "../auth/roles";
+import { canStartSession, type canViewSessionContent } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
-import { ParticipatingGroups } from "../components/ParticipatingGroups";
+import {
+  formatStartedAt,
+  SessionStatusBadge,
+  SessionTimeline,
+} from "../components/SessionTimeline";
+
+export { formatStartedAt, SessionStatusBadge };
 
 type GroupTypeFilter = "ALL" | SessionGroupType;
 
@@ -42,53 +48,6 @@ function modalDialogRef(dialog: HTMLDialogElement | null) {
       }
     }
   };
-}
-
-/** Formats an ISO timestamp for session timeline cards. */
-export function formatStartedAt(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-/** Semantic status badge for LIVE, ENDED, and LOCKED teaching sessions. */
-export function SessionStatusBadge({
-  state,
-}: {
-  state: TeachingSessionSummary["lifecycle_state"];
-}) {
-  if (state === "LIVE") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
-        <span
-          className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
-          aria-hidden="true"
-        />
-        <span>LIVE</span>
-      </span>
-    );
-  }
-  if (state === "ENDED") {
-    return (
-      <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
-        ENDED
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
-      <Lock className="h-3 w-3" aria-hidden="true" />
-      <span>LOCKED</span>
-    </span>
-  );
 }
 
 function StartSessionDialog({
@@ -476,6 +435,7 @@ function StartSessionDialog({
 }
 
 /** Shared session summary list enforcing No Peeping on peer instructor sessions. */
+/** Shared session summary list rendering date-badged timeline rows with No Peeping enforcement. */
 export function SessionSummaryList({
   sessions,
   viewerRole,
@@ -487,83 +447,15 @@ export function SessionSummaryList({
   viewerId: string;
   emptyMessage: string;
 }) {
-  if (sessions.length === 0) {
-    return <p className="p-6 text-sm text-ink-muted">{emptyMessage}</p>;
-  }
-
   return (
-    <ul className="divide-y divide-border-hairline border-t border-border-hairline">
-      {sessions.map((sess) => {
-        const canOpen = canViewSessionContent(
-          viewerRole,
-          sess.instructor_id,
-          viewerId,
-        );
-
-        return (
-          <li key={sess.id} className="p-4 hover:bg-canvas">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  {canOpen ? (
-                    <Link
-                      to={`/sessions/${sess.slug}`}
-                      className="text-base font-semibold text-primary hover:underline"
-                    >
-                      {sess.title}
-                    </Link>
-                  ) : (
-                    <span className="text-base font-semibold text-ink-strong">
-                      {sess.title}
-                    </span>
-                  )}
-
-                  <SessionStatusBadge state={sess.lifecycle_state} />
-
-                  {sess.subject_code ? (
-                    <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs text-ink-strong">
-                      <span className="font-mono font-semibold">
-                        {sess.subject_code}
-                      </span>
-                      {sess.subject_name ? (
-                        <span className="text-ink-muted">
-                          {sess.subject_name}
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                  <span>Instructor: {sess.instructor_name}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    Started {formatStartedAt(sess.started_at)}
-                  </span>
-                </div>
-
-                {sess.groups.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <ParticipatingGroups groups={sess.groups} />
-                  </div>
-                ) : null}
-              </div>
-
-              {canOpen ? (
-                <Link
-                  to={`/sessions/${sess.slug}`}
-                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
-                >
-                  Open session
-                </Link>
-              ) : (
-                <span className="text-xs text-ink-muted">Metadata only</span>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <SessionTimeline
+      sessions={sessions}
+      viewerRole={viewerRole}
+      viewerId={viewerId}
+      emptyMessage={emptyMessage}
+      showOpenButton={true}
+      datePrefix="Started"
+    />
   );
 }
 
@@ -758,20 +650,34 @@ export function SessionsPage() {
         />
       ) : null}
 
-      <section className="rounded-md border border-border-hairline bg-surface">
+      <section aria-label="Teaching sessions list">
         {sessionsQuery.isPending ? (
-          <div className="space-y-3 p-5" aria-busy="true">
-            <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
-            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse" />
-            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse" />
+          <div
+            className="space-y-3 rounded-md border border-border-hairline bg-surface p-5"
+            aria-busy="true"
+          >
+            <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
           </div>
         ) : person ? (
-          <SessionSummaryList
-            sessions={sessions}
-            viewerRole={person.active_role}
-            viewerId={person.id}
-            emptyMessage="No teaching sessions match your current filters."
-          />
+          sessions.length === 0 ? (
+            <div className="rounded-md border border-border-hairline bg-surface">
+              <SessionSummaryList
+                sessions={sessions}
+                viewerRole={person.active_role}
+                viewerId={person.id}
+                emptyMessage="No teaching sessions match your current filters."
+              />
+            </div>
+          ) : (
+            <SessionSummaryList
+              sessions={sessions}
+              viewerRole={person.active_role}
+              viewerId={person.id}
+              emptyMessage="No teaching sessions match your current filters."
+            />
+          )
         ) : null}
       </section>
 

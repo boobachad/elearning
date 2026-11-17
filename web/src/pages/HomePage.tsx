@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { ArrowRight } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   apiClient,
@@ -12,17 +13,95 @@ import {
   canInspectAllSessions,
   canManageAcademic,
   canManagePeople,
+  canMutateSessionContent,
   canReadAuditLogs,
   canViewSessionContent,
   canViewSubjects,
 } from "../auth/roles";
+import { DelayedSkeleton } from "../components/DelayedSkeleton";
 import { ParticipatingGroups } from "../components/ParticipatingGroups";
-import { formatStartedAt, SessionStatusBadge } from "./SessionsPage";
+import {
+  formatStartedAt,
+  prefetchSessionDetail,
+  SessionTimeline,
+} from "../components/SessionTimeline";
+import { prefetchRouteIntent } from "../lib/prefetch";
+
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 interface QuickLink {
   to: string;
   label: string;
   description: string;
+}
+
+function formatElapsedDuration(startedAt: string, nowMs: number): string {
+  const startMs = new Date(startedAt).getTime();
+  if (Number.isNaN(startMs)) {
+    return "—";
+  }
+  const totalSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, "0");
+  const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(
+    2,
+    "0",
+  );
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${hours}:${minutes}:${seconds}`;
+}
+
+/** Isolated 1-second timer leaf so LIVE duration ticks never re-render HomePage. */
+function LiveElapsedTimer({ startedAt }: { startedAt: string }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <span className="mono-id inline-flex items-center gap-1 rounded-xs border border-status-green-border/40 bg-status-green-soft px-2 py-0.5 text-xs font-medium text-status-green-text tabular-nums">
+      <Clock className="h-3 w-3" aria-hidden="true" />
+      <span>{formatElapsedDuration(startedAt, nowMs)}</span>
+    </span>
+  );
+}
+
+function isEditableEndedSession(
+  session: TeachingSessionSummary,
+  person: CurrentPersonResponse,
+  nowMs: number,
+): boolean {
+  if (session.lifecycle_state !== "ENDED") {
+    return false;
+  }
+  if (
+    !canMutateSessionContent(
+      person.active_role,
+      session.instructor_id,
+      person.id,
+      session.lifecycle_state,
+    )
+  ) {
+    return false;
+  }
+  if (session.editable_until) {
+    const deadlineMs = new Date(session.editable_until).getTime();
+    return !Number.isNaN(deadlineMs) && deadlineMs > nowMs;
+  }
+  if (session.ended_at) {
+    const endedMs = new Date(session.ended_at).getTime();
+    return (
+      !Number.isNaN(endedMs) &&
+      nowMs >= endedMs &&
+      nowMs - endedMs < TWENTY_FOUR_HOURS_MS
+    );
+  }
+  return false;
 }
 
 function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
@@ -130,9 +209,10 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
   return links;
 }
 
-/** Institutional launchpad displaying greeting, active live sessions, recent sessions, and role-scoped routes. */
+/** Asymmetric 8/4 institutional launchpad with live/editable session insets, shared date-badged timeline, and workspace directory. */
 export function HomePage() {
   const { person } = useAuth();
+  const queryClient = useQueryClient();
 
   const liveSessionsQuery = useQuery({
     queryKey: ["home", "live-sessions", person?.id, person?.active_role],
@@ -175,7 +255,12 @@ export function HomePage() {
   }
 
   const liveSessions = liveSessionsQuery.data ?? [];
-  const recentSessions = (recentSessionsQuery.data ?? []).slice(0, 5);
+  const allSessions = recentSessionsQuery.data ?? [];
+  const recentSessions = allSessions.slice(0, 5);
+  const nowMs = Date.now();
+  const editableEndedSessions = allSessions.filter((session) =>
+    isEditableEndedSession(session, person, nowMs),
+  );
   const canViewSessionsRoute = person.active_role !== "STUDENT";
   const quickLinks = buildWorkspaceLinks(person);
 
@@ -193,215 +278,297 @@ export function HomePage() {
 
         <Link
           to={`/persons/${person.id}`}
-          className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          onPointerEnter={() =>
+            prefetchRouteIntent(queryClient, `/persons/${person.id}`, person)
+          }
+          onFocus={() =>
+            prefetchRouteIntent(queryClient, `/persons/${person.id}`, person)
+          }
+          className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <span>View profile</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </header>
 
-      {liveSessions.length > 0 ? (
-        <section
-          aria-labelledby="live-now-heading"
-          className="overflow-hidden rounded-md border border-status-green-border bg-surface"
-        >
-          <div className="flex items-center gap-2 border-b border-status-green-border/40 bg-status-green-soft px-4 py-2.5">
-            <span
-              className="h-2.5 w-2.5 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-            <h2
-              id="live-now-heading"
-              className="text-sm font-semibold text-status-green-text"
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="space-y-6 lg:col-span-8">
+          {liveSessions.length > 0 ? (
+            <section
+              aria-labelledby="live-now-heading"
+              className="overflow-hidden rounded-md border border-status-green-border bg-surface"
             >
-              Live now
-            </h2>
-          </div>
-
-          <ul className="divide-y divide-border-hairline">
-            {liveSessions.map((session) => {
-              const canOpen = canViewSessionContent(
-                person.active_role,
-                session.instructor_id,
-                person.id,
-              );
-              return (
-                <li
-                  key={session.id}
-                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+              <div className="flex items-center gap-2 border-b border-status-green-border/40 bg-status-green-soft px-4 py-2.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <h2
+                  id="live-now-heading"
+                  className="text-sm font-semibold text-status-green-text"
                 >
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-semibold text-ink-strong">
-                        {session.title}
-                      </span>
-                      {session.subject_code ? (
-                        <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs text-ink-strong">
-                          <span className="font-mono font-semibold">
-                            {session.subject_code}
+                  Live now
+                </h2>
+              </div>
+
+              <ul className="divide-y divide-border-hairline">
+                {liveSessions.map((session) => {
+                  const canOpen = canViewSessionContent(
+                    person.active_role,
+                    session.instructor_id,
+                    person.id,
+                  );
+                  const visibleGroups =
+                    session.groups.length > 3
+                      ? session.groups.slice(0, 3)
+                      : session.groups;
+                  const hiddenCount =
+                    session.groups.length - visibleGroups.length;
+                  const handlePrefetch = () => {
+                    if (canOpen) {
+                      prefetchSessionDetail(queryClient, session.slug);
+                    }
+                  };
+
+                  return (
+                    <li
+                      key={session.id}
+                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-semibold text-ink-strong">
+                            {session.title}
                           </span>
-                          {session.subject_name ? (
-                            <span className="text-ink-muted">
-                              {session.subject_name}
+                          {session.subject_code ? (
+                            <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs text-ink-strong">
+                              <span className="mono-id font-semibold">
+                                {session.subject_code}
+                              </span>
+                              {session.subject_name ? (
+                                <span className="text-ink-muted">
+                                  {session.subject_name}
+                                </span>
+                              ) : null}
                             </span>
                           ) : null}
-                        </span>
-                      ) : null}
-                    </div>
+                          <LiveElapsedTimer startedAt={session.started_at} />
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                      <span>Instructor: {session.instructor_name}</span>
-                    </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                          <span>Instructor: {session.instructor_name}</span>
+                        </div>
 
-                    {session.groups.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        <ParticipatingGroups groups={session.groups} />
+                        {visibleGroups.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <ParticipatingGroups groups={visibleGroups} />
+                            {hiddenCount > 0 ? (
+                              <span className="text-xs font-medium text-ink-muted tabular-nums">
+                                +{hiddenCount} more
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </div>
 
-                  {canOpen ? (
-                    <Link
-                      to={`/sessions/${session.slug}`}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                    >
-                      <span>Open session</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </Link>
-                  ) : (
-                    <span className="text-xs font-medium text-ink-muted">
-                      Metadata only
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
-
-      {recentSessions.length > 0 ? (
-        <section
-          aria-labelledby="recent-sessions-heading"
-          className="space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2
-              id="recent-sessions-heading"
-              className="text-lg font-semibold text-ink-strong"
-            >
-              Recent sessions
-            </h2>
-            {canViewSessionsRoute ? (
-              <Link
-                to="/sessions"
-                className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                <span>View all sessions</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            ) : null}
-          </div>
-
-          <ul className="overflow-hidden rounded-md border border-border-hairline bg-surface divide-y divide-border-hairline">
-            {recentSessions.map((session) => {
-              const canOpen = canViewSessionContent(
-                person.active_role,
-                session.instructor_id,
-                person.id,
-              );
-              return (
-                <li
-                  key={session.id}
-                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 hover:bg-canvas"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
                       {canOpen ? (
                         <Link
                           to={`/sessions/${session.slug}`}
-                          className="text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          onPointerEnter={handlePrefetch}
+                          onFocus={handlePrefetch}
+                          className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                         >
-                          {session.title}
+                          <span>Open session</span>
+                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
                         </Link>
                       ) : (
-                        <span className="text-sm font-semibold text-ink-strong">
-                          {session.title}
+                        <span className="text-xs font-medium text-ink-muted">
+                          Metadata only
                         </span>
                       )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
 
-                      <SessionStatusBadge state={session.lifecycle_state} />
+          {editableEndedSessions.length > 0 ? (
+            <section
+              aria-labelledby="editable-window-heading"
+              className="overflow-hidden rounded-md border border-status-amber-border bg-surface"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-status-amber-border/40 bg-status-amber-soft px-4 py-2.5">
+                <h2
+                  id="editable-window-heading"
+                  className="text-sm font-semibold text-status-amber-text"
+                >
+                  Editable window
+                </h2>
+                <span className="text-xs font-medium text-status-amber-text tabular-nums">
+                  &lt; 24h edit window
+                </span>
+              </div>
 
-                      {session.subject_code ? (
-                        <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs text-ink-strong">
-                          <span className="font-mono font-semibold">
-                            {session.subject_code}
-                          </span>
-                          {session.subject_name ? (
-                            <span className="text-ink-muted">
-                              {session.subject_name}
+              <ul className="divide-y divide-border-hairline">
+                {editableEndedSessions.map((session) => {
+                  const handlePrefetch = () => {
+                    prefetchSessionDetail(queryClient, session.slug);
+                  };
+                  return (
+                    <li
+                      key={session.id}
+                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/sessions/${session.slug}`}
+                            onPointerEnter={handlePrefetch}
+                            onFocus={handlePrefetch}
+                            className="text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          >
+                            {session.title}
+                          </Link>
+                          {session.subject_code ? (
+                            <span className="mono-id rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs font-semibold text-ink-strong">
+                              {session.subject_code}
                             </span>
                           ) : null}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                      <span>Instructor: {session.instructor_name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">
-                        {formatStartedAt(session.started_at)}
-                      </span>
-                    </div>
-
-                    {session.groups.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        <ParticipatingGroups groups={session.groups} />
+                        </div>
+                        <p className="text-xs text-ink-muted tabular-nums">
+                          {session.editable_until
+                            ? `Editable until ${formatStartedAt(session.editable_until)}`
+                            : `Ended ${formatStartedAt(session.ended_at ?? "")}`}
+                        </p>
                       </div>
-                    ) : null}
-                  </div>
 
-                  {!canOpen ? (
-                    <span className="text-xs text-ink-muted">
-                      Metadata only
-                    </span>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
+                      <Link
+                        to={`/sessions/${session.slug}`}
+                        onPointerEnter={handlePrefetch}
+                        onFocus={handlePrefetch}
+                        className="btn-tactile inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <span>Continue editing</span>
+                        <ArrowRight
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
 
-      <section aria-labelledby="workspace-links-heading" className="space-y-3">
-        <h2
-          id="workspace-links-heading"
-          className="text-lg font-semibold text-ink-strong"
-        >
-          Workspace
-        </h2>
-
-        <div className="overflow-hidden rounded-md border border-border-hairline bg-surface divide-y divide-border-hairline">
-          {quickLinks.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-surface-muted transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          {recentSessionsQuery.isPending && allSessions.length === 0 ? (
+            <DelayedSkeleton label="Loading recent sessions" />
+          ) : recentSessions.length > 0 ? (
+            <section
+              aria-labelledby="recent-sessions-heading"
+              className="space-y-3"
             >
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-sm font-semibold text-primary">
-                  {item.label}
-                </p>
-                <p className="text-sm text-ink-muted">{item.description}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2
+                  id="recent-sessions-heading"
+                  className="text-lg font-semibold text-ink-strong"
+                >
+                  Recent sessions
+                </h2>
+                {canViewSessionsRoute ? (
+                  <Link
+                    to="/sessions"
+                    onPointerEnter={() =>
+                      prefetchRouteIntent(queryClient, "/sessions", person)
+                    }
+                    onFocus={() =>
+                      prefetchRouteIntent(queryClient, "/sessions", person)
+                    }
+                    className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    <span>View all sessions</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                ) : null}
               </div>
-              <ArrowRight
-                className="h-4 w-4 shrink-0 text-ink-muted"
-                aria-hidden="true"
+
+              <SessionTimeline
+                sessions={recentSessions}
+                viewerRole={person.active_role}
+                viewerId={person.id}
+                emptyMessage=""
               />
-            </Link>
-          ))}
+            </section>
+          ) : null}
         </div>
-      </section>
+
+        <aside className="space-y-6 lg:col-span-4">
+          <section
+            aria-label="Cohort summary"
+            className="space-y-3 rounded-md border border-border-hairline bg-canvas-well p-4"
+          >
+            <p className="eyebrow-label">Memberships</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-sm bg-surface p-3">
+                <p className="text-xs font-medium text-ink-muted">
+                  Academic groups
+                </p>
+                <p className="mt-1 text-xl font-semibold text-ink-strong tabular-nums">
+                  {person.academic_group_count}
+                </p>
+              </div>
+              <div className="rounded-sm bg-surface p-3">
+                <p className="text-xs font-medium text-ink-muted">
+                  Special groups
+                </p>
+                <p className="mt-1 text-xl font-semibold text-ink-strong tabular-nums">
+                  {person.special_group_count}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section
+            aria-labelledby="workspace-links-heading"
+            className="space-y-3"
+          >
+            <h2
+              id="workspace-links-heading"
+              className="text-lg font-semibold text-ink-strong"
+            >
+              Workspace
+            </h2>
+
+            <div className="overflow-hidden rounded-md border border-border-hairline bg-surface divide-y divide-border-hairline">
+              {quickLinks.map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  onPointerEnter={() =>
+                    prefetchRouteIntent(queryClient, item.to, person)
+                  }
+                  onFocus={() =>
+                    prefetchRouteIntent(queryClient, item.to, person)
+                  }
+                  className="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors duration-150 hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-sm font-semibold text-primary">
+                      {item.label}
+                    </p>
+                    <p className="text-xs text-ink-muted">{item.description}</p>
+                  </div>
+                  <ArrowRight
+                    className="h-4 w-4 shrink-0 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                </Link>
+              ))}
+            </div>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }
