@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -52,6 +53,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  try {
+    window.localStorage?.clear();
+  } catch {
+    // Ignore storage unavailability in restricted test environments.
+  }
 });
 
 describe("App shell, routing, role switching, and password settings", () => {
@@ -827,7 +834,7 @@ describe("App shell, routing, role switching, and password settings", () => {
     const sidebar = screen.getByRole("complementary", {
       name: "Primary navigation",
     });
-    expect(sidebar).toHaveClass("w-16");
+    expect(sidebar).toHaveClass("w-15");
     expect(
       screen.getByRole("link", { name: /^Start session$/i }),
     ).toHaveAttribute("href", "/sessions?start=1");
@@ -836,35 +843,35 @@ describe("App shell, routing, role switching, and password settings", () => {
       "/sessions",
     );
 
-    // Manual toggle expands the collapsed 64px rail
+    // Manual toggle expands the collapsed 60px rail
     fireEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
-    expect(sidebar).toHaveClass("w-58");
+    expect(sidebar).toHaveClass("w-56");
 
-    // Navigate to /sessions expands sidebar by default
+    // Navigate to /sessions keeps explicit expanded preference
     fireEvent.click(screen.getByRole("link", { name: "My Sessions" }));
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { name: "Teaching sessions" }),
       ).toBeInTheDocument();
     });
-    expect(sidebar).toHaveClass("w-58");
+    expect(sidebar).toHaveClass("w-56");
 
     // Switch role to ADMIN -> Sidebar shows "Sessions" without "Start session" CTA
     fireEvent.click(screen.getByRole("button", { name: /Switch role/i }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "ADMIN" }));
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
-        "href",
-        "/sessions",
-      );
+      expect(
+        within(sidebar).getByRole("link", { name: "Sessions" }),
+      ).toHaveAttribute("href", "/sessions");
     });
     expect(
       screen.queryByRole("link", { name: /^Start session$/i }),
     ).not.toBeInTheDocument();
 
     unmount();
+    window.localStorage?.clear();
 
-    // /groups/:slug/subjects/:code also defaults to collapsed 64px rail
+    // /groups/:slug/subjects/:code also defaults to collapsed 60px rail when no localStorage preference exists
     render(
       <MemoryRouter initialEntries={["/groups/btech-cs-s5/subjects/CS301"]}>
         <AppShell />
@@ -878,7 +885,7 @@ describe("App shell, routing, role switching, and password settings", () => {
     });
     expect(
       screen.getByRole("complementary", { name: "Primary navigation" }),
-    ).toHaveClass("w-16");
+    ).toHaveClass("w-15");
   });
 
   it("renders GroupDetailPage and GroupSubjectPage live teaching sessions with No Peeping and Start session flow", async () => {
@@ -1222,5 +1229,304 @@ describe("Design v2 SSOT, self-hosted fonts, and @theme token parity", () => {
     expect(themeColors.primary).toBe("#164e87");
     expect(themeColors["rail-surface"]).toBe("#efede7");
     expect(themeColors.canvas).toBe("#f7f6f2");
+  });
+});
+
+describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe breadcrumbs", () => {
+  it("opens Cmd+K CommandPalette, enforces role-scoped ?q= queries and No Peeping, and navigates via Enter", async () => {
+    const guest = makeCurrentPerson({
+      id: "guest-1",
+      name: "Dr. Guest",
+      roles: ["GUEST_INSTRUCTOR", "FACULTY"],
+      active_role: "GUEST_INSTRUCTOR",
+    });
+
+    const requestedUrls: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      requestedUrls.push(`${url.pathname}${url.search}`);
+
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(guest);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        const q = url.searchParams.get("q");
+        if (q === "Algo") {
+          return jsonResponse({
+            items: [
+              {
+                id: "sess-own",
+                anchor_id: "TS-1",
+                slug: "algo-own",
+                title: "Algo Own Session",
+                group_type: "ACADEMIC",
+                subject_id: "sub-1",
+                subject_code: "CS301",
+                subject_name: "Algorithms",
+                instructor_id: "guest-1",
+                instructor_name: "Dr. Guest",
+                lifecycle_state: "LIVE",
+                started_at: "2026-12-05T08:00:00Z",
+                created_at: "2026-12-05T08:00:00Z",
+                updated_at: "2026-12-05T08:00:00Z",
+                groups: [],
+              },
+              {
+                id: "sess-peer",
+                anchor_id: "TS-2",
+                slug: "algo-peer",
+                title: "Algo Peer Secret",
+                group_type: "ACADEMIC",
+                subject_id: "sub-1",
+                subject_code: "CS301",
+                subject_name: "Algorithms",
+                instructor_id: "fac-other",
+                instructor_name: "Prof. Peer",
+                lifecycle_state: "ENDED",
+                started_at: "2026-12-04T08:00:00Z",
+                created_at: "2026-12-04T08:00:00Z",
+                updated_at: "2026-12-04T08:00:00Z",
+                groups: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/special-groups") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/people") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/sessions/algo-own") {
+        return jsonResponse({
+          id: "sess-own",
+          anchor_id: "TS-1",
+          slug: "algo-own",
+          title: "Algo Own Session",
+          group_type: "ACADEMIC",
+          subject_id: "sub-1",
+          subject_code: "CS301",
+          subject_name: "Algorithms",
+          instructor_id: "guest-1",
+          instructor_name: "Dr. Guest",
+          lifecycle_state: "LIVE",
+          started_at: "2026-12-05T08:00:00Z",
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+          groups: [],
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: `Welcome, ${guest.name}` }),
+      ).toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Primary navigation",
+    });
+    expect(sidebar).toHaveClass("bg-rail-surface");
+    expect(sidebar).toHaveClass("w-56");
+
+    // Open Command Palette via Cmd+K
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Command palette",
+    });
+    const searchInput = within(dialog).getByRole("combobox", {
+      name: "Search workspace",
+    });
+    fireEvent.change(searchInput, { target: { value: "Algo" } });
+
+    await waitFor(() => {
+      expect(within(dialog).getByText("Algo Own Session")).toBeInTheDocument();
+    });
+    // No Peeping: peer instructor session is omitted from GUEST_INSTRUCTOR palette
+    expect(
+      within(dialog).queryByText("Algo Peer Secret"),
+    ).not.toBeInTheDocument();
+    // GUEST_INSTRUCTOR cannot view /subjects so /api/v1/subjects must not be queried
+    expect(
+      requestedUrls.some((entry) => entry.startsWith("/api/v1/subjects")),
+    ).toBe(false);
+
+    // Select first matching session result via Enter
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Algo Own Session" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("supports [ rail toggle persistence, chord navigation, editable input guard, and role-safe STUDENT breadcrumbs", async () => {
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear() {
+        store.clear();
+      },
+      getItem(key) {
+        return store.get(key) ?? null;
+      },
+      key(index) {
+        return Array.from(store.keys())[index] ?? null;
+      },
+      removeItem(key) {
+        store.delete(key);
+      },
+      setItem(key, value) {
+        store.set(key, value);
+      },
+    };
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(memoryStorage);
+
+    const student = makeCurrentPerson({
+      id: "stu-1",
+      name: "Student Maya",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-1",
+      employee_id: null,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/people") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/sessions/intro-cs") {
+        return jsonResponse({
+          id: "sess-1",
+          anchor_id: "TS-9",
+          slug: "intro-cs",
+          title: "Intro CS",
+          group_type: "ACADEMIC",
+          subject_id: "sub-1",
+          subject_code: "CS101",
+          subject_name: "Intro",
+          instructor_id: "fac-1",
+          instructor_name: "Prof. Rao",
+          lifecycle_state: "LIVE",
+          started_at: "2026-12-05T08:00:00Z",
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+          groups: [],
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions/intro-cs"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Intro CS" }),
+      ).toBeInTheDocument();
+    });
+
+    // Role-safe breadcrumb for STUDENT omits /sessions link
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(
+      within(breadcrumb).queryByRole("link", { name: "Sessions" }),
+    ).not.toBeInTheDocument();
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Primary navigation",
+    });
+    expect(sidebar).toHaveClass("w-15");
+
+    // '[' toggles rail open and persists to window.localStorage
+    fireEvent.keyDown(document, { key: "[" });
+    expect(sidebar).toHaveClass("w-56");
+    expect(window.localStorage.getItem("newelearn_sidebar_collapsed")).toBe(
+      "false",
+    );
+
+    // Chord G S navigates STUDENT to /subjects and keeps persisted expanded rail
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "s" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Subjects" }),
+      ).toBeInTheDocument();
+    });
+    expect(sidebar).toHaveClass("w-56");
+
+    // Editable input guard: '[' or 'g' 'p' typed inside search input must NOT toggle rail or navigate
+    const filterInput = screen.getByRole("searchbox");
+    filterInput.focus();
+    fireEvent.keyDown(filterInput, { key: "[" });
+    expect(sidebar).toHaveClass("w-56");
+    fireEvent.keyDown(filterInput, { key: "g" });
+    fireEvent.keyDown(filterInput, { key: "p" });
+    expect(
+      screen.getByRole("heading", { name: "Subjects" }),
+    ).toBeInTheDocument();
+
+    // Outside input, G P navigates to /people
+    filterInput.blur();
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "p" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "People" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("delays DelayedSkeleton for 150ms before rendering", async () => {
+    vi.useFakeTimers();
+    const { DelayedSkeleton } = await import("./components/DelayedSkeleton");
+
+    render(<DelayedSkeleton />);
+    expect(screen.queryByLabelText("Loading workspace")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(149);
+    });
+    expect(screen.queryByLabelText("Loading workspace")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(2);
+    });
+    expect(screen.getByLabelText("Loading workspace")).toBeInTheDocument();
   });
 });

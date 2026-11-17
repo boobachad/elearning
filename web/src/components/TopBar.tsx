@@ -3,6 +3,7 @@ import {
   ChevronRight,
   LogOut,
   Menu,
+  Search,
   Settings,
   UserCircle,
 } from "lucide-react";
@@ -15,11 +16,14 @@ import {
   type Role,
 } from "../api/client";
 
-interface TopBarProps {
+export interface TopBarProps {
   person: CurrentPersonResponse;
   onOpenMobileNav: () => void;
+  onOpenCommandPalette?: () => void;
   onSwitchRole: (role: Role) => Promise<unknown>;
   onLogout: () => Promise<void>;
+  roleMenuOpenExternal?: boolean;
+  onRoleMenuOpenChange?: (open: boolean) => void;
 }
 
 interface Crumb {
@@ -27,7 +31,11 @@ interface Crumb {
   to?: string;
 }
 
-function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
+function buildBreadcrumbs(
+  pathname: string,
+  personId: string,
+  activeRole: Role,
+): Crumb[] {
   if (pathname === "/") {
     return [{ label: "Home" }];
   }
@@ -69,6 +77,9 @@ function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
     return [{ label: "Home", to: "/" }, { label: "Sessions" }];
   }
   if (pathname.startsWith("/sessions/")) {
+    if (activeRole === "STUDENT") {
+      return [{ label: "Home", to: "/" }, { label: "Session" }];
+    }
     return [
       { label: "Home", to: "/" },
       { label: "Sessions", to: "/sessions" },
@@ -104,24 +115,41 @@ function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
   return [{ label: "Home", to: "/" }];
 }
 
-/** Sticky 56px USWDS top header bar with breadcrumbs, active role, role switcher, and user menu. */
+/** Sticky 56px warm-paper top header bar with breadcrumbs, Cmd+K Command Palette trigger, role switcher, and user menu. */
 export function TopBar({
   person,
   onOpenMobileNav,
+  onOpenCommandPalette,
   onSwitchRole,
   onLogout,
+  roleMenuOpenExternal,
+  onRoleMenuOpenChange,
 }: TopBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [roleMenuOpenInternal, setRoleMenuOpenInternal] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const roleMenuOpen = roleMenuOpenExternal ?? roleMenuOpenInternal;
+  const setRoleMenuOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(roleMenuOpen) : next;
+    if (onRoleMenuOpenChange) {
+      onRoleMenuOpenChange(resolved);
+    } else {
+      setRoleMenuOpenInternal(resolved);
+    }
+  };
+
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const crumbs = buildBreadcrumbs(location.pathname, person.id);
+  const crumbs = buildBreadcrumbs(
+    location.pathname,
+    person.id,
+    person.active_role,
+  );
   const canSwitchRoles = person.roles.length > 1;
 
   useEffect(() => {
@@ -135,7 +163,11 @@ export function TopBar({
         target &&
         !roleMenuRef.current.contains(target)
       ) {
-        setRoleMenuOpen(false);
+        if (onRoleMenuOpenChange) {
+          onRoleMenuOpenChange(false);
+        } else {
+          setRoleMenuOpenInternal(false);
+        }
       }
       if (
         userMenuRef.current &&
@@ -147,7 +179,11 @@ export function TopBar({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setRoleMenuOpen(false);
+        if (onRoleMenuOpenChange) {
+          onRoleMenuOpenChange(false);
+        } else {
+          setRoleMenuOpenInternal(false);
+        }
         setUserMenuOpen(false);
       }
     };
@@ -157,7 +193,7 @@ export function TopBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [roleMenuOpen, userMenuOpen]);
+  }, [onRoleMenuOpenChange, roleMenuOpen, userMenuOpen]);
 
   const handleSelectRole = async (nextRole: Role) => {
     setRoleMenuOpen(false);
@@ -196,13 +232,13 @@ export function TopBar({
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-hairline bg-surface px-4 md:px-6">
+    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-hairline bg-canvas/90 backdrop-blur-xs px-4 md:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-border-hairline bg-surface text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-border-hairline bg-surface text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
         >
           <Menu className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -242,6 +278,23 @@ export function TopBar({
         </nav>
       </div>
 
+      {onOpenCommandPalette ? (
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          aria-label="Open command palette"
+          className="hidden h-9 w-full max-w-sm items-center justify-between gap-3 rounded-pill border border-border-hairline bg-surface px-3.5 text-sm text-ink-muted shadow-control transition-colors duration-150 hover:border-border-control hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:inline-flex"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Jump or search...</span>
+          </span>
+          <kbd className="mono-id shrink-0 rounded-xs border border-border-hairline bg-canvas-well px-1.5 py-0.5 text-xs font-medium text-ink-muted">
+            ⌘K
+          </kbd>
+        </button>
+      ) : null}
+
       <div className="flex shrink-0 items-center gap-2.5">
         <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-muted px-2 py-1 text-xs font-medium text-ink-strong">
           {person.active_role}
@@ -258,7 +311,7 @@ export function TopBar({
                 setUserMenuOpen(false);
                 setRoleMenuOpen((prev) => !prev);
               }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               <span>Switch role</span>
               <ChevronDown
@@ -286,7 +339,7 @@ export function TopBar({
                       }}
                       className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors duration-150 ${
                         selected
-                          ? "bg-primary-soft font-semibold text-rail-navy"
+                          ? "bg-primary-soft font-semibold text-primary"
                           : "text-ink-body hover:bg-surface-muted"
                       }`}
                     >
@@ -313,7 +366,7 @@ export function TopBar({
               setRoleMenuOpen(false);
               setUserMenuOpen((prev) => !prev);
             }}
-            className="inline-flex h-9 items-center gap-2 rounded-sm border border-border-hairline bg-surface px-2.5 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="btn-tactile inline-flex h-9 items-center gap-2 rounded-sm border border-border-hairline bg-surface px-2.5 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <UserCircle className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             <span className="hidden max-w-36 truncate sm:inline">

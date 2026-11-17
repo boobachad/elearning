@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, useEffect, useState } from "react";
+import {
+  lazy,
+  StrictMode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -8,6 +16,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
@@ -16,24 +25,96 @@ import {
   canReadAuditLogs,
   canViewSubjects,
 } from "./auth/roles";
+import { DelayedSkeleton } from "./components/DelayedSkeleton";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import "./index.css";
-import { AuditLogsPage } from "./pages/AuditLogsPage";
-import { GroupDetailPage } from "./pages/GroupDetailPage";
-import { GroupSubjectPage } from "./pages/GroupSubjectPage";
-import { GroupsPage } from "./pages/GroupsPage";
-import { HomePage } from "./pages/HomePage";
-import { ImportsPage } from "./pages/ImportsPage";
+import {
+  prefetchRouteChunk,
+  routeLoaders,
+  startViewTransitionIfSupported,
+} from "./lib/prefetch";
 import { LoginPage } from "./pages/LoginPage";
-import { ManagePeoplePage } from "./pages/ManagePeoplePage";
-import { PeopleDirectoryPage } from "./pages/PeopleDirectoryPage";
-import { PersonDashboardPage } from "./pages/PersonDashboardPage";
-import { SessionDetailPage } from "./pages/SessionDetailPage";
-import { SessionsPage } from "./pages/SessionsPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { SpecialGroupsPage } from "./pages/SpecialGroupsPage";
-import { SubjectsPage } from "./pages/SubjectsPage";
+
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({
+    default: m.CommandPalette,
+  })),
+);
+
+const AuditLogsPage = lazy(routeLoaders.auditLogs);
+const GroupDetailPage = lazy(routeLoaders.groupDetail);
+const GroupSubjectPage = lazy(routeLoaders.groupSubject);
+const GroupsPage = lazy(routeLoaders.groups);
+const HomePage = lazy(routeLoaders.home);
+const ImportsPage = lazy(routeLoaders.imports);
+const ManagePeoplePage = lazy(routeLoaders.managePeople);
+const PeopleDirectoryPage = lazy(routeLoaders.people);
+const PersonDashboardPage = lazy(routeLoaders.personDashboard);
+const SessionDetailPage = lazy(routeLoaders.sessionDetail);
+const SessionsPage = lazy(routeLoaders.sessions);
+const SettingsPage = lazy(routeLoaders.settings);
+const SpecialGroupsPage = lazy(routeLoaders.specialGroups);
+const SubjectsPage = lazy(routeLoaders.subjects);
+
+const SIDEBAR_STORAGE_KEY = "newelearn_sidebar_collapsed";
+
+function readStoredSidebarCollapsed(): boolean | null {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (raw === "true") {
+      return true;
+    }
+    if (raw === "false") {
+      return false;
+    }
+    return null;
+  } catch {
+    // Ignore storage access failures in restricted browser/test contexts.
+    return null;
+  }
+}
+
+function writeStoredSidebarCollapsed(collapsed: boolean): void {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      SIDEBAR_STORAGE_KEY,
+      collapsed ? "true" : "false",
+    );
+  } catch {
+    // Ignore storage access failures in restricted browser/test contexts.
+  }
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  const candidates = [
+    target instanceof HTMLElement ? target : null,
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  ];
+  for (const el of candidates) {
+    if (!el) {
+      continue;
+    }
+    if (
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement ||
+      el.isContentEditable
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function LoadingScreen() {
   return (
@@ -43,9 +124,9 @@ function LoadingScreen() {
       aria-label="Loading workspace"
     >
       <div className="w-full max-w-md space-y-3 rounded-md border border-border-hairline bg-surface p-6">
-        <div className="h-5 w-32 rounded-xs bg-surface-muted animate-pulse" />
-        <div className="h-4 w-full rounded-xs bg-surface-muted animate-pulse" />
-        <div className="h-4 w-2/3 rounded-xs bg-surface-muted animate-pulse" />
+        <div className="h-5 w-32 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+        <div className="h-4 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+        <div className="h-4 w-2/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
       </div>
     </section>
   );
@@ -53,6 +134,14 @@ function LoadingScreen() {
 
 function RequireAuth() {
   const { isLoading, isAuthenticated } = useAuth();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (isLoading || isAuthenticated) {
+      prefetchRouteChunk(location.pathname);
+    }
+  }, [isAuthenticated, isLoading, location.pathname]);
+
   if (isLoading) {
     return <LoadingScreen />;
   }
@@ -104,13 +193,125 @@ function isDenseWorkspaceRoute(pathname: string): boolean {
 function AuthenticatedLayout() {
   const { person, switchRole, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const denseRoute = isDenseWorkspaceRoute(location.pathname);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => denseRoute);
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    const stored = readStoredSidebarCollapsed();
+    return stored !== null ? stored : denseRoute;
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+
+  const chordPendingRef = useRef(false);
+  const chordTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setSidebarCollapsed(isDenseWorkspaceRoute(location.pathname));
+    if (readStoredSidebarCollapsed() === null) {
+      setSidebarCollapsed(isDenseWorkspaceRoute(location.pathname));
+    }
   }, [location.pathname]);
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      writeStoredSidebarCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!person) {
+      return;
+    }
+
+    const clearChord = () => {
+      chordPendingRef.current = false;
+      if (chordTimerRef.current !== null) {
+        window.clearTimeout(chordTimerRef.current);
+        chordTimerRef.current = null;
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        clearChord();
+        setRoleMenuOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      if (commandPaletteOpen || isEditableElement(event.target)) {
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        clearChord();
+        return;
+      }
+
+      if (event.key === "[" && !event.shiftKey) {
+        event.preventDefault();
+        clearChord();
+        handleToggleSidebar();
+        return;
+      }
+
+      if (event.shiftKey && event.key.toLowerCase() === "r") {
+        if (person.roles.length > 1) {
+          event.preventDefault();
+          clearChord();
+          setRoleMenuOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (event.shiftKey) {
+        clearChord();
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (chordPendingRef.current) {
+        clearChord();
+        let targetRoute: string | null = null;
+        if (key === "h") {
+          targetRoute = "/";
+        } else if (key === "g") {
+          targetRoute = "/groups";
+        } else if (key === "s") {
+          targetRoute =
+            person.active_role === "STUDENT" ? "/subjects" : "/sessions";
+        } else if (key === "p") {
+          targetRoute = "/people";
+        }
+        if (targetRoute) {
+          event.preventDefault();
+          const destination = targetRoute;
+          startViewTransitionIfSupported(() => {
+            navigate(destination);
+          });
+        }
+        return;
+      }
+
+      if (key === "g") {
+        chordPendingRef.current = true;
+        chordTimerRef.current = window.setTimeout(() => {
+          chordPendingRef.current = false;
+          chordTimerRef.current = null;
+        }, 1000);
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      clearChord();
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [commandPaletteOpen, handleToggleSidebar, navigate, person]);
 
   if (!person) {
     return <Navigate to="/login" replace />;
@@ -121,25 +322,43 @@ function AuthenticatedLayout() {
       <Sidebar
         person={person}
         collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        onToggleCollapse={handleToggleSidebar}
         mobileOpen={mobileNavOpen}
+        onOpenMobile={() => setMobileNavOpen(true)}
         onCloseMobile={() => setMobileNavOpen(false)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
       <div className="min-w-0 flex-1 flex flex-col">
         <TopBar
           person={person}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onSwitchRole={switchRole}
           onLogout={logout}
+          roleMenuOpenExternal={roleMenuOpen}
+          onRoleMenuOpenChange={setRoleMenuOpen}
         />
 
-        <main className="flex-1 p-4 md:p-6">
+        <main className="flex-1 p-4 pb-20 md:p-6">
           <div className="mx-auto w-full max-w-7xl">
-            <Outlet />
+            <Suspense fallback={<DelayedSkeleton />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>
+
+      {commandPaletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            person={person}
+            onSwitchRole={switchRole}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

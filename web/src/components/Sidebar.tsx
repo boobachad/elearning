@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
   CalendarClock,
@@ -5,10 +6,12 @@ import {
   FolderKanban,
   GraduationCap,
   Home,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   ScrollText,
+  Search,
   Settings,
   User,
   UserCog,
@@ -25,13 +28,16 @@ import {
   canReadAuditLogs,
   canViewSubjects,
 } from "../auth/roles";
+import { prefetchRouteIntent } from "../lib/prefetch";
 
-interface SidebarProps {
+export interface SidebarProps {
   person: CurrentPersonResponse;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
+  onOpenMobile?: () => void;
   onCloseMobile: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 interface NavItem {
@@ -112,40 +118,69 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
 function NavList({
   items,
   collapsed,
+  person,
   onNavigate,
 }: {
   items: NavItem[];
   collapsed: boolean;
+  person: CurrentPersonResponse;
   onNavigate?: () => void;
 }) {
+  const queryClient = useQueryClient();
+
   return (
     <nav aria-label="Workspace" className="flex-1 space-y-1 p-2">
       {items.map((item) => {
         const Icon = item.icon;
+        const triggerPrefetch = () => {
+          prefetchRouteIntent(queryClient, item.to, person);
+        };
         return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            title={collapsed ? item.label : undefined}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              [
-                "flex items-center gap-3 rounded-sm px-3 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface",
-                collapsed ? "justify-center px-2" : "",
-                isActive
-                  ? "bg-primary text-surface"
-                  : "text-primary-soft hover:bg-rail-navy-hover hover:text-surface",
-              ].join(" ")
-            }
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
+          <div key={item.to} className="group relative">
+            <NavLink
+              to={item.to}
+              end={item.end}
+              title={collapsed ? item.label : undefined}
+              onPointerEnter={triggerPrefetch}
+              onFocus={triggerPrefetch}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                [
+                  "flex items-center gap-3 rounded-sm border px-2.5 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  collapsed ? "justify-center px-2" : "",
+                  isActive
+                    ? "border-border-hairline bg-surface text-ink-strong shadow-control"
+                    : "border-transparent text-ink-muted hover:bg-rail-hover hover:text-ink-strong",
+                ].join(" ")
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive
+                        ? "text-primary"
+                        : "text-ink-muted group-hover:text-ink-strong"
+                    }`}
+                    aria-hidden={true}
+                  />
+                  {collapsed ? (
+                    <span className="sr-only">{item.label}</span>
+                  ) : (
+                    <span className="truncate">{item.label}</span>
+                  )}
+                </>
+              )}
+            </NavLink>
             {collapsed ? (
-              <span className="sr-only">{item.label}</span>
-            ) : (
-              <span className="truncate">{item.label}</span>
-            )}
-          </NavLink>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-full top-1/2 z-30 ml-2 -translate-y-1/2 whitespace-nowrap rounded-sm border border-border-hairline bg-surface px-2.5 py-1 text-xs font-medium text-ink-strong opacity-0 shadow-popover transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                {item.label}
+              </span>
+            ) : null}
+          </div>
         );
       })}
     </nav>
@@ -178,16 +213,32 @@ function getPrimaryCta(
   return null;
 }
 
-/** Persistent USWDS institutional navigation rail with collapsible icon mode and mobile drawer. */
+function getMobilePrimaryDestination(
+  role: CurrentPersonResponse["active_role"],
+): { to: string; label: string; icon: NavItem["icon"] } {
+  if (role === "FACULTY" || role === "GUEST_INSTRUCTOR") {
+    return { to: "/sessions", label: "Sessions", icon: CalendarClock };
+  }
+  if (role === "STUDENT") {
+    return { to: "/groups", label: "Cohort", icon: GraduationCap };
+  }
+  return { to: "/groups", label: "Groups", icon: GraduationCap };
+}
+
+/** Unified warm stone institutional navigation rail with explicit '[' toggle, collapsed tooltips, and mobile quick-bar. */
 export function Sidebar({
   person,
   collapsed,
   onToggleCollapse,
   mobileOpen,
+  onOpenMobile,
   onCloseMobile,
+  onOpenCommandPalette,
 }: SidebarProps) {
   const navItems = buildNavItems(person);
   const primaryCta = getPrimaryCta(person.active_role);
+  const mobilePrimary = getMobilePrimaryDestination(person.active_role);
+  const MobilePrimaryIcon = mobilePrimary.icon;
 
   const mobileDialogRef = useCallback(
     (dialog: HTMLDialogElement | null) => {
@@ -225,17 +276,17 @@ export function Sidebar({
     <>
       <aside
         aria-label="Primary navigation"
-        className={`hidden md:flex shrink-0 flex-col bg-rail-navy text-surface border-r border-border-hairline transition-[width] duration-150 ${
-          collapsed ? "w-16" : "w-58"
+        className={`hidden md:flex shrink-0 flex-col bg-rail-surface text-ink-body border-r border-border-hairline transition-[width] duration-150 ${
+          collapsed ? "w-15" : "w-56"
         }`}
       >
         <div
-          className={`flex h-14 items-center border-b border-rail-navy-hover px-3 ${
+          className={`flex h-14 items-center border-b border-border-hairline px-3 ${
             collapsed ? "justify-center" : "justify-between"
           }`}
         >
           {collapsed ? null : (
-            <span className="px-1 text-base font-semibold tracking-tight text-surface">
+            <span className="px-1 text-base font-semibold tracking-tight text-ink-strong">
               elearning
             </span>
           )}
@@ -244,8 +295,10 @@ export function Sidebar({
             onClick={onToggleCollapse}
             aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
             aria-expanded={!collapsed}
-            title={collapsed ? "Expand navigation" : "Collapse navigation"}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-primary-soft hover:bg-rail-navy-hover hover:text-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface"
+            title={
+              collapsed ? "Expand navigation ([)" : "Collapse navigation ([)"
+            }
+            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-rail-hover hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             {collapsed ? (
               <PanelLeftOpen className="h-4 w-4" aria-hidden={true} />
@@ -260,7 +313,7 @@ export function Sidebar({
             <Link
               to={primaryCta.to}
               title={collapsed ? primaryCta.title : undefined}
-              className={`flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface ${
+              className={`btn-tactile flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                 collapsed ? "justify-center px-2" : ""
               }`}
             >
@@ -274,8 +327,66 @@ export function Sidebar({
           </div>
         ) : null}
 
-        <NavList items={navItems} collapsed={collapsed} />
+        <NavList items={navItems} collapsed={collapsed} person={person} />
       </aside>
+
+      <nav
+        aria-label="Mobile quick navigation"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border-hairline bg-surface/95 backdrop-blur-xs md:hidden"
+      >
+        <NavLink
+          to="/"
+          end
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-medium ${
+              isActive ? "text-primary" : "text-ink-muted"
+            }`
+          }
+        >
+          <Home className="h-4 w-4" aria-hidden="true" />
+          <span>Home</span>
+        </NavLink>
+        <NavLink
+          to={mobilePrimary.to}
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-medium ${
+              isActive ? "text-primary" : "text-ink-muted"
+            }`
+          }
+        >
+          <MobilePrimaryIcon className="h-4 w-4" aria-hidden={true} />
+          <span>{mobilePrimary.label}</span>
+        </NavLink>
+        <NavLink
+          to="/people"
+          end
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-medium ${
+              isActive ? "text-primary" : "text-ink-muted"
+            }`
+          }
+        >
+          <Users className="h-4 w-4" aria-hidden="true" />
+          <span>People</span>
+        </NavLink>
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          className="flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-medium text-ink-muted hover:text-ink-strong"
+        >
+          <Search className="h-4 w-4" aria-hidden="true" />
+          <span>Search</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenMobile}
+          className="flex flex-col items-center justify-center gap-0.5 py-2 text-xs font-medium text-ink-muted hover:text-ink-strong"
+        >
+          <Menu className="h-4 w-4" aria-hidden="true" />
+          <span>Menu</span>
+        </button>
+      </nav>
 
       {mobileOpen ? (
         <dialog
@@ -286,18 +397,18 @@ export function Sidebar({
             event.preventDefault();
             onCloseMobile();
           }}
-          className="m-0 h-full max-h-none w-58 max-w-[80vw] bg-rail-navy p-0 text-surface backdrop:bg-ink-strong/40 overscroll-contain md:hidden"
+          className="m-0 h-full max-h-none w-56 max-w-[80vw] rounded-none border-r border-border-hairline bg-rail-surface p-0 text-ink-body backdrop:bg-ink-strong/40 overscroll-contain md:hidden"
         >
           <div className="flex h-full flex-col">
-            <div className="flex h-14 items-center justify-between border-b border-rail-navy-hover px-4">
-              <span className="text-base font-semibold tracking-tight text-surface">
+            <div className="flex h-14 items-center justify-between border-b border-border-hairline px-4">
+              <span className="text-base font-semibold tracking-tight text-ink-strong">
                 elearning
               </span>
               <button
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-primary-soft hover:bg-rail-navy-hover hover:text-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-rail-hover hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <X className="h-4 w-4" aria-hidden={true} />
               </button>
@@ -307,7 +418,7 @@ export function Sidebar({
                 <Link
                   to={primaryCta.to}
                   onClick={onCloseMobile}
-                  className="flex h-10 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-surface"
+                  className="btn-tactile flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden={true} />
                   <span className="truncate">{primaryCta.label}</span>
@@ -318,6 +429,7 @@ export function Sidebar({
             <NavList
               items={navItems}
               collapsed={false}
+              person={person}
               onNavigate={onCloseMobile}
             />
           </div>
