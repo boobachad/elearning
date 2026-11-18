@@ -6,7 +6,7 @@ export type AlertVariant = "info" | "success" | "warning" | "error";
 interface AlertBannerProps {
   variant: AlertVariant;
   title?: string;
-  message: string;
+  message: ReactNode;
   action?: ReactNode;
   className?: string;
 }
@@ -55,7 +55,7 @@ export function AlertBanner({
         </div>
         <div className="min-w-0 flex-1 space-y-2">
           {title ? <p className="text-sm font-semibold">{title}</p> : null}
-          <p className="text-sm leading-snug">{message}</p>
+          <div className="text-sm leading-snug">{message}</div>
           {action ? (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {action}

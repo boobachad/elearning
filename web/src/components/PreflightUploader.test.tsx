@@ -392,4 +392,118 @@ describe("PreflightUploader", () => {
       screen.getByRole("button", { name: /Upload 2 files/i }),
     ).toBeEnabled();
   });
+
+  it("offloads streaming SHA-256 to ES Module Web Worker when Worker is available and terminates on unmount", async () => {
+    let terminated = false;
+    let postedFile: File | null = null;
+
+    class MockWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+
+      postMessage(data: { type: string; requestId: string; file: File }) {
+        postedFile = data.file;
+        queueMicrotask(() => {
+          this.onmessage?.(
+            new MessageEvent("message", {
+              data: {
+                type: "progress",
+                requestId: data.requestId,
+                loadedBytes: 6,
+                totalBytes: 12,
+              },
+            }),
+          );
+          this.onmessage?.(
+            new MessageEvent("message", {
+              data: {
+                type: "result",
+                requestId: data.requestId,
+                sha256Hex: "a".repeat(64),
+              },
+            }),
+          );
+        });
+      }
+
+      terminate() {
+        terminated = true;
+      }
+    }
+
+    vi.stubGlobal("Worker", MockWorker);
+
+    let presignedSha = "";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/files/presign" && req.method === "POST") {
+        const body = JSON.parse(await req.clone().text()) as {
+          sha256_hex: string;
+        };
+        presignedSha = body.sha256_hex;
+        return jsonResponse({
+          file_id: "file-w-1",
+          material_section_id: "sec-1",
+          object_key: "sessions/sess-1/file-w-1/worker.pdf",
+          upload_url: "https://minio.local/upload-w",
+          method: "PUT",
+          expires_at: "2026-12-05T10:00:00Z",
+        });
+      }
+      if (req.url.startsWith("https://minio.local/")) {
+        return new Response(null, { status: 200 });
+      }
+      if (url.pathname === "/api/v1/files/complete" && req.method === "POST") {
+        return jsonResponse({
+          id: "file-w-1",
+          material_section_id: "sec-1",
+          session_id: "sess-1",
+          filename: "worker.pdf",
+          content_type: "application/pdf",
+          size_bytes: 12,
+          sha256_hex: "a".repeat(64),
+          upload_status: "COMPLETE",
+          uploaded_by: "user-1",
+          created_at: "2026-12-05T09:00:00Z",
+          completed_at: "2026-12-05T09:00:01Z",
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const onUploadComplete = vi.fn();
+    const { unmount } = render(
+      <PreflightUploader
+        sessionId="sess-1"
+        mode="section"
+        targetSectionId="sec-1"
+        targetSectionName="Slides"
+        existingFilesInSection={[]}
+        onUploadComplete={onUploadComplete}
+      />,
+    );
+
+    const file = new File(["hello worker"], "worker.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(screen.getByLabelText("Select file(s)"), {
+      target: { files: [file] },
+    });
+
+    const uploadBtn = await screen.findByRole("button", {
+      name: /Upload 1 file/i,
+    });
+    fireEvent.click(uploadBtn);
+
+    await waitFor(() => {
+      expect(onUploadComplete).toHaveBeenCalledTimes(1);
+    });
+    expect(postedFile).toBe(file);
+    expect(presignedSha).toBe("a".repeat(64));
+
+    unmount();
+    expect(terminated).toBe(true);
+    vi.unstubAllGlobals();
+  });
 });

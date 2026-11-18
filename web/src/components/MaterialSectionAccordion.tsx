@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Eye,
   FolderPlus,
   MoveRight,
   Pencil,
@@ -21,6 +22,7 @@ import {
   toApiRequestError,
 } from "../api/client";
 import { AlertBanner } from "./AlertBanner";
+import { FilePreviewDrawer } from "./FilePreviewDrawer";
 import { normalizeMaterialName, PreflightUploader } from "./PreflightUploader";
 
 export interface MaterialSectionAccordionProps {
@@ -96,6 +98,7 @@ export function MaterialSectionAccordion({
   } | null>(null);
   const [deletingSection, setDeletingSection] =
     useState<MaterialSection | null>(null);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -105,6 +108,18 @@ export function MaterialSectionAccordion({
         a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
       ),
     [sections],
+  );
+
+  const allSortedFiles = useMemo(
+    () =>
+      sortedSections.flatMap((section) =>
+        [...section.files].sort((a, b) =>
+          a.filename.localeCompare(b.filename, undefined, {
+            sensitivity: "base",
+          }),
+        ),
+      ),
+    [sortedSections],
   );
 
   const toggleSection = useCallback((sectionId: string) => {
@@ -420,15 +435,11 @@ export function MaterialSectionAccordion({
             return (
               <div
                 key={section.id}
-                className={`rounded-md border border-border-hairline ${
-                  isOpen ? "bg-surface" : "bg-surface-muted"
-                }`}
+                className="overflow-hidden rounded-md border border-border-hairline bg-surface"
               >
                 <div
-                  className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
-                    isOpen
-                      ? "border-b border-border-hairline bg-surface-muted/60"
-                      : ""
+                  className={`flex flex-wrap items-center justify-between gap-3 bg-surface-muted px-4 py-3 ${
+                    isOpen ? "border-b border-border-hairline" : ""
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -549,11 +560,14 @@ export function MaterialSectionAccordion({
                   </form>
                 ) : null}
 
-                {isOpen ? (
-                  <div
-                    id={`section-panel-${section.id}`}
-                    className="divide-y divide-border-hairline"
-                  >
+                <div
+                  id={`section-panel-${section.id}`}
+                  className="accordion-grid"
+                  data-open={isOpen ? "true" : "false"}
+                  aria-hidden={!isOpen}
+                  inert={!isOpen ? true : undefined}
+                >
+                  <div className="divide-y divide-border-hairline">
                     {isAddingFiles ? (
                       <div className="p-4 bg-canvas">
                         <PreflightUploader
@@ -604,11 +618,14 @@ export function MaterialSectionAccordion({
                       </p>
                     ) : (
                       sortedFiles.map((file) => (
-                        <div key={file.id} className="px-4 py-3 space-y-2">
+                        <div
+                          key={file.id}
+                          className="cv-row px-4 py-3 space-y-2"
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-sm font-medium text-ink-strong break-all">
+                                <span className="mono-id text-sm font-medium text-ink-strong break-all">
                                   {file.filename}
                                 </span>
                                 <span className="text-xs tabular-nums text-ink-muted">
@@ -618,7 +635,7 @@ export function MaterialSectionAccordion({
                               <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                                 <span
                                   title={file.sha256_hex}
-                                  className="inline-flex items-center gap-1 rounded-xs border border-status-green-border bg-status-green-soft px-1.5 py-0.5 font-mono text-status-green-text"
+                                  className="mono-id inline-flex items-center gap-1 rounded-xs border border-status-green-border bg-status-green-soft px-1.5 py-0.5 text-status-green-text"
                                 >
                                   <ShieldCheck
                                     className="h-3 w-3"
@@ -635,11 +652,24 @@ export function MaterialSectionAccordion({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => setPreviewFileId(file.id)}
+                                aria-label={`Preview ${file.filename}`}
+                                className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                              >
+                                <Eye
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>Preview</span>
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => {
                                   void handleDownloadFile(file);
                                 }}
                                 aria-label={`Download ${file.filename}`}
-                                className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                                className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
                               >
                                 <Download
                                   className="h-3.5 w-3.5"
@@ -765,12 +795,19 @@ export function MaterialSectionAccordion({
                       ))
                     )}
                   </div>
-                ) : null}
+                </div>
               </div>
             );
           })}
         </div>
       )}
+
+      <FilePreviewDrawer
+        files={allSortedFiles}
+        activeFileId={previewFileId}
+        onSelectFile={setPreviewFileId}
+        onClose={() => setPreviewFileId(null)}
+      />
 
       {canEdit && deletingSection ? (
         <dialog

@@ -1,20 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ChevronDown,
   FolderUp,
+  List,
   Lock,
   Pencil,
   Plus,
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
   ApiRequestError,
   apiClient,
+  type SessionTextBlock,
   type SpecialGroup,
   type TeachingSessionDetail,
   toApiRequestError,
@@ -23,10 +26,17 @@ import { useAuth } from "../auth/AuthProvider";
 import { canMutateSessionContent } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import { CountdownClock } from "../components/CountdownClock";
+import { DelayedSkeleton } from "../components/DelayedSkeleton";
 import { MaterialSectionAccordion } from "../components/MaterialSectionAccordion";
 import { ParticipatingGroups } from "../components/ParticipatingGroups";
 import { PreflightUploader } from "../components/PreflightUploader";
-import { TextBlockEditor } from "../components/TextBlockEditor";
+
+const TextBlockEditor = lazy(() =>
+  import("../components/TextBlockEditor").then((m) => ({
+    default: m.TextBlockEditor,
+  })),
+);
 
 function modalDialogRef(dialog: HTMLDialogElement | null) {
   if (!dialog) {
@@ -67,35 +77,18 @@ function formatTimestamp(iso: string | null | undefined): string {
   });
 }
 
-function formatRemainingCountdown(
-  editableUntil: string | null | undefined,
-  nowMs: number,
-): string {
-  if (!editableUntil) {
-    return "window expired";
+function extractBlockHeading(block: SessionTextBlock, index: number): string {
+  for (const line of block.content.split("\n")) {
+    const trimmed = line.trim();
+    const match = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
   }
-  const targetMs = new Date(editableUntil).getTime();
-  if (Number.isNaN(targetMs)) {
-    return "window expired";
-  }
-  const diffMs = Math.max(0, targetMs - nowMs);
-  if (diffMs === 0) {
-    return "0m remaining";
-  }
-  const totalMinutes = Math.floor(diffMs / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return `${hours}h ${minutes}m remaining`;
-  }
-  const seconds = Math.floor((diffMs % 60_000) / 1000);
-  if (minutes > 0) {
-    return `${minutes}m remaining`;
-  }
-  return `${seconds}s remaining`;
+  return `Note ${index + 1}`;
 }
 
-/** Teaching session timeline workspace with GFM text blocks, flat material sections, and 24h lock enforcement. */
+/** Editorial teaching session workspace with sticky sub-nav, Newsreader reading sheet, lazy GFM editor, and Worker-backed materials. */
 export function SessionDetailPage() {
   const { slug = "" } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -108,9 +101,9 @@ export function SessionDetailPage() {
   const [selectedGroupToAdd, setSelectedGroupToAdd] = useState("");
   const [folderUploaderOpen, setFolderUploaderOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [jumpIndexOpen, setJumpIndexOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const sessionQuery = useQuery({
     queryKey: ["session-detail", slug],
@@ -132,18 +125,6 @@ export function SessionDetailPage() {
   });
 
   const session = sessionQuery.data;
-
-  useEffect(() => {
-    if (session?.lifecycle_state !== "ENDED") {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [session?.lifecycle_state]);
 
   const canEdit = Boolean(
     person &&
@@ -212,6 +193,18 @@ export function SessionDetailPage() {
       .filter((g) => !currentIds.has(g.id))
       .map((g) => ({ value: g.id, label: g.name, hint: g.anchor_id }));
   }, [openAcademicGroupsQuery.data, openSpecialGroupsQuery.data, session]);
+
+  const sortedBlockJumps = useMemo(() => {
+    if (!session || session.text_blocks.length < 3) {
+      return [];
+    }
+    return [...session.text_blocks]
+      .sort((a, b) => a.position - b.position)
+      .map((block, index) => ({
+        id: block.id,
+        title: extractBlockHeading(block, index),
+      }));
+  }, [session]);
 
   const refreshSession = async () => {
     await Promise.all([
@@ -394,9 +387,9 @@ export function SessionDetailPage() {
   if (sessionQuery.isPending) {
     return (
       <div className="space-y-4" aria-busy="true">
-        <div className="h-8 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
-        <div className="h-24 w-full rounded-md bg-surface-muted animate-pulse" />
-        <div className="h-48 w-full rounded-md bg-surface-muted animate-pulse" />
+        <div className="h-8 w-1/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+        <div className="h-24 w-full rounded-md bg-surface-muted animate-pulse motion-reduce:animate-none" />
+        <div className="h-48 w-full rounded-md bg-surface-muted animate-pulse motion-reduce:animate-none" />
       </div>
     );
   }
@@ -434,294 +427,389 @@ export function SessionDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/sessions"
-          className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+          className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Back to Sessions</span>
         </Link>
       </div>
 
-      <header className="space-y-4 border-b border-border-hairline pb-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            {canEdit && editingTitle ? (
-              <form
-                onSubmit={(event) => {
-                  void handleSaveTitle(event);
-                }}
-                className="flex flex-wrap items-center gap-2"
-                noValidate
-              >
-                <label htmlFor="session-title-input" className="sr-only">
-                  Session title
-                </label>
-                <input
-                  id="session-title-input"
-                  type="text"
-                  value={titleDraft}
-                  onChange={(event) => setTitleDraft(event.target.value)}
-                  className="h-10 min-w-64 flex-1 rounded-sm border border-border-control bg-surface px-3 text-base font-semibold text-ink-strong"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
-                >
-                  Save title
-                </button>
+      <nav
+        aria-label="Session sections"
+        className="sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-canvas/95 px-4 py-2.5 backdrop-blur-xs"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <a
+            href="#session-notes"
+            className="inline-flex h-8 items-center rounded-pill border border-border-hairline bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted tabular-nums"
+          >
+            Session notes ({session.text_blocks.length})
+          </a>
+          <a
+            href="#session-materials"
+            className="inline-flex h-8 items-center rounded-pill border border-border-hairline bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted tabular-nums"
+          >
+            Materials ({session.material_sections.length})
+          </a>
+          <a
+            href="#session-groups"
+            className="inline-flex h-8 items-center rounded-pill border border-border-hairline bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted tabular-nums"
+          >
+            Groups ({session.groups.length})
+          </a>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {session.lifecycle_state === "LIVE" ? (
+            <>
+              <CountdownClock mode="elapsed" startedAt={session.started_at} />
+              {canEdit ? (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setEditingTitle(false)}
-                  className="inline-flex h-10 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                  onClick={() => {
+                    void handleEndSession();
+                  }}
+                  className="btn-tactile inline-flex h-8 items-center justify-center rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50"
+                >
+                  End session
+                </button>
+              ) : null}
+            </>
+          ) : session.lifecycle_state === "ENDED" ? (
+            <CountdownClock
+              mode="remaining"
+              variant="compact"
+              editableUntil={session.editable_until}
+            />
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              <span>LOCKED</span>
+            </span>
+          )}
+        </div>
+      </nav>
+
+      <article className="space-y-6 rounded-lg border border-border-hairline bg-surface p-6 md:p-10">
+        <header className="space-y-4 border-b border-border-hairline pb-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-2.5">
+              {canEdit && editingTitle ? (
+                <form
+                  onSubmit={(event) => {
+                    void handleSaveTitle(event);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                  noValidate
+                >
+                  <label htmlFor="session-title-input" className="sr-only">
+                    Session title
+                  </label>
+                  <input
+                    id="session-title-input"
+                    type="text"
+                    value={titleDraft}
+                    onChange={(event) => setTitleDraft(event.target.value)}
+                    className="h-10 min-w-64 flex-1 rounded-sm border border-border-control bg-surface px-3 text-base font-semibold text-ink-strong"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="btn-tactile inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    Save title
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setEditingTitle(false)}
+                    className="btn-tactile inline-flex h-10 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="font-display text-2xl font-medium tracking-tight text-ink-strong md:text-3xl">
+                    {session.title}
+                  </h1>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      aria-label="Edit session title"
+                      onClick={() => {
+                        setTitleDraft(session.title);
+                        setEditingTitle(true);
+                        setActionError(null);
+                      }}
+                      className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Edit title</span>
+                    </button>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                {session.lifecycle_state === "LIVE" ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
+                    <span
+                      className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    <span>LIVE</span>
+                  </span>
+                ) : session.lifecycle_state === "ENDED" ? (
+                  <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
+                    ENDED
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                    <span>LOCKED</span>
+                  </span>
+                )}
+
+                {session.subject_code ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs text-ink-strong">
+                    <span className="mono-id font-semibold">
+                      {session.subject_code}
+                    </span>
+                    {session.subject_name ? (
+                      <span className="text-ink-muted">
+                        {session.subject_name}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+
+                <span className="text-ink-body">
+                  Instructor:{" "}
+                  <strong className="font-medium text-ink-strong">
+                    {session.instructor_name}
+                  </strong>
+                </span>
+
+                <span className="text-xs tabular-nums text-ink-muted">
+                  Started {formatTimestamp(session.started_at)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {sortedBlockJumps.length >= 3 ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                aria-expanded={jumpIndexOpen}
+                onClick={() => setJumpIndexOpen((prev) => !prev)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border-hairline bg-canvas-well px-3 text-xs font-medium text-ink-strong hover:bg-rail-hover"
+              >
+                <List
+                  className="h-3.5 w-3.5 text-ink-muted"
+                  aria-hidden="true"
+                />
+                <span>In this session ({sortedBlockJumps.length})</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-150 ${
+                    jumpIndexOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {jumpIndexOpen ? (
+                <ul className="flex flex-wrap gap-2 rounded-sm bg-canvas-well p-3">
+                  {sortedBlockJumps.map((item) => (
+                    <li key={item.id}>
+                      <a
+                        href={`#block-${item.id}`}
+                        className="inline-flex items-center rounded-xs bg-surface px-2.5 py-1 text-xs font-medium text-primary hover:underline"
+                      >
+                        {item.title}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          <section id="session-groups" className="space-y-2.5">
+            <div className="eyebrow-label">Participating groups</div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ParticipatingGroups
+                groups={session.groups}
+                size="detail"
+                linkable
+                canRemove={canEdit}
+                busy={busy}
+                onRemove={(groupId) => {
+                  void handleRemoveGroup(groupId);
+                }}
+              />
+
+              {canEdit && !addingGroupOpen ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setAddingGroupOpen(true)}
+                  className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Add group</span>
+                </button>
+              ) : null}
+            </div>
+
+            {canEdit && session.groups.length <= 1 ? (
+              <p className="text-xs text-ink-muted">
+                At least one participating group is required on a teaching
+                session.
+              </p>
+            ) : null}
+
+            {canEdit && addingGroupOpen ? (
+              <form
+                onSubmit={(event) => {
+                  void handleAddGroup(event);
+                }}
+                className="flex flex-wrap items-end gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3"
+              >
+                <div className="min-w-64 flex-1">
+                  <Combobox
+                    id="add-participating-group"
+                    label={`Add OPEN ${session.group_type.toLowerCase()} group`}
+                    value={selectedGroupToAdd}
+                    options={addableGroupOptions}
+                    onChange={setSelectedGroupToAdd}
+                    placeholder="Select OPEN group..."
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setAddingGroupOpen(false);
+                    setSelectedGroupToAdd("");
+                  }}
+                  className="btn-tactile inline-flex h-10 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
                 >
                   Cancel
                 </button>
+                <button
+                  type="submit"
+                  disabled={busy || !selectedGroupToAdd}
+                  className="btn-tactile inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50"
+                >
+                  Add group
+                </button>
               </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
-                  {session.title}
-                </h1>
-                {canEdit ? (
+            ) : null}
+          </section>
+
+          {session.lifecycle_state === "ENDED" ? (
+            <AlertBanner
+              variant="warning"
+              message={
+                <CountdownClock
+                  mode="remaining"
+                  variant="banner"
+                  editableUntil={session.editable_until}
+                />
+              }
+              action={
+                canEdit ? (
                   <button
                     type="button"
-                    aria-label="Edit session title"
-                    onClick={() => {
-                      setTitleDraft(session.title);
-                      setEditingTitle(true);
-                      setActionError(null);
-                    }}
-                    className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                    disabled={busy}
+                    onClick={() => setDeleteDialogOpen(true)}
+                    className="btn-tactile inline-flex h-8 items-center gap-1.5 rounded-sm bg-status-red-text px-3 text-xs font-medium text-surface shadow-primary hover:opacity-90 disabled:opacity-50"
                   >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Edit title</span>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Delete session</span>
                   </button>
-                ) : null}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2.5 text-sm">
-              {session.lifecycle_state === "LIVE" ? (
-                <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text">
-                  <span
-                    className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                  <span>LIVE</span>
-                </span>
-              ) : session.lifecycle_state === "ENDED" ? (
-                <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
-                  ENDED
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  <span>LOCKED</span>
-                </span>
-              )}
-
-              {session.subject_code ? (
-                <span className="inline-flex items-center gap-1.5 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs text-ink-strong">
-                  <span className="font-mono font-semibold">
-                    {session.subject_code}
-                  </span>
-                  {session.subject_name ? (
-                    <span className="text-ink-muted">
-                      {session.subject_name}
-                    </span>
-                  ) : null}
-                </span>
-              ) : null}
-
-              <span className="text-ink-body">
-                Instructor:{" "}
-                <strong className="font-medium text-ink-strong">
-                  {session.instructor_name}
-                </strong>
-              </span>
-
-              <span className="text-xs tabular-nums text-ink-muted">
-                Started {formatTimestamp(session.started_at)}
-              </span>
-            </div>
-          </div>
-
-          {canEdit && session.lifecycle_state === "LIVE" ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                void handleEndSession();
-              }}
-              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
-            >
-              End session
-            </button>
-          ) : null}
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-            Participating groups
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <ParticipatingGroups
-              groups={session.groups}
-              size="detail"
-              linkable
-              canRemove={canEdit}
-              busy={busy}
-              onRemove={(groupId) => {
-                void handleRemoveGroup(groupId);
-              }}
+                ) : undefined
+              }
             />
-
-            {canEdit && !addingGroupOpen ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setAddingGroupOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Add group</span>
-              </button>
-            ) : null}
-          </div>
-
-          {canEdit && session.groups.length <= 1 ? (
-            <p className="text-xs text-ink-muted">
-              At least one participating group is required on a teaching
-              session.
-            </p>
           ) : null}
 
-          {canEdit && addingGroupOpen ? (
-            <form
-              onSubmit={(event) => {
-                void handleAddGroup(event);
-              }}
-              className="flex flex-wrap items-end gap-2 rounded-sm border border-border-hairline bg-surface p-3"
-            >
-              <div className="min-w-64 flex-1">
-                <Combobox
-                  id="add-participating-group"
-                  label={`Add OPEN ${session.group_type.toLowerCase()} group`}
-                  value={selectedGroupToAdd}
-                  options={addableGroupOptions}
-                  onChange={setSelectedGroupToAdd}
-                  placeholder="Select OPEN group..."
+          {session.lifecycle_state === "LOCKED" ? (
+            <AlertBanner
+              variant="info"
+              message={`Locked — edits closed on ${lockedTimestamp}.`}
+            />
+          ) : null}
+        </header>
+
+        {actionError ? (
+          <AlertBanner variant="error" message={actionError} />
+        ) : null}
+
+        <Suspense fallback={<DelayedSkeleton label="Loading session notes" />}>
+          <TextBlockEditor
+            sessionSlug={session.slug}
+            blocks={session.text_blocks}
+            canEdit={canEdit}
+            onSessionChanged={refreshSession}
+          />
+        </Suspense>
+
+        <div
+          id="session-materials"
+          className="space-y-4 border-t border-border-hairline pt-6"
+        >
+          {canEdit ? (
+            <div className="space-y-3">
+              {folderUploaderOpen ? (
+                <PreflightUploader
+                  sessionId={session.id}
+                  mode="timeline"
+                  existingSections={session.material_sections.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                  }))}
+                  onUploadComplete={async () => {
+                    setFolderUploaderOpen(false);
+                    await refreshSession();
+                  }}
+                  onCancel={() => setFolderUploaderOpen(false)}
                 />
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setAddingGroupOpen(false);
-                  setSelectedGroupToAdd("");
-                }}
-                className="inline-flex h-10 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !selectedGroupToAdd}
-                className="inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
-              >
-                Add group
-              </button>
-            </form>
-          ) : null}
-        </div>
-
-        {session.lifecycle_state === "ENDED" ? (
-          <AlertBanner
-            variant="warning"
-            message={`Editable until ${formatTimestamp(session.editable_until)} (${formatRemainingCountdown(session.editable_until, nowMs)}).`}
-            action={
-              canEdit ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setDeleteDialogOpen(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-status-red-text px-3 text-xs font-medium text-surface hover:opacity-90 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Delete session</span>
-                </button>
-              ) : undefined
-            }
-          />
-        ) : null}
-
-        {session.lifecycle_state === "LOCKED" ? (
-          <AlertBanner
-            variant="info"
-            message={`Locked — edits closed on ${lockedTimestamp}.`}
-          />
-        ) : null}
-      </header>
-
-      {actionError ? (
-        <AlertBanner variant="error" message={actionError} />
-      ) : null}
-
-      <TextBlockEditor
-        sessionSlug={session.slug}
-        blocks={session.text_blocks}
-        canEdit={canEdit}
-        onSessionChanged={refreshSession}
-      />
-
-      {canEdit ? (
-        <div className="space-y-3">
-          {folderUploaderOpen ? (
-            <PreflightUploader
-              sessionId={session.id}
-              mode="timeline"
-              existingSections={session.material_sections.map((s) => ({
-                id: s.id,
-                name: s.name,
-              }))}
-              onUploadComplete={async () => {
-                setFolderUploaderOpen(false);
-                await refreshSession();
-              }}
-              onCancel={() => setFolderUploaderOpen(false)}
-            />
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-surface p-4">
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-ink-strong">
-                  Upload material folders
-                </p>
-                <p className="text-xs text-ink-muted">
-                  Max 200 MB per file. Folders up to 2 levels. No .zip or
-                  archive files.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFolderUploaderOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
-              >
-                <FolderUp className="h-4 w-4" aria-hidden="true" />
-                <span>+ Upload Folder(s)</span>
-              </button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-canvas-well p-4">
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-ink-strong">
+                      Upload material folders
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      Max 200 MB per file. Folders up to 2 levels. No .zip or
+                      archive files.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFolderUploaderOpen(true)}
+                    className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover"
+                  >
+                    <FolderUp className="h-4 w-4" aria-hidden="true" />
+                    <span>+ Upload Folder(s)</span>
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      ) : null}
+          ) : null}
 
-      <MaterialSectionAccordion
-        sessionId={session.id}
-        sessionSlug={session.slug}
-        sections={session.material_sections}
-        canEdit={canEdit}
-        onSessionChanged={refreshSession}
-      />
+          <MaterialSectionAccordion
+            sessionId={session.id}
+            sessionSlug={session.slug}
+            sections={session.material_sections}
+            canEdit={canEdit}
+            onSessionChanged={refreshSession}
+          />
+        </div>
+      </article>
 
       {canEdit && deleteDialogOpen ? (
         <dialog
@@ -761,7 +849,7 @@ export function SessionDetailPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => setDeleteDialogOpen(false)}
-                className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -771,7 +859,7 @@ export function SessionDetailPage() {
                 onClick={() => {
                   void handleDeleteSession();
                 }}
-                className="inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface shadow-primary hover:opacity-90 disabled:opacity-50"
               >
                 Delete session
               </button>

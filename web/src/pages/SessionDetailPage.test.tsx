@@ -145,6 +145,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // Ignore storage unavailability in restricted test environments.
+  }
 });
 
 describe("SessionDetailPage", () => {
@@ -214,11 +220,14 @@ describe("SessionDetailPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Graph Traversal Lecture" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("heading", { name: "Graph Traversal Lecture" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     // No ACADEMIC / SPECIAL badge in session header; multi-group chips use enlarged text-sm sizing
     expect(screen.queryByText("ACADEMIC")).not.toBeInTheDocument();
@@ -314,9 +323,14 @@ describe("SessionDetailPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(/Locked — edits closed on/i)).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByText(/Locked — edits closed on/i),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     // Download remains available and files are sorted A-Z
     expect(
@@ -444,9 +458,12 @@ describe("SessionDetailPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("BFS Notes")).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText("BFS Notes")).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     // XSS script tag is stripped and prose container uses max-w-[70ch]
     expect(container.querySelector("script")).toBeNull();
@@ -516,16 +533,391 @@ describe("SessionDetailPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          "Instructors cannot view teaching session content authored by another instructor",
-        ),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByText(
+            "Instructors cannot view teaching session content authored by another instructor",
+          ),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     expect(
       screen.getByRole("link", { name: "Back to Sessions" }),
     ).toHaveAttribute("href", "/sessions");
+  });
+
+  it("renders Newsreader reading sheet, 'In this session' jump pill for >=3 blocks, and isolated CountdownClock", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const now = new Date("2026-12-06T10:00:00Z");
+    vi.setSystemTime(now);
+
+    const faculty = makeCurrentPerson();
+    const endedSession = makeSessionDetail({
+      lifecycle_state: "ENDED",
+      ended_at: "2026-12-06T09:00:00Z",
+      editable_until: "2026-12-06T10:00:45Z",
+      text_blocks: [
+        {
+          id: "blk-1",
+          session_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          position: 1,
+          content: "# Graph Basics\n\nIntro",
+          created_at: "2026-12-05T08:05:00Z",
+          updated_at: "2026-12-05T08:05:00Z",
+        },
+        {
+          id: "blk-2",
+          session_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          position: 2,
+          content: "## Shortest Paths\n\nDijkstra",
+          created_at: "2026-12-05T08:06:00Z",
+          updated_at: "2026-12-05T08:06:00Z",
+        },
+        {
+          id: "blk-3",
+          session_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          position: 3,
+          content: "## Minimum Spanning Trees\n\nKruskal",
+          created_at: "2026-12-05T08:07:00Z",
+          updated_at: "2026-12-05T08:07:00Z",
+        },
+      ],
+    });
+
+    let detailFetches = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions/graph-traversal-101") {
+        detailFetches += 1;
+        return jsonResponse(endedSession);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions/graph-traversal-101"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const h1 = await screen.findByRole(
+      "heading",
+      { name: "Graph Traversal Lecture", level: 1 },
+      { timeout: 3000 },
+    );
+    expect(h1).toHaveClass("font-display");
+
+    // Sticky sub-nav links exist
+    expect(
+      screen.getByRole("link", { name: /Session notes \(3\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Materials \(1\)/i }),
+    ).toBeInTheDocument();
+
+    // "In this session" jump pill renders for >=3 blocks
+    const jumpToggle = screen.getByRole("button", {
+      name: /In this session/i,
+    });
+    fireEvent.click(jumpToggle);
+    expect(screen.getByRole("link", { name: "Graph Basics" })).toHaveAttribute(
+      "href",
+      "#block-blk-1",
+    );
+
+    // Isolated CountdownClock ticks without triggering parent fetches
+    const initialCountdown = screen.getAllByText(/4[0-5]s remaining/i)[0];
+    const initialMatch = /(\d+)s remaining/i.exec(
+      initialCountdown.textContent ?? "",
+    );
+    expect(initialMatch).not.toBeNull();
+    const initialSeconds = Number(initialMatch?.[1]);
+    const fetchesBeforeTick = detailFetches;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(
+      screen.getAllByText(new RegExp(`${initialSeconds - 2}s remaining`, "i"))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(detailFetches).toBe(fetchesBeforeTick);
+  });
+
+  it("persists local sessionStorage draft on TextBlockEditor, supports Cmd+E preview, Cmd+S save, and Alt+ArrowDown reorder", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-editor-1",
+    );
+
+    const faculty = makeCurrentPerson();
+    let session = makeSessionDetail();
+    let patchCalls = 0;
+    let reorderedIds: string[] | null = null;
+    let lockMidEdit = true;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (
+        url.pathname === "/api/v1/sessions/graph-traversal-101" &&
+        req.method === "GET"
+      ) {
+        return jsonResponse(session);
+      }
+      if (
+        url.pathname === "/api/v1/sessions/graph-traversal-101/blocks/blk-1" &&
+        req.method === "PATCH"
+      ) {
+        patchCalls += 1;
+        if (lockMidEdit) {
+          return jsonResponse(
+            { code: "SESSION_LOCKED", message: "Session is locked." },
+            409,
+          );
+        }
+        const body = JSON.parse(await req.clone().text()) as {
+          content: string;
+        };
+        session = makeSessionDetail({
+          text_blocks: session.text_blocks.map((b) =>
+            b.id === "blk-1" ? { ...b, content: body.content } : b,
+          ),
+        });
+        return jsonResponse(session.text_blocks[0]);
+      }
+      if (
+        url.pathname ===
+          "/api/v1/sessions/graph-traversal-101/blocks/reorder" &&
+        req.method === "PUT"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as {
+          block_ids: string[];
+        };
+        reorderedIds = body.block_ids;
+        return jsonResponse({ items: session.text_blocks });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions/graph-traversal-101"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(
+      () => {
+        expect(screen.getByText("BFS Notes")).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
+
+    // Alt+ArrowDown reorders block 1 down
+    const block1Item = screen.getByText("BFS Notes").closest("li");
+    expect(block1Item).not.toBeNull();
+    if (block1Item) {
+      fireEvent.keyDown(block1Item, { key: "ArrowDown", altKey: true });
+    }
+    await waitFor(() => {
+      expect(reorderedIds).toEqual(["blk-2", "blk-1"]);
+    });
+
+    // Open Edit block 1 -> edit -> verify sessionStorage draft + zero keystroke server PATCH
+    fireEvent.click(screen.getByRole("button", { name: "Edit block 1" }));
+    const editArea = screen.getByLabelText("Edit markdown note");
+    fireEvent.change(editArea, { target: { value: "# Updated Draft Note" } });
+
+    expect(patchCalls).toBe(0);
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(
+      window.sessionStorage.getItem(
+        "newelearn_block_draft:graph-traversal-101:blk-1",
+      ),
+    ).toBe("# Updated Draft Note");
+
+    // Cmd+E toggles preview tab
+    fireEvent.keyDown(editArea, { key: "e", metaKey: true });
+    expect(screen.getByText("Updated Draft Note")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "e", metaKey: true });
+
+    // Cmd+S triggers explicit PATCH; failed LOCKED response keeps local draft intact
+    const editAreaBack = screen.getByLabelText("Edit markdown note");
+    fireEvent.keyDown(editAreaBack, { key: "s", metaKey: true });
+    await waitFor(() => {
+      expect(patchCalls).toBe(1);
+      expect(screen.getByText("Session is locked.")).toBeInTheDocument();
+    });
+    expect(
+      window.sessionStorage.getItem(
+        "newelearn_block_draft:graph-traversal-101:blk-1",
+      ),
+    ).toBe("# Updated Draft Note");
+
+    // Retry save succeeds and clears draft
+    lockMidEdit = false;
+    fireEvent.keyDown(editAreaBack, { key: "s", metaKey: true });
+    await waitFor(() => {
+      expect(patchCalls).toBe(2);
+      expect(screen.getByText("Updated Draft Note")).toBeInTheDocument();
+    });
+    expect(
+      window.sessionStorage.getItem(
+        "newelearn_block_draft:graph-traversal-101:blk-1",
+      ),
+    ).toBeNull();
+  });
+
+  it("opens FilePreviewDrawer with sandboxed PDF blob, J/K stepping, >10 MB cap, and URL.revokeObjectURL cleanup", async () => {
+    const student = makeCurrentPerson({
+      id: "stu-1",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-1",
+      employee_id: null,
+    });
+
+    const largePdf = {
+      id: "file-big",
+      material_section_id: "sec-1",
+      session_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      filename: "zz_huge_textbook.pdf",
+      content_type: "application/pdf",
+      size_bytes: 11 * 1024 * 1024,
+      sha256_hex: "f".repeat(64),
+      upload_status: "COMPLETE" as const,
+      uploaded_by: "11111111-1111-1111-1111-111111111111",
+      created_at: "2026-12-05T08:18:00Z",
+      completed_at: "2026-12-05T08:18:02Z",
+    };
+
+    const baseSession = makeSessionDetail();
+    const sessionWithBig = makeSessionDetail({
+      material_sections: [
+        {
+          ...baseSession.material_sections[0],
+          files: [...baseSession.material_sections[0].files, largePdf],
+        },
+      ],
+    });
+
+    let bigDownloadRequested = false;
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:http://localhost/mock-pdf");
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      if (url.pathname === "/api/v1/sessions/graph-traversal-101") {
+        return jsonResponse(sessionWithBig);
+      }
+      if (url.pathname === "/api/v1/files/file-2/download") {
+        return jsonResponse({
+          file_id: "file-2",
+          filename: "a_slides.pdf",
+          content_type: "application/pdf",
+          size_bytes: 4096,
+          sha256_hex: "1234567890abcdef".repeat(4),
+          download_url: "https://minio.local/a_slides.pdf",
+          expires_at: "2026-12-06T12:00:00Z",
+        });
+      }
+      if (url.pathname === "/api/v1/files/file-1/download") {
+        return jsonResponse({
+          file_id: "file-1",
+          filename: "z_notes.pdf",
+          content_type: "application/pdf",
+          size_bytes: 2048,
+          sha256_hex: "abcdef1234567890".repeat(4),
+          download_url: "https://minio.local/z_notes.pdf",
+          expires_at: "2026-12-06T12:00:00Z",
+        });
+      }
+      if (url.pathname === "/api/v1/files/file-big/download") {
+        bigDownloadRequested = true;
+        return jsonResponse({
+          file_id: "file-big",
+          filename: "zz_huge_textbook.pdf",
+          content_type: "application/pdf",
+          size_bytes: largePdf.size_bytes,
+          sha256_hex: largePdf.sha256_hex,
+          download_url: "https://minio.local/zz_huge_textbook.pdf",
+          expires_at: "2026-12-06T12:00:00Z",
+        });
+      }
+      if (req.url.startsWith("https://minio.local/")) {
+        return new Response(
+          new Blob(["%PDF-1.4"], { type: "application/pdf" }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          },
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions/graph-traversal-101"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const previewBtn = await screen.findByRole(
+      "button",
+      { name: "Preview a_slides.pdf" },
+      { timeout: 3000 },
+    );
+    fireEvent.click(previewBtn);
+
+    const drawer = await screen.findByRole("dialog", { name: "File preview" });
+    await waitFor(() => {
+      const iframe = drawer.querySelector("iframe");
+      expect(iframe).not.toBeNull();
+      expect(iframe?.getAttribute("sandbox")).toBe("");
+      expect(iframe?.getAttribute("src")).toBe(
+        "blob:http://localhost/mock-pdf",
+      );
+    });
+    expect(createObjectUrlSpy).toHaveBeenCalled();
+
+    // Press J to step to z_notes.pdf (revokes previous blob URL)
+    fireEvent.keyDown(drawer, { key: "j" });
+    await waitFor(() => {
+      expect(drawer).toHaveTextContent("z_notes.pdf");
+    });
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith(
+      "blob:http://localhost/mock-pdf",
+    );
+
+    // Press J again to step to >10 MB zz_huge_textbook.pdf -> blocks auto-fetch
+    fireEvent.keyDown(drawer, { key: "j" });
+    await waitFor(() => {
+      expect(drawer).toHaveTextContent("zz_huge_textbook.pdf");
+      expect(drawer).toHaveTextContent(/10 MB/i);
+    });
+    expect(bigDownloadRequested).toBe(false);
+
+    // Escape closes drawer
+    fireEvent.keyDown(drawer, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "File preview" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

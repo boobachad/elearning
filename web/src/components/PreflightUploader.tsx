@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,12 +12,17 @@ import {
   type ChangeEvent,
   type DragEvent,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { ApiRequestError, apiClient, toApiRequestError } from "../api/client";
+import type {
+  HashWorkerRequest,
+  HashWorkerResponse,
+} from "../workers/preflight.worker";
 import { AlertBanner } from "./AlertBanner";
 
 const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;
@@ -234,15 +241,84 @@ function detectArchiveMagicBytes(bytes: Uint8Array): string | null {
   return null;
 }
 
-async function computeSha256Hex(file: File): Promise<string> {
-  const buf = await readSliceArrayBuffer(file);
-  const digest = await crypto.subtle.digest("SHA-256", buf);
-  const bytes = new Uint8Array(digest);
-  let hex = "";
-  for (const byte of bytes) {
-    hex += byte.toString(16).padStart(2, "0");
+async function computeSha256Fallback(
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<string> {
+  const hasher = sha256.create();
+  if (typeof file.stream === "function") {
+    const reader = file.stream().getReader();
+    let loadedBytes = 0;
+    let lastProgressAt = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        hasher.update(value);
+        loadedBytes += value.byteLength;
+        const now = Date.now();
+        if (onProgress && file.size > 0 && now - lastProgressAt >= 100) {
+          lastProgressAt = now;
+          onProgress(
+            Math.min(100, Math.round((loadedBytes / file.size) * 100)),
+          );
+        }
+      }
+    }
+  } else {
+    const buf = await readSliceArrayBuffer(file);
+    hasher.update(new Uint8Array(buf));
   }
-  return hex;
+  onProgress?.(100);
+  return bytesToHex(hasher.digest());
+}
+
+async function computeSha256WithWorker(
+  file: File,
+  worker: Worker,
+  onProgress?: (percent: number) => void,
+): Promise<string> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return new Promise<string>((resolve, reject) => {
+    const handleMessage = (event: MessageEvent<HashWorkerResponse>) => {
+      const data = event.data;
+      if (!data || data.requestId !== requestId) {
+        return;
+      }
+      if (data.type === "progress") {
+        if (onProgress && data.totalBytes > 0) {
+          onProgress(
+            Math.min(
+              100,
+              Math.round((data.loadedBytes / data.totalBytes) * 100),
+            ),
+          );
+        }
+        return;
+      }
+      worker.onmessage = null;
+      worker.onerror = null;
+      if (data.type === "result") {
+        onProgress?.(100);
+        resolve(data.sha256Hex);
+        return;
+      }
+      reject(new Error(data.message || "Worker SHA-256 hashing failed."));
+    };
+
+    const handleError = (event: ErrorEvent) => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      reject(new Error(event.message || "Worker SHA-256 hashing failed."));
+    };
+
+    worker.onmessage = handleMessage;
+    worker.onerror = handleError;
+    const req: HashWorkerRequest = { type: "hash", requestId, file };
+    worker.postMessage(req);
+  });
 }
 
 function formatBytes(bytes: number): string {
@@ -528,10 +604,25 @@ export function PreflightUploader({
 }: PreflightUploaderProps) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const workerRef = useRef<Worker | null>(null);
   const [candidates, setCandidates] = useState<StagedFileCandidate[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [hashProgress, setHashProgress] = useState<Record<string, number>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
+
+  const terminateWorker = useCallback(() => {
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      terminateWorker();
+    };
+  }, [terminateWorker]);
 
   const setInputDirectoryAttribute = useCallback(
     (el: HTMLInputElement | null) => {
@@ -632,7 +723,28 @@ export function PreflightUploader({
         }
         try {
           updateItemState(item.id, "hashing");
-          const sha256Hex = await computeSha256Hex(item.file);
+          setHashProgress((prev) => ({ ...prev, [item.id]: 0 }));
+
+          const updateProgress = (pct: number) => {
+            setHashProgress((prev) => ({ ...prev, [item.id]: pct }));
+          };
+
+          let sha256Hex: string;
+          if (typeof Worker !== "undefined") {
+            if (!workerRef.current) {
+              workerRef.current = new Worker(
+                new URL("../workers/preflight.worker.ts", import.meta.url),
+                { type: "module" },
+              );
+            }
+            sha256Hex = await computeSha256WithWorker(
+              item.file,
+              workerRef.current,
+              updateProgress,
+            );
+          } else {
+            sha256Hex = await computeSha256Fallback(item.file, updateProgress);
+          }
 
           updateItemState(item.id, "uploading");
           const contentType =
@@ -744,7 +856,10 @@ export function PreflightUploader({
           <button
             type="button"
             disabled={uploading}
-            onClick={onCancel}
+            onClick={() => {
+              terminateWorker();
+              onCancel();
+            }}
             aria-label="Close uploader"
             className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong disabled:opacity-50"
           >
@@ -903,9 +1018,9 @@ export function PreflightUploader({
                         {item.uploadError}
                       </p>
                     ) : item.uploadStatus !== "ready" ? (
-                      <p className="text-xs text-primary">
+                      <p className="text-xs text-primary tabular-nums">
                         {item.uploadStatus === "hashing"
-                          ? "Computing SHA-256..."
+                          ? `Computing SHA-256... (${hashProgress[item.id] ?? 0}%)`
                           : item.uploadStatus === "uploading"
                             ? "Uploading to storage..."
                             : "Verifying integrity..."}
