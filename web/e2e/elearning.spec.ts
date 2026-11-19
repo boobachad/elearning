@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 declare const process: {
@@ -246,6 +247,20 @@ test.describe("elearning desktop and mobile end-to-end suite", () => {
     await page.getByRole("button", { name: "Clear filters" }).click();
     await expect(page.getByLabel("Outcome")).toHaveValue("ALL");
 
+    const inspectBtn = page.getByRole("button", { name: /Inspect/i }).first();
+    if ((await inspectBtn.count()) > 0) {
+      await inspectBtn.click();
+      const inspector = page.getByRole("dialog", { name: /Audit record/i });
+      await expect(inspector).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(inspector).toBeHidden();
+    }
+
+    const desktopAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(desktopAxe.violations).toEqual([]);
+
     const switchRoleBtn = page.getByRole("button", { name: /Switch role/i });
     if ((await switchRoleBtn.count()) > 0) {
       await switchRoleBtn.click();
@@ -303,5 +318,10 @@ test.describe("elearning desktop and mobile end-to-end suite", () => {
       return document.documentElement.scrollWidth - window.innerWidth;
     });
     expect(overflow).toBeLessThanOrEqual(2);
+
+    const mobileAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(mobileAxe.violations).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 declare const process: {
@@ -54,6 +55,28 @@ test.describe("Phase 1 end-to-end smoke flow", () => {
     if ((await liveBanner.count()) > 0) {
       await expect(liveBanner).toBeVisible();
     }
+
+    const homeAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(homeAxe.violations).toEqual([]);
+
+    // Explicit `[` rail toggle collapses and expands Primary navigation without hover reflow
+    await page.keyboard.press("[");
+    await expect(
+      page.getByRole("button", { name: "Expand navigation" }),
+    ).toBeVisible();
+    await page.keyboard.press("[");
+    await expect(
+      page.getByRole("button", { name: "Collapse navigation" }),
+    ).toBeVisible();
+
+    // Command Palette opens with Control+k / Meta+k and closes with Escape
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: /Command palette/i });
+    await expect(palette).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(palette).toBeHidden();
 
     const sidebar = page.getByRole("complementary", {
       name: "Primary navigation",

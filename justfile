@@ -36,3 +36,8 @@ build:
     bun run --cwd web build
     go build -o bin/server ./cmd/server
     go build -o bin/bootstrap-admin ./cmd/bootstrap-admin
+
+# Verify main launchpad JS bundle stays under the 150 KB gzipped hard ceiling
+bundle-audit:
+    bun run --cwd web build
+    python3 -c 'import gzip, pathlib, sys; p = sorted(pathlib.Path("web/dist/assets").glob("index-*.js"))[0]; sz = len(gzip.compress(p.read_bytes())); print(f"{p.name}: {sz / 1024:.2f} KiB gzipped"); sys.exit(0 if sz <= 150 * 1024 else 1)'
