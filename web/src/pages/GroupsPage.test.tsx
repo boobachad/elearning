@@ -1303,4 +1303,93 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       ).toBe(true);
     });
   });
+
+  it("virtualizes large group lists with density toggle, Shift+Click range selection, and Reset filters recovery", async () => {
+    const manyGroups: AcademicGroup[] = Array.from({ length: 120 }, (_, i) => ({
+      id: `grp-${i}`,
+      anchor_id: `ag-${i}`,
+      slug: `eng-2024-ag-${i}`,
+      label: `Engineering / Batch ${i}`,
+      canonical_key: `engineering|${i}`,
+      tiers: { college: "Engineering", batch: String(i) },
+      effective_from: "2024-07-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2024-07-01T00:00:00Z",
+      updated_at: "2024-07-01T00:00:00Z",
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        const q = url.searchParams.get("q") ?? "";
+        const filtered = q
+          ? manyGroups.filter((g) =>
+              g.label.toLowerCase().includes(q.toLowerCase()),
+            )
+          : manyGroups;
+        return jsonResponse({ items: filtered });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("120 groups")).toBeInTheDocument();
+    });
+
+    // Virtualized table renders far fewer than 120 rows in DOM
+    const renderedRows = screen.getAllByRole("row");
+    expect(renderedRows.length).toBeLessThan(40);
+
+    // Density toggle switches between Comfortable (44px) and Compact (36px)
+    const compactBtn = screen.getByRole("button", { name: /Compact/i });
+    fireEvent.click(compactBtn);
+    expect(compactBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Shift+Click range selection on first 3 checkboxes
+    const firstBox = screen.getByRole("checkbox", {
+      name: "Select Engineering / Batch 0",
+    });
+    const thirdBox = screen.getByRole("checkbox", {
+      name: "Select Engineering / Batch 2",
+    });
+    fireEvent.click(firstBox);
+    fireEvent.click(thirdBox, { shiftKey: true });
+
+    const basket = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    expect(basket).toHaveTextContent("Engineering / Batch 0");
+    expect(basket).toHaveTextContent("Engineering / Batch 1");
+    expect(basket).toHaveTextContent("Engineering / Batch 2");
+
+    // Zero-result search offers one-click Reset filters
+    const searchInput = screen.getByLabelText("Search groups");
+    fireEvent.change(searchInput, { target: { value: "nonexistent-cohort" } });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Reset filters" }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    await waitFor(() => {
+      expect(screen.getByText("120 groups")).toBeInTheDocument();
+    });
+  });
 });

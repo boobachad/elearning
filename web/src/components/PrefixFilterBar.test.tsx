@@ -1,5 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -238,5 +244,46 @@ describe("PrefixFilterBar & Combobox", () => {
     expect(onTierChange).toHaveBeenCalledWith({});
     expect(onLifecycleChange).toHaveBeenCalledWith("ALL");
     expect(onSearchQueryChange).toHaveBeenCalledWith("");
+  });
+
+  it("renders top 3 tiers inline and places level >= 4 tiers in All tiers (N) dialog with Clear filters and Escape dismissal", () => {
+    render(<FilterBarHarness />);
+
+    expect(
+      screen.getByRole("combobox", { name: "College" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Branch" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Specialization" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Batch" }),
+    ).not.toBeInTheDocument();
+
+    const allTiersBtn = screen.getByRole("button", {
+      name: /All tiers \(4\)/i,
+    });
+    fireEvent.click(allTiersBtn);
+
+    const dialog = screen.getByRole("dialog", { name: /All tiers/i });
+    const batchCombo = within(dialog).getByRole("combobox", { name: "Batch" });
+    fireEvent.click(batchCombo);
+    fireEvent.click(within(dialog).getByRole("option", { name: "2024" }));
+
+    expect(screen.getByText("Batch: 2024")).toBeInTheDocument();
+    expect(allTiersBtn).toHaveTextContent("1");
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Clear filters" }),
+    );
+    expect(screen.queryByText("Batch: 2024")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(
+      screen.queryByRole("dialog", { name: /All tiers/i }),
+    ).not.toBeInTheDocument();
   });
 });

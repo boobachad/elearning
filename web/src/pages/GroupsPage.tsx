@@ -4,12 +4,15 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Plus, SlidersHorizontal, X } from "lucide-react";
 import {
   type FormEvent,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link } from "react-router-dom";
@@ -37,9 +40,10 @@ import {
   type TierSelectionMap,
 } from "../components/PrefixFilterBar";
 import {
-  readStagedBasketGroups,
   SelectionBasket,
-  writeStagedBasketGroups,
+  type SelectionBasketStore,
+  useIsGroupSelected,
+  useSelectionBasketStore,
 } from "../components/SelectionBasket";
 import type { BulkCompletionDetails } from "../components/SummaryGateModal";
 
@@ -619,6 +623,59 @@ function CreateGroupDialog({
   );
 }
 
+function GroupBasketCell({
+  group,
+  store,
+  getOrderedRows,
+}: {
+  group: AcademicGroup;
+  store: SelectionBasketStore;
+  getOrderedRows: () => readonly AcademicGroup[];
+}) {
+  const inBasket = useIsGroupSelected(store, group.id);
+
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        type="checkbox"
+        aria-label={`Select ${group.label}`}
+        checked={inBasket}
+        onChange={() => {}}
+        onClick={(event) => {
+          store.toggleRow(group, getOrderedRows(), event.shiftKey);
+        }}
+        className="h-4 w-4 shrink-0 rounded-xs border-border-control accent-primary"
+      />
+      {inBasket ? (
+        <>
+          <span className="inline-flex items-center rounded-xs border border-status-teal-text/30 bg-status-teal-soft px-2 py-0.5 text-xs font-medium text-status-teal-text">
+            In basket
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove ${group.label} from basket`}
+            onClick={() => store.remove(group.id)}
+            className="text-xs font-medium text-ink-muted hover:text-ink-strong hover:underline"
+          >
+            Remove
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          aria-label={`Add ${group.label} to basket`}
+          onClick={(event) => {
+            store.toggleRow(group, getOrderedRows(), event.shiftKey);
+          }}
+          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+        >
+          Add to basket
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Academic groups directory with faceted prefix comboboxes and persistent Selection Basket. */
 export function GroupsPage() {
   const { person } = useAuth();
@@ -627,18 +684,12 @@ export function GroupsPage() {
   const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
   const [lifecycle, setLifecycle] = useState<GroupLifecycleFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [density, setDensity] = useState<"comfortable" | "compact">(
+    "comfortable",
+  );
   const [compatNotice, setCompatNotice] = useState<string | null>(null);
-  const [basketMap, setBasketMap] = useState<Map<string, AcademicGroup>>(() => {
-    const initial = new Map<string, AcademicGroup>();
-    for (const grp of readStagedBasketGroups()) {
-      initial.set(grp.id, grp);
-    }
-    return initial;
-  });
-
-  useEffect(() => {
-    writeStagedBasketGroups([...basketMap.values()]);
-  }, [basketMap]);
+  const { store: basketStore, items: basketItems } = useSelectionBasketStore();
   const [hierarchyModalOpen, setHierarchyModalOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
 
@@ -650,7 +701,7 @@ export function GroupsPage() {
     () => toTierParams(selectedTiers),
     [selectedTiers],
   );
-  const trimmedSearch = searchQuery.trim();
+  const trimmedSearch = deferredSearch.trim();
 
   const hierarchyQuery = useQuery({
     queryKey: ["academic-hierarchy"],
@@ -772,32 +823,28 @@ export function GroupsPage() {
     }
   };
 
-  const addToBasket = useCallback((group: AcademicGroup) => {
-    setBasketMap((prev) => {
-      const next = new Map(prev);
-      next.set(group.id, group);
-      return next;
-    });
-  }, []);
-
-  const removeFromBasket = useCallback((groupId: string) => {
-    setBasketMap((prev) => {
-      const next = new Map(prev);
-      next.delete(groupId);
-      return next;
-    });
-  }, []);
+  const removeFromBasket = useCallback(
+    (groupId: string) => {
+      basketStore.remove(groupId);
+    },
+    [basketStore],
+  );
 
   const addAllMatching = () => {
-    const visible = groupsQuery.data ?? EMPTY_GROUPS;
-    setBasketMap((prev) => {
-      const next = new Map(prev);
-      for (const group of visible) {
-        next.set(group.id, group);
-      }
-      return next;
-    });
+    basketStore.addAll(groupsQuery.data ?? EMPTY_GROUPS);
   };
+
+  const handleResetFilters = () => {
+    setSelectedTiers({});
+    setLifecycle("ALL");
+    setSearchQuery("");
+    setCompatNotice(null);
+  };
+
+  const hasActiveFilters =
+    Object.keys(selectedTiers).length > 0 ||
+    lifecycle !== "ALL" ||
+    searchQuery.trim() !== "";
 
   const invalidateAcademicQueries = async (details?: BulkCompletionDetails) => {
     if (
@@ -806,26 +853,11 @@ export function GroupsPage() {
       details.closedIds.length > 0 &&
       details.effectiveTo
     ) {
-      const closedSet = new Set(details.closedIds);
-      const nextEffectiveTo = details.effectiveTo;
-      setBasketMap((prev) => {
-        let changed = false;
-        const next = new Map(prev);
-        for (const [id, group] of next) {
-          if (closedSet.has(id)) {
-            changed = true;
-            next.set(id, {
-              ...group,
-              effective_to: nextEffectiveTo,
-              lifecycle_state: deriveLifecycleState(
-                group.effective_from,
-                nextEffectiveTo,
-              ),
-            });
-          }
-        }
-        return changed ? next : prev;
-      });
+      basketStore.applyBulkClose(
+        details.closedIds,
+        details.effectiveTo,
+        deriveLifecycleState,
+      );
     }
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["academic-hierarchy"] }),
@@ -836,33 +868,15 @@ export function GroupsPage() {
   };
 
   const groups = groupsQuery.data ?? EMPTY_GROUPS;
+  const orderedGroupsRef = useRef<AcademicGroup[]>(groups);
+  orderedGroupsRef.current = groups;
+  const getOrderedRows = useCallback(() => orderedGroupsRef.current, []);
 
   useEffect(() => {
-    if (!groupsQuery.data || groupsQuery.data.length === 0) {
-      return;
+    if (groupsQuery.data && groupsQuery.data.length > 0) {
+      basketStore.syncFresh(groupsQuery.data);
     }
-    const freshById = new Map(groupsQuery.data.map((g) => [g.id, g]));
-    setBasketMap((prev) => {
-      if (prev.size === 0) {
-        return prev;
-      }
-      let changed = false;
-      const next = new Map(prev);
-      for (const [id, current] of next) {
-        const fresh = freshById.get(id);
-        if (
-          fresh &&
-          (fresh.lifecycle_state !== current.lifecycle_state ||
-            fresh.effective_to !== current.effective_to ||
-            fresh.label !== current.label)
-        ) {
-          changed = true;
-          next.set(id, fresh);
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [groupsQuery.data]);
+  }, [basketStore, groupsQuery.data]);
 
   const columns = useMemo(() => {
     const baseCols = [
@@ -912,49 +926,62 @@ export function GroupsPage() {
         columnHelper.display({
           id: "basket",
           header: "Basket",
-          cell: (info) => {
-            const group = info.row.original;
-            const inBasket = basketMap.has(group.id);
-            if (inBasket) {
-              return (
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center rounded-xs border border-status-teal-text/30 bg-status-teal-soft px-2 py-0.5 text-xs font-medium text-status-teal-text">
-                    In basket
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${group.label} from basket`}
-                    onClick={() => removeFromBasket(group.id)}
-                    className="text-xs font-medium text-ink-muted hover:text-ink-strong hover:underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              );
-            }
-            return (
-              <button
-                type="button"
-                aria-label={`Add ${group.label} to basket`}
-                onClick={() => addToBasket(group)}
-                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
-              >
-                Add to basket
-              </button>
-            );
-          },
+          cell: (info) => (
+            <GroupBasketCell
+              group={info.row.original}
+              store={basketStore}
+              getOrderedRows={getOrderedRows}
+            />
+          ),
         }),
       );
     }
 
     return columnHelper.columns(baseCols);
-  }, [addToBasket, basketMap, canManage, removeFromBasket]);
+  }, [basketStore, canManage, getOrderedRows]);
 
   const table = useTable({
     features: tableConfigFeatures,
     columns,
     data: groups,
   });
+
+  const tableRows = table.getRowModel().rows;
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: tableRows.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => (density === "compact" ? 36 : 44),
+    overscan: 8,
+    initialRect: { width: 1000, height: 600 },
+    observeElementRect: (instance, cb) => {
+      const el = instance.scrollElement;
+      if (!el) {
+        return;
+      }
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        cb({
+          width: rect.width > 0 ? rect.width : 1000,
+          height: rect.height > 0 ? rect.height : 600,
+        });
+      };
+      measure();
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    },
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? totalSize - virtualRows[virtualRows.length - 1].end
+      : 0;
 
   const hierarchyError =
     hierarchyQuery.error instanceof ApiRequestError
@@ -1040,15 +1067,48 @@ export function GroupsPage() {
                   : `${groups.length} ${groups.length === 1 ? "group" : "groups"}`}
               </p>
 
-              {canManage && groups.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={addAllMatching}
-                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+              <div className="flex flex-wrap items-center gap-2">
+                <fieldset
+                  aria-label="Row density"
+                  className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5"
                 >
-                  Add all matching
-                </button>
-              ) : null}
+                  <legend className="sr-only">Row density</legend>
+                  <button
+                    type="button"
+                    aria-pressed={density === "compact"}
+                    onClick={() => setDensity("compact")}
+                    className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                      density === "compact"
+                        ? "bg-surface text-ink-strong shadow-control"
+                        : "text-ink-muted hover:text-ink-strong"
+                    }`}
+                  >
+                    Compact
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={density === "comfortable"}
+                    onClick={() => setDensity("comfortable")}
+                    className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                      density === "comfortable"
+                        ? "bg-surface text-ink-strong shadow-control"
+                        : "text-ink-muted hover:text-ink-strong"
+                    }`}
+                  >
+                    Comfortable
+                  </button>
+                </fieldset>
+
+                {canManage && groups.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={addAllMatching}
+                    className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                  >
+                    Add all matching
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {groupsQuery.isPending ? (
@@ -1058,44 +1118,96 @@ export function GroupsPage() {
                 <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
               </div>
             ) : groups.length === 0 ? (
-              <div className="p-6 text-sm text-ink-muted">
-                Adjust filters above or create an academic group to get started.
+              <div className="flex flex-wrap items-center justify-between gap-3 p-6 text-sm text-ink-muted">
+                <span>
+                  Adjust filters above or create an academic group to get
+                  started.
+                </span>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover"
+                  >
+                    Reset filters
+                  </button>
+                ) : null}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <tr
-                        key={headerGroup.id}
-                        className="border-b border-border-hairline"
-                      >
-                        {headerGroup.headers.map((header) => (
-                          <th
-                            key={header.id}
-                            scope="col"
-                            className="px-4 py-3 font-semibold"
+              <div className="relative">
+                <div
+                  ref={scrollParentRef}
+                  className="max-h-[600px] overflow-auto overscroll-contain"
+                >
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                      {table.getHeaderGroups().map((headerGroup) => (
+                        <tr
+                          key={headerGroup.id}
+                          className="border-b border-border-hairline"
+                        >
+                          {headerGroup.headers.map((header) => (
+                            <th
+                              key={header.id}
+                              scope="col"
+                              className="px-4 py-3 font-semibold"
+                            >
+                              {header.isPlaceholder ? null : (
+                                <table.FlexRender header={header} />
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      ))}
+                    </thead>
+                    <tbody className="divide-y divide-border-hairline">
+                      {paddingTop > 0 ? (
+                        <tr>
+                          <td
+                            colSpan={columns.length}
+                            style={{ height: `${paddingTop}px` }}
+                          />
+                        </tr>
+                      ) : null}
+                      {virtualRows.map((virtualRow) => {
+                        const row = tableRows[virtualRow.index];
+                        if (!row) {
+                          return null;
+                        }
+                        return (
+                          <tr
+                            key={row.id}
+                            data-index={virtualRow.index}
+                            className="hover:bg-canvas"
                           >
-                            {header.isPlaceholder ? null : (
-                              <table.FlexRender header={header} />
-                            )}
-                          </th>
-                        ))}
-                      </tr>
-                    ))}
-                  </thead>
-                  <tbody className="divide-y divide-border-hairline">
-                    {table.getRowModel().rows.map((row) => (
-                      <tr key={row.id} className="hover:bg-canvas">
-                        {row.getAllCells().map((cell) => (
-                          <td key={cell.id} className="px-4 py-3 align-middle">
-                            <table.FlexRender cell={cell} />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            {row.getAllCells().map((cell) => (
+                              <td
+                                key={cell.id}
+                                className={`px-4 align-middle ${
+                                  density === "compact" ? "py-1.5" : "py-3"
+                                }`}
+                              >
+                                <table.FlexRender cell={cell} />
+                              </td>
+                            ))}
+                          </tr>
+                        );
+                      })}
+                      {paddingBottom > 0 ? (
+                        <tr>
+                          <td
+                            colSpan={columns.length}
+                            style={{ height: `${paddingBottom}px` }}
+                          />
+                        </tr>
+                      ) : null}
+                    </tbody>
+                  </table>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-surface to-transparent"
+                />
               </div>
             )}
           </section>
@@ -1103,9 +1215,9 @@ export function GroupsPage() {
 
         {canManage ? (
           <SelectionBasket
-            items={[...basketMap.values()]}
+            items={basketItems}
             onRemoveItem={removeFromBasket}
-            onClearBasket={() => setBasketMap(new Map())}
+            onClearBasket={() => basketStore.clear()}
             onBulkComplete={invalidateAcademicQueries}
           />
         ) : null}

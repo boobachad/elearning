@@ -1,5 +1,5 @@
 import { ShoppingBasket, X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import type { AcademicGroup, GroupLifecycleState } from "../api/client";
 import {
@@ -53,6 +53,206 @@ export function writeStagedBasketGroups(groups: AcademicGroup[]): void {
   } catch {
     // Ignore storage quota errors in restricted browser contexts.
   }
+}
+
+export interface SelectionBasketStore {
+  subscribe: (listener: () => void) => () => void;
+  getItems: () => AcademicGroup[];
+  isSelected: (groupId: string) => boolean;
+  toggleRow: (
+    group: AcademicGroup,
+    orderedRows: readonly AcademicGroup[],
+    shiftKey: boolean,
+  ) => void;
+  add: (group: AcademicGroup) => void;
+  remove: (groupId: string) => void;
+  addAll: (groups: readonly AcademicGroup[]) => void;
+  clear: () => void;
+  syncFresh: (groups: readonly AcademicGroup[]) => void;
+  applyBulkClose: (
+    closedIds: readonly string[],
+    effectiveTo: string,
+    deriveLifecycle: (
+      effectiveFrom: string,
+      effectiveTo: string | null | undefined,
+    ) => GroupLifecycleState,
+  ) => void;
+}
+
+/** O(1) Set<string> selector store with Shift+Click contiguous range selection and sessionStorage persistence. */
+export function createSelectionBasketStore(
+  initialGroups: readonly AcademicGroup[] = [],
+): SelectionBasketStore {
+  const itemsMap = new Map<string, AcademicGroup>();
+  const selectedIds = new Set<string>();
+  for (const grp of initialGroups) {
+    itemsMap.set(grp.id, grp);
+    selectedIds.add(grp.id);
+  }
+  let cachedItems: AcademicGroup[] = [...itemsMap.values()];
+  let lastAnchorId: string | null = null;
+  const listeners = new Set<() => void>();
+
+  const commit = (persist = true) => {
+    cachedItems = [...itemsMap.values()];
+    if (persist) {
+      writeStagedBasketGroups(cachedItems);
+    }
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getItems() {
+      return cachedItems;
+    },
+    isSelected(groupId) {
+      return selectedIds.has(groupId);
+    },
+    toggleRow(group, orderedRows, shiftKey) {
+      if (shiftKey && lastAnchorId) {
+        const anchorIdx = orderedRows.findIndex((r) => r.id === lastAnchorId);
+        const targetIdx = orderedRows.findIndex((r) => r.id === group.id);
+        if (anchorIdx !== -1 && targetIdx !== -1) {
+          const start = Math.min(anchorIdx, targetIdx);
+          const end = Math.max(anchorIdx, targetIdx);
+          for (const row of orderedRows.slice(start, end + 1)) {
+            itemsMap.set(row.id, row);
+            selectedIds.add(row.id);
+          }
+          lastAnchorId = group.id;
+          commit();
+          return;
+        }
+      }
+
+      if (selectedIds.has(group.id)) {
+        itemsMap.delete(group.id);
+        selectedIds.delete(group.id);
+      } else {
+        itemsMap.set(group.id, group);
+        selectedIds.add(group.id);
+      }
+      lastAnchorId = group.id;
+      commit();
+    },
+    add(group) {
+      itemsMap.set(group.id, group);
+      selectedIds.add(group.id);
+      lastAnchorId = group.id;
+      commit();
+    },
+    remove(groupId) {
+      if (!selectedIds.has(groupId)) {
+        return;
+      }
+      itemsMap.delete(groupId);
+      selectedIds.delete(groupId);
+      if (lastAnchorId === groupId) {
+        lastAnchorId = null;
+      }
+      commit();
+    },
+    addAll(groups) {
+      if (groups.length === 0) {
+        return;
+      }
+      for (const group of groups) {
+        itemsMap.set(group.id, group);
+        selectedIds.add(group.id);
+      }
+      commit();
+    },
+    clear() {
+      if (itemsMap.size === 0) {
+        return;
+      }
+      itemsMap.clear();
+      selectedIds.clear();
+      lastAnchorId = null;
+      commit();
+    },
+    syncFresh(groups) {
+      if (itemsMap.size === 0 || groups.length === 0) {
+        return;
+      }
+      const freshById = new Map(groups.map((g) => [g.id, g]));
+      let changed = false;
+      for (const [id, current] of itemsMap) {
+        const fresh = freshById.get(id);
+        if (
+          fresh &&
+          (fresh.lifecycle_state !== current.lifecycle_state ||
+            fresh.effective_to !== current.effective_to ||
+            fresh.label !== current.label)
+        ) {
+          changed = true;
+          itemsMap.set(id, fresh);
+        }
+      }
+      if (changed) {
+        commit();
+      }
+    },
+    applyBulkClose(closedIds, effectiveTo, deriveLifecycle) {
+      if (closedIds.length === 0) {
+        return;
+      }
+      const closedSet = new Set(closedIds);
+      let changed = false;
+      for (const [id, group] of itemsMap) {
+        if (closedSet.has(id)) {
+          changed = true;
+          itemsMap.set(id, {
+            ...group,
+            effective_to: effectiveTo,
+            lifecycle_state: deriveLifecycle(group.effective_from, effectiveTo),
+          });
+        }
+      }
+      if (changed) {
+        commit();
+      }
+    },
+  };
+}
+
+/** Instantiates a persistent SelectionBasketStore backed by sessionStorage. */
+export function useSelectionBasketStore(): {
+  store: SelectionBasketStore;
+  items: AcademicGroup[];
+} {
+  const storeRef = useRef<SelectionBasketStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = createSelectionBasketStore(readStagedBasketGroups());
+  }
+  const store = storeRef.current;
+  const items = useSyncExternalStore(
+    store.subscribe,
+    store.getItems,
+    store.getItems,
+  );
+  return { store, items };
+}
+
+/** Subscribes a single row/cell to O(1) scalar membership without rebuilding table columns. */
+export function useIsGroupSelected(
+  store: SelectionBasketStore,
+  groupId: string,
+): boolean {
+  const subscribe = store.subscribe;
+  const getSnapshot = useCallback(
+    () => store.isSelected(groupId),
+    [store, groupId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export interface SelectionBasketProps {

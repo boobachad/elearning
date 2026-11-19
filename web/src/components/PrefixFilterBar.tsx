@@ -1,5 +1,5 @@
-import { Search, X } from "lucide-react";
-import { useMemo } from "react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
+import { useMemo, useState } from "react";
 import {
   type AcademicHierarchyLevel,
   type GroupLifecycleFilter,
@@ -78,6 +78,28 @@ export function reconcileCompatibleTiers(
   return { nextTiers, clearedLabels };
 }
 
+function filterDialogRef(dialog: HTMLDialogElement | null) {
+  if (!dialog) {
+    return;
+  }
+  if (!dialog.open) {
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+  return () => {
+    if (dialog.open) {
+      if (typeof dialog.close === "function") {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+      }
+    }
+  };
+}
+
 /** Faceted dynamic prefix combobox bar with lifecycle filter, chips, and zero-result recovery. */
 export function PrefixFilterBar({
   levels,
@@ -93,9 +115,27 @@ export function PrefixFilterBar({
   noticeMessage,
   onDismissNotice,
 }: PrefixFilterBarProps) {
+  const [allTiersOpen, setAllTiersOpen] = useState(false);
+
   const orderedLevels = useMemo(
     () => [...levels].sort((a, b) => a.position - b.position),
     [levels],
+  );
+
+  const inlineLevels = useMemo(
+    () =>
+      orderedLevels.length > 3 ? orderedLevels.slice(0, 3) : orderedLevels,
+    [orderedLevels],
+  );
+
+  const extraLevels = useMemo(
+    () => (orderedLevels.length > 3 ? orderedLevels.slice(3) : []),
+    [orderedLevels],
+  );
+
+  const extraActiveCount = useMemo(
+    () => extraLevels.filter((lvl) => Boolean(selectedTiers[lvl.key])).length,
+    [extraLevels, selectedTiers],
   );
 
   const optionsByKey = useMemo(
@@ -147,57 +187,83 @@ export function PrefixFilterBar({
   const hasAnyFilterApplied =
     hasAnyActiveFilter || lifecycle !== "ALL" || searchQuery.trim() !== "";
 
+  const renderTierCombobox = (
+    level: AcademicHierarchyLevel,
+    idPrefix: string,
+  ) => {
+    const levelOpts = optionsByKey.get(level.key);
+    const currentValue = selectedTiers[level.key] ?? "";
+
+    const comboboxOptions: ComboboxOption[] = [{ value: "", label: "Any" }];
+    if (!level.is_required) {
+      comboboxOptions.push({
+        value: NONE_TIER_VALUE,
+        label: "(None)",
+      });
+    }
+
+    const distinctValues = levelOpts?.values ?? [];
+    for (const val of distinctValues) {
+      comboboxOptions.push({ value: val, label: val });
+    }
+
+    if (
+      currentValue &&
+      currentValue !== NONE_TIER_VALUE &&
+      !distinctValues.some(
+        (v) => v.toLowerCase() === currentValue.toLowerCase(),
+      )
+    ) {
+      comboboxOptions.push({
+        value: currentValue,
+        label: currentValue,
+      });
+    }
+
+    return (
+      <Combobox
+        key={`${idPrefix}-${level.key}`}
+        id={`${idPrefix}-${level.key}`}
+        label={level.label}
+        value={currentValue}
+        options={comboboxOptions}
+        placeholder="Any"
+        onChange={(val) => handleTierUpdate(level.key, val)}
+      />
+    );
+  };
+
   return (
     <section
       aria-label="Filter academic groups"
       className="space-y-4 rounded-md border border-border-hairline bg-surface p-4"
     >
-      {orderedLevels.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {orderedLevels.map((level) => {
-            const levelOpts = optionsByKey.get(level.key);
-            const currentValue = selectedTiers[level.key] ?? "";
+      {inlineLevels.length > 0 ? (
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {inlineLevels.map((level) =>
+              renderTierCombobox(level, "tier-filter"),
+            )}
+          </div>
 
-            const comboboxOptions: ComboboxOption[] = [
-              { value: "", label: "Any" },
-            ];
-            if (!level.is_required) {
-              comboboxOptions.push({
-                value: NONE_TIER_VALUE,
-                label: "(None)",
-              });
-            }
-
-            const distinctValues = levelOpts?.values ?? [];
-            for (const val of distinctValues) {
-              comboboxOptions.push({ value: val, label: val });
-            }
-
-            if (
-              currentValue &&
-              currentValue !== NONE_TIER_VALUE &&
-              !distinctValues.some(
-                (v) => v.toLowerCase() === currentValue.toLowerCase(),
-              )
-            ) {
-              comboboxOptions.push({
-                value: currentValue,
-                label: currentValue,
-              });
-            }
-
-            return (
-              <Combobox
-                key={level.key}
-                id={`tier-filter-${level.key}`}
-                label={level.label}
-                value={currentValue}
-                options={comboboxOptions}
-                placeholder="Any"
-                onChange={(val) => handleTierUpdate(level.key, val)}
+          {extraLevels.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setAllTiersOpen(true)}
+              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <SlidersHorizontal
+                className="h-4 w-4 text-ink-muted"
+                aria-hidden="true"
               />
-            );
-          })}
+              <span>All tiers ({orderedLevels.length})</span>
+              {extraActiveCount > 0 ? (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-primary px-1.5 text-xs font-semibold tabular-nums text-surface">
+                  {extraActiveCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -339,6 +405,57 @@ export function PrefixFilterBar({
             </div>
           }
         />
+      ) : null}
+
+      {allTiersOpen && extraLevels.length > 0 ? (
+        <dialog
+          ref={filterDialogRef}
+          aria-label={`All tiers (${orderedLevels.length})`}
+          onCancel={(event) => {
+            event.preventDefault();
+            setAllTiersOpen(false);
+          }}
+          className="m-auto w-full max-w-xl rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+              <h2 className="text-lg font-semibold text-ink-strong">
+                All hierarchy tiers ({orderedLevels.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAllTiersOpen(false)}
+                aria-label="Close all tiers dialog"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {orderedLevels.map((level) =>
+                renderTierCombobox(level, "all-tiers-filter"),
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-4">
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                Clear filters
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllTiersOpen(false)}
+                className="inline-flex h-9 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </dialog>
       ) : null}
     </section>
   );

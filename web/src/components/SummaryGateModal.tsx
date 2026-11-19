@@ -349,6 +349,29 @@ export function SummaryGateModal({
           message={summaryMessage}
         />
 
+        {items.length > 0 ? (
+          <div className="rounded-sm border border-border-hairline bg-canvas-well px-3 py-2.5 text-xs text-ink-body">
+            <p className="font-semibold uppercase tracking-[0.06em] text-ink-muted">
+              Target cohorts ({items.length})
+            </p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {items.slice(0, 4).map((grp) => (
+                <li
+                  key={grp.id}
+                  className="inline-flex items-center rounded-xs border border-border-hairline bg-surface px-2 py-0.5 font-medium text-ink-strong"
+                >
+                  {grp.label}
+                </li>
+              ))}
+              {items.length > 4 ? (
+                <li className="inline-flex items-center rounded-xs px-1.5 py-0.5 font-medium text-ink-muted">
+                  +{items.length - 4} more
+                </li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
+
         {errorMessage ? (
           <AlertBanner variant="error" message={errorMessage} />
         ) : null}

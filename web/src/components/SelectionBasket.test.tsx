@@ -11,7 +11,11 @@ import {
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcademicGroup, Subject } from "../api/client";
-import { SelectionBasket } from "./SelectionBasket";
+import {
+  createSelectionBasketStore,
+  SELECTION_BASKET_STORAGE_KEY,
+  SelectionBasket,
+} from "./SelectionBasket";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -612,5 +616,39 @@ describe("SelectionBasket & SummaryGateModal", () => {
       "csrf-basket-err",
     );
     expect(onBulkComplete).not.toHaveBeenCalled();
+  });
+
+  it("supports O(1) Set<string> membership, Shift+Click range selection, missing-anchor fallback, and sessionStorage persistence", () => {
+    window.sessionStorage.removeItem(SELECTION_BASKET_STORAGE_KEY);
+    const rows = [
+      COLLEGE_A_OPEN,
+      COLLEGE_A_CLOSED,
+      COLLEGE_A_NOT_STARTED,
+      COLLEGE_B_OPEN,
+    ];
+    const store = createSelectionBasketStore();
+
+    // Single click sets anchor on row 0
+    store.toggleRow(rows[0], rows, false);
+    expect(store.isSelected(rows[0].id)).toBe(true);
+    expect(store.isSelected(rows[2].id)).toBe(false);
+
+    // Shift+Click on row 2 selects contiguous range 0..2
+    store.toggleRow(rows[2], rows, true);
+    expect(store.isSelected(rows[0].id)).toBe(true);
+    expect(store.isSelected(rows[1].id)).toBe(true);
+    expect(store.isSelected(rows[2].id)).toBe(true);
+    expect(store.isSelected(rows[3].id)).toBe(false);
+
+    // Persisted under newelearn_selection_basket
+    const raw = window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY);
+    expect(raw).toBeTruthy();
+    expect(JSON.parse(raw ?? "[]")).toHaveLength(3);
+
+    // Filter changes so previous anchor (rows[2]) is no longer in visible rows -> Shift+Click degrades cleanly to single-row toggle
+    const filteredRows = [COLLEGE_B_OPEN];
+    store.toggleRow(COLLEGE_B_OPEN, filteredRows, true);
+    expect(store.isSelected(COLLEGE_B_OPEN.id)).toBe(true);
+    expect(store.getItems()).toHaveLength(4);
   });
 });
