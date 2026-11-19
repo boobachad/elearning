@@ -1,4 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   createColumnHelper,
   tableFeatures,
@@ -763,6 +767,7 @@ export function GroupsPage() {
       }
       return res.data.items;
     },
+    placeholderData: keepPreviousData,
     retry: false,
   });
 
@@ -1035,193 +1040,196 @@ export function GroupsPage() {
         <AlertBanner variant="error" message={groupsError} />
       ) : null}
 
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <div className="min-w-0 flex-1 space-y-4">
-          {hierarchyQuery.data ? (
-            <PrefixFilterBar
-              levels={hierarchyQuery.data.levels}
-              tierOptions={tierOptionsQuery.data ?? []}
-              selectedTiers={selectedTiers}
-              onTierChange={(next, changedKey) => {
-                void handleTierChange(next, changedKey);
-              }}
-              lifecycle={lifecycle}
-              onLifecycleChange={setLifecycle}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              totalResults={groupsQuery.isPending ? undefined : groups.length}
-              isLoading={groupsQuery.isPending}
-              noticeMessage={compatNotice}
-              onDismissNotice={() => setCompatNotice(null)}
-            />
-          ) : null}
+      {(hierarchyQuery.isPending && !hierarchyQuery.data) ||
+      (groupsQuery.isPending && !groupsQuery.data) ? null : (
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="min-w-0 flex-1 space-y-4">
+            {hierarchyQuery.data ? (
+              <PrefixFilterBar
+                levels={hierarchyQuery.data.levels}
+                tierOptions={tierOptionsQuery.data ?? []}
+                selectedTiers={selectedTiers}
+                onTierChange={(next, changedKey) => {
+                  void handleTierChange(next, changedKey);
+                }}
+                lifecycle={lifecycle}
+                onLifecycleChange={setLifecycle}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                totalResults={groupsQuery.isPending ? undefined : groups.length}
+                isLoading={groupsQuery.isPending}
+                noticeMessage={compatNotice}
+                onDismissNotice={() => setCompatNotice(null)}
+              />
+            ) : null}
 
-          <section
-            aria-label="Academic groups results"
-            className="rounded-md border border-border-hairline bg-surface"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
-              <p className="text-sm font-medium tabular-nums text-ink-strong">
-                {groupsQuery.isPending
-                  ? "Loading academic groups..."
-                  : `${groups.length} ${groups.length === 1 ? "group" : "groups"}`}
-              </p>
+            <section
+              aria-label="Academic groups results"
+              className="rounded-md border border-border-hairline bg-surface"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+                <p className="text-sm font-medium tabular-nums text-ink-strong">
+                  {groupsQuery.isPending
+                    ? "Loading academic groups..."
+                    : `${groups.length} ${groups.length === 1 ? "group" : "groups"}`}
+                </p>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <fieldset
-                  aria-label="Row density"
-                  className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5"
-                >
-                  <legend className="sr-only">Row density</legend>
-                  <button
-                    type="button"
-                    aria-pressed={density === "compact"}
-                    onClick={() => setDensity("compact")}
-                    className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
-                      density === "compact"
-                        ? "bg-surface text-ink-strong shadow-control"
-                        : "text-ink-muted hover:text-ink-strong"
-                    }`}
+                <div className="flex flex-wrap items-center gap-2">
+                  <fieldset
+                    aria-label="Row density"
+                    className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5"
                   >
-                    Compact
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={density === "comfortable"}
-                    onClick={() => setDensity("comfortable")}
-                    className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
-                      density === "comfortable"
-                        ? "bg-surface text-ink-strong shadow-control"
-                        : "text-ink-muted hover:text-ink-strong"
-                    }`}
-                  >
-                    Comfortable
-                  </button>
-                </fieldset>
+                    <legend className="sr-only">Row density</legend>
+                    <button
+                      type="button"
+                      aria-pressed={density === "compact"}
+                      onClick={() => setDensity("compact")}
+                      className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                        density === "compact"
+                          ? "bg-surface text-ink-strong shadow-control"
+                          : "text-ink-muted hover:text-ink-strong"
+                      }`}
+                    >
+                      Compact
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={density === "comfortable"}
+                      onClick={() => setDensity("comfortable")}
+                      className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                        density === "comfortable"
+                          ? "bg-surface text-ink-strong shadow-control"
+                          : "text-ink-muted hover:text-ink-strong"
+                      }`}
+                    >
+                      Comfortable
+                    </button>
+                  </fieldset>
 
-                {canManage && groups.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={addAllMatching}
-                    className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
-                  >
-                    Add all matching
-                  </button>
-                ) : null}
+                  {canManage && groups.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={addAllMatching}
+                      className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                    >
+                      Add all matching
+                    </button>
+                  ) : null}
+                </div>
               </div>
-            </div>
 
-            {groupsQuery.isPending ? (
-              <div className="space-y-3 p-4" aria-busy="true">
-                <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
-                <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
-                <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
-              </div>
-            ) : groups.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 p-6 text-sm text-ink-muted">
-                <span>
-                  Adjust filters above or create an academic group to get
-                  started.
-                </span>
-                {hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover"
+              {groupsQuery.isPending ? (
+                <div className="space-y-3 p-4" aria-busy="true">
+                  <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
+                  <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
+                  <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
+                </div>
+              ) : groups.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-6 text-sm text-ink-muted">
+                  <span>
+                    Adjust filters above or create an academic group to get
+                    started.
+                  </span>
+                  {hasActiveFilters ? (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover"
+                    >
+                      Reset filters
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="relative">
+                  <div
+                    ref={scrollParentRef}
+                    className="max-h-[600px] overflow-auto overscroll-contain"
                   >
-                    Reset filters
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <div className="relative">
-                <div
-                  ref={scrollParentRef}
-                  className="max-h-[600px] overflow-auto overscroll-contain"
-                >
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                      {table.getHeaderGroups().map((headerGroup) => (
-                        <tr
-                          key={headerGroup.id}
-                          className="border-b border-border-hairline"
-                        >
-                          {headerGroup.headers.map((header) => (
-                            <th
-                              key={header.id}
-                              scope="col"
-                              className="px-4 py-3 font-semibold"
-                            >
-                              {header.isPlaceholder ? null : (
-                                <table.FlexRender header={header} />
-                              )}
-                            </th>
-                          ))}
-                        </tr>
-                      ))}
-                    </thead>
-                    <tbody className="divide-y divide-border-hairline">
-                      {paddingTop > 0 ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length}
-                            style={{ height: `${paddingTop}px` }}
-                          />
-                        </tr>
-                      ) : null}
-                      {virtualRows.map((virtualRow) => {
-                        const row = tableRows[virtualRow.index];
-                        if (!row) {
-                          return null;
-                        }
-                        return (
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                        {table.getHeaderGroups().map((headerGroup) => (
                           <tr
-                            key={row.id}
-                            data-index={virtualRow.index}
-                            className="hover:bg-canvas"
+                            key={headerGroup.id}
+                            className="border-b border-border-hairline"
                           >
-                            {row.getAllCells().map((cell) => (
-                              <td
-                                key={cell.id}
-                                className={`px-4 align-middle ${
-                                  density === "compact" ? "py-1.5" : "py-3"
-                                }`}
+                            {headerGroup.headers.map((header) => (
+                              <th
+                                key={header.id}
+                                scope="col"
+                                className="px-4 py-3 font-semibold"
                               >
-                                <table.FlexRender cell={cell} />
-                              </td>
+                                {header.isPlaceholder ? null : (
+                                  <table.FlexRender header={header} />
+                                )}
+                              </th>
                             ))}
                           </tr>
-                        );
-                      })}
-                      {paddingBottom > 0 ? (
-                        <tr>
-                          <td
-                            colSpan={columns.length}
-                            style={{ height: `${paddingBottom}px` }}
-                          />
-                        </tr>
-                      ) : null}
-                    </tbody>
-                  </table>
+                        ))}
+                      </thead>
+                      <tbody className="divide-y divide-border-hairline">
+                        {paddingTop > 0 ? (
+                          <tr>
+                            <td
+                              colSpan={columns.length}
+                              style={{ height: `${paddingTop}px` }}
+                            />
+                          </tr>
+                        ) : null}
+                        {virtualRows.map((virtualRow) => {
+                          const row = tableRows[virtualRow.index];
+                          if (!row) {
+                            return null;
+                          }
+                          return (
+                            <tr
+                              key={row.id}
+                              data-index={virtualRow.index}
+                              className="hover:bg-canvas"
+                            >
+                              {row.getAllCells().map((cell) => (
+                                <td
+                                  key={cell.id}
+                                  className={`px-4 align-middle ${
+                                    density === "compact" ? "py-1.5" : "py-3"
+                                  }`}
+                                >
+                                  <table.FlexRender cell={cell} />
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                        {paddingBottom > 0 ? (
+                          <tr>
+                            <td
+                              colSpan={columns.length}
+                              style={{ height: `${paddingBottom}px` }}
+                            />
+                          </tr>
+                        ) : null}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-surface to-transparent"
+                  />
                 </div>
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-surface to-transparent"
-                />
-              </div>
-            )}
-          </section>
-        </div>
+              )}
+            </section>
+          </div>
 
-        {canManage ? (
-          <SelectionBasket
-            items={basketItems}
-            onRemoveItem={removeFromBasket}
-            onClearBasket={() => basketStore.clear()}
-            onBulkComplete={invalidateAcademicQueries}
-          />
-        ) : null}
-      </div>
+          {canManage ? (
+            <SelectionBasket
+              items={basketItems}
+              onRemoveItem={removeFromBasket}
+              onClearBasket={() => basketStore.clear()}
+              onBulkComplete={invalidateAcademicQueries}
+            />
+          ) : null}
+        </div>
+      )}
 
       {hierarchyModalOpen && hierarchyQuery.data ? (
         <ConfigureHierarchyDialog

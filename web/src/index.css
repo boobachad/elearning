@@ -173,6 +173,10 @@
     color-scheme: light;
   }
 
+  html {
+    scrollbar-gutter: stable;
+  }
+
   body {
     min-height: 100dvh;
     background-color: var(--color-canvas);

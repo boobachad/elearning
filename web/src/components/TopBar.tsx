@@ -360,6 +360,7 @@ export function TopBar({
         <div ref={userMenuRef} className="relative">
           <button
             type="button"
+            aria-label={`Account menu (${person.name})`}
             aria-haspopup="menu"
             aria-expanded={userMenuOpen}
             onClick={() => {

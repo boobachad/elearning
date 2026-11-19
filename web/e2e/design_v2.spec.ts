@@ -112,9 +112,15 @@ test.describe("design_v2 accessibility, performance, and interaction gates", () 
     if ((await checkboxes.count()) >= 2) {
       await checkboxes.first().click();
       await checkboxes.nth(1).click({ modifiers: ["Shift"] });
+      const basket = page.getByRole("complementary", {
+        name: "Selection basket",
+      });
       await expect(
-        page.getByRole("complementary", { name: "Selection basket" }),
-      ).toContainText(/In basket|Remove/i);
+        basket.getByRole("button", { name: "Clear basket" }),
+      ).toBeVisible();
+      await expect(
+        basket.getByRole("button", { name: /Remove/i }).first(),
+      ).toBeVisible();
     }
 
     const groupsAxe = await new AxeBuilder({ page })
