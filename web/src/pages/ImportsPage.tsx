@@ -453,7 +453,7 @@ export function ImportsPage() {
                         </span>
                       </button>
                       {isSelected ? (
-                        <span className="inline-flex shrink-0 items-center rounded-xs border border-primary bg-primary-soft px-2 py-0.5 text-xs font-medium text-rail-navy">
+                        <span className="inline-flex shrink-0 items-center rounded-xs border border-primary bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
                           Selected
                         </span>
                       ) : null}
@@ -622,7 +622,7 @@ export function ImportsPage() {
                 onChange={(event) => {
                   void handleFileChange(event);
                 }}
-                className="block w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong file:mr-3 file:rounded-sm file:border-0 file:bg-primary-soft file:px-3 file:py-1 file:text-xs file:font-medium file:text-rail-navy"
+                className="block w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong file:mr-3 file:rounded-sm file:border-0 file:bg-primary-soft file:px-3 file:py-1 file:text-xs file:font-medium file:text-primary"
               />
             </div>
           </div>

@@ -13,7 +13,7 @@ import {
 import { useAuth } from "../auth/AuthProvider";
 import { canStartSession, canViewSubjects } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
-import { SessionSummaryList } from "./SessionsPage";
+import { SessionTimeline } from "../components/SessionTimeline";
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -229,12 +229,15 @@ export function GroupSubjectPage() {
             />
           </div>
         ) : person ? (
-          <SessionSummaryList
-            sessions={sessionsQuery.data ?? []}
-            viewerRole={person.active_role}
-            viewerId={person.id}
-            emptyMessage="No teaching sessions recorded for this subject in this cohort."
-          />
+          <div className="border-t border-border-hairline p-4">
+            <SessionTimeline
+              sessions={sessionsQuery.data ?? []}
+              viewerRole={person.active_role}
+              viewerId={person.id}
+              emptyMessage="No teaching sessions recorded for this subject in this cohort."
+              showOpenButton
+            />
+          </div>
         ) : null}
       </section>
 

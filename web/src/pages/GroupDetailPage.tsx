@@ -19,7 +19,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
-import { SessionSummaryList } from "./SessionsPage";
+import { SessionTimeline } from "../components/SessionTimeline";
 
 type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
 type PlacementModalState =
@@ -769,7 +769,7 @@ export function GroupDetailPage() {
         <div
           role="tablist"
           aria-label="Academic group sections"
-          className="flex flex-wrap gap-1 border-t border-border-hairline pt-3"
+          className="sticky top-0 z-10 flex flex-wrap gap-1 border-t border-border-hairline bg-canvas/95 py-3 backdrop-blur-xs"
         >
           {tabs.map((tab) => {
             const selected = activeTab === tab.id;
@@ -848,12 +848,15 @@ export function GroupDetailPage() {
                 />
               </div>
             ) : person ? (
-              <SessionSummaryList
-                sessions={groupSessionsQuery.data ?? []}
-                viewerRole={person.active_role}
-                viewerId={person.id}
-                emptyMessage="No teaching sessions recorded for this cohort."
-              />
+              <div className="border-t border-border-hairline p-4">
+                <SessionTimeline
+                  sessions={groupSessionsQuery.data ?? []}
+                  viewerRole={person.active_role}
+                  viewerId={person.id}
+                  emptyMessage="No teaching sessions recorded for this cohort."
+                  showOpenButton
+                />
+              </div>
             ) : null}
           </div>
 

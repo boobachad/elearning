@@ -252,7 +252,7 @@ export function LoginPage() {
     <div className="min-h-screen bg-canvas px-4 py-12 text-ink-body flex flex-col items-center justify-center">
       <div className="w-full max-w-[460px] space-y-4">
         <div className="text-center">
-          <span className="text-lg font-semibold tracking-tight text-rail-navy">
+          <span className="text-lg font-semibold tracking-tight text-ink-strong">
             elearning
           </span>
         </div>

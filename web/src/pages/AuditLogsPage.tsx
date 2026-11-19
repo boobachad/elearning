@@ -4,8 +4,9 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type AuditLogEntry,
   type AuditLogListResponse,
@@ -155,6 +156,194 @@ const columns = columnHelper.columns([
 
 const EMPTY_ITEMS: AuditLogEntry[] = [];
 
+function auditDialogRef(dialog: HTMLDialogElement | null) {
+  if (!dialog) {
+    return;
+  }
+  if (!dialog.open) {
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+  return () => {
+    if (dialog.open) {
+      if (typeof dialog.close === "function") {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+      }
+    }
+  };
+}
+
+function AuditInspectorDialog({
+  entries,
+  selectedIndex,
+  onSelectIndex,
+  onClose,
+}: {
+  entries: readonly AuditLogEntry[];
+  selectedIndex: number;
+  onSelectIndex: (nextIndex: number) => void;
+  onClose: () => void;
+}) {
+  const entry = entries[selectedIndex];
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (event.key === "j" || event.key === "J") {
+        if (selectedIndex < entries.length - 1) {
+          event.preventDefault();
+          onSelectIndex(selectedIndex + 1);
+        }
+      } else if (event.key === "k" || event.key === "K") {
+        if (selectedIndex > 0) {
+          event.preventDefault();
+          onSelectIndex(selectedIndex - 1);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [entries.length, onSelectIndex, selectedIndex]);
+
+  if (!entry) {
+    return null;
+  }
+
+  return (
+    <dialog
+      ref={auditDialogRef}
+      aria-label={`Audit record ${entry.operation}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-lg border-l border-border-hairline bg-surface p-0 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="flex h-full flex-col">
+        <header className="flex items-center justify-between gap-3 border-b border-border-hairline px-5 py-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-[0.08em] text-ink-muted">
+              Record {selectedIndex + 1} of {entries.length}
+            </p>
+            <h2 className="truncate font-mono text-base font-semibold text-ink-strong">
+              {entry.operation}
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedIndex <= 0}
+              onClick={() => onSelectIndex(selectedIndex - 1)}
+              aria-label="Previous record (K)"
+              title="Previous record (K)"
+              className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <kbd className="font-mono text-xs">K</kbd>
+            </button>
+            <button
+              type="button"
+              disabled={selectedIndex >= entries.length - 1}
+              onClick={() => onSelectIndex(selectedIndex + 1)}
+              aria-label="Next record (J)"
+              title="Next record (J)"
+              className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
+            >
+              <kbd className="font-mono text-xs">J</kbd>
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close inspector"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          <dl className="grid grid-cols-1 gap-4 rounded-md border border-border-hairline bg-canvas-well p-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Outcome</dt>
+              <dd className="mt-1">
+                <span
+                  className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${
+                    entry.outcome === "SUCCESS"
+                      ? "border-status-green-border bg-status-green-soft text-status-green-text"
+                      : "border-status-red-border bg-status-red-soft text-status-red-text"
+                  }`}
+                >
+                  {entry.outcome}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">
+                Timestamp (UTC)
+              </dt>
+              <dd className="mt-1 font-mono text-xs tabular-nums text-ink-strong">
+                {formatTimestamp(entry.created_at)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Actor</dt>
+              <dd className="mt-1 text-sm font-medium text-ink-strong">
+                {entry.actor_name || entry.actor_email || "Anonymous"} (
+                {entry.actor_active_role})
+              </dd>
+              {entry.actor_id ? (
+                <dd className="mt-0.5 font-mono text-xs text-ink-muted">
+                  {entry.actor_id}
+                </dd>
+              ) : null}
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Target</dt>
+              <dd className="mt-1 text-sm font-medium text-ink-strong">
+                {entry.target_type}
+              </dd>
+              <dd className="mt-0.5 font-mono text-xs text-ink-muted">
+                {entry.target_id}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-medium text-ink-muted">Request ID</dt>
+              <dd className="mt-1 font-mono text-xs text-ink-strong">
+                {entry.request_id || "—"}
+              </dd>
+            </div>
+          </dl>
+
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              Metadata
+            </h3>
+            <pre className="overflow-x-auto rounded-md border border-border-hairline bg-canvas p-4 font-mono text-xs text-ink-strong">
+              {JSON.stringify(entry.metadata, null, 2)}
+            </pre>
+          </section>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 /** Append-only audit log explorer restricted to ADMIN and MANAGEMENT active roles. */
 export function AuditLogsPage() {
   const [outcome, setOutcome] = useState<AuditOutcomeFilter>("ALL");
@@ -163,6 +352,7 @@ export function AuditLogsPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [offset, setOffset] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const trimmedOperation = operationPrefix.trim();
   const trimmedQuery = searchQuery.trim();
@@ -212,11 +402,70 @@ export function AuditLogsPage() {
   const rows = data?.items ?? EMPTY_ITEMS;
   const total = data?.total ?? 0;
 
+  const tableColumns = useMemo(
+    () =>
+      columnHelper.columns([
+        ...columns,
+        columnHelper.display({
+          id: "inspect",
+          header: "Inspect",
+          cell: (info) => (
+            <button
+              type="button"
+              onClick={() => setSelectedIndex(info.row.index)}
+              aria-label={`Inspect ${info.row.original.operation} record`}
+              className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+            >
+              Inspect
+            </button>
+          ),
+        }),
+      ]),
+    [],
+  );
+
   const table = useTable({
     features: tableConfigFeatures,
-    columns,
+    columns: tableColumns,
     data: rows,
   });
+
+  const tableRows = table.getRowModel().rows;
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: tableRows.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 56,
+    overscan: 6,
+    initialRect: { width: 1000, height: 600 },
+    observeElementRect: (instance, cb) => {
+      const el = instance.scrollElement;
+      if (!el) {
+        return;
+      }
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        cb({
+          width: rect.width > 0 ? rect.width : 1000,
+          height: rect.height > 0 ? rect.height : 600,
+        });
+      };
+      measure();
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    },
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? totalSize - virtualRows[virtualRows.length - 1].end
+      : 0;
 
   const hasActiveFilters =
     outcome !== "ALL" ||
@@ -428,9 +677,12 @@ export function AuditLogsPage() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div
+              ref={scrollParentRef}
+              className="max-h-[600px] overflow-auto overscroll-contain"
+            >
               <table className="min-w-full border-collapse text-left text-sm">
-                <thead className="sticky top-0 border-b border-border-hairline bg-surface-muted">
+                <thead className="sticky top-0 z-10 border-b border-border-hairline bg-surface-muted">
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
@@ -448,18 +700,40 @@ export function AuditLogsPage() {
                   ))}
                 </thead>
                 <tbody className="divide-y divide-border-hairline">
-                  {table.getRowModel().rows.map((row) => (
-                    <tr key={row.id} className="align-top hover:bg-canvas">
-                      {row.getAllCells().map((cell) => (
-                        <td
-                          key={cell.id}
-                          className="whitespace-nowrap px-4 py-3 text-sm text-ink-body"
-                        >
-                          <table.FlexRender cell={cell} />
-                        </td>
-                      ))}
+                  {paddingTop > 0 ? (
+                    <tr>
+                      <td
+                        colSpan={tableColumns.length}
+                        style={{ height: `${paddingTop}px` }}
+                      />
                     </tr>
-                  ))}
+                  ) : null}
+                  {virtualRows.map((virtualRow) => {
+                    const row = tableRows[virtualRow.index];
+                    if (!row) {
+                      return null;
+                    }
+                    return (
+                      <tr key={row.id} className="align-top hover:bg-canvas">
+                        {row.getAllCells().map((cell) => (
+                          <td
+                            key={cell.id}
+                            className="whitespace-nowrap px-4 py-3 text-sm text-ink-body"
+                          >
+                            <table.FlexRender cell={cell} />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                  {paddingBottom > 0 ? (
+                    <tr>
+                      <td
+                        colSpan={tableColumns.length}
+                        style={{ height: `${paddingBottom}px` }}
+                      />
+                    </tr>
+                  ) : null}
                 </tbody>
               </table>
             </div>
@@ -494,6 +768,15 @@ export function AuditLogsPage() {
           </>
         )}
       </section>
+
+      {selectedIndex !== null ? (
+        <AuditInspectorDialog
+          entries={rows}
+          selectedIndex={selectedIndex}
+          onSelectIndex={setSelectedIndex}
+          onClose={() => setSelectedIndex(null)}
+        />
+      ) : null}
     </div>
   );
 }

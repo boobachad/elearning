@@ -18,7 +18,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
-import { SessionSummaryList } from "./SessionsPage";
+import { SessionTimeline } from "../components/SessionTimeline";
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -794,12 +794,15 @@ function SpecialGroupDetailView({
             />
           </div>
         ) : person ? (
-          <SessionSummaryList
-            sessions={sessionsQuery.data ?? []}
-            viewerRole={person.active_role}
-            viewerId={person.id}
-            emptyMessage="No teaching sessions recorded for this special group."
-          />
+          <div className="border-t border-border-hairline p-4">
+            <SessionTimeline
+              sessions={sessionsQuery.data ?? []}
+              viewerRole={person.active_role}
+              viewerId={person.id}
+              emptyMessage="No teaching sessions recorded for this special group."
+              showOpenButton
+            />
+          </div>
         ) : null}
       </section>
 

@@ -291,4 +291,66 @@ describe("AuditLogsPage", () => {
       vi.restoreAllMocks();
     }
   });
+
+  it("opens Slide-Over inspector dialog with metadata, request_id, J/K stepping, and Escape dismissal", async () => {
+    const admin = makePerson({ active_role: "ADMIN" });
+    const entries = [
+      makeAuditEntry(1, {
+        operation: "auth.login",
+        request_id: "req-inspect-1",
+        metadata: { method: "google", ip: "127.0.0.1" },
+      }),
+      makeAuditEntry(2, {
+        operation: "session.lock",
+        request_id: "req-inspect-2",
+        metadata: { reason: "manual_lock" },
+      }),
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(admin);
+      }
+      if (url.pathname === "/api/v1/audit-logs") {
+        return jsonResponse({ items: entries, total: entries.length });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/audit-logs"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("req-inspect-1")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Inspect/i })[0]);
+
+    const dialog = screen.getByRole("dialog", { name: /Audit record/i });
+    expect(dialog).toHaveAttribute("open");
+    expect(within(dialog).getByText("req-inspect-1")).toBeInTheDocument();
+    expect(within(dialog).getByText(/"method": "google"/)).toBeInTheDocument();
+
+    // Press J to step to next record
+    fireEvent.keyDown(window, { key: "j" });
+    expect(within(dialog).getByText("req-inspect-2")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/"reason": "manual_lock"/),
+    ).toBeInTheDocument();
+
+    // Press K to step back to previous record
+    fireEvent.keyDown(window, { key: "k" });
+    expect(within(dialog).getByText("req-inspect-1")).toBeInTheDocument();
+
+    // Escape closes dialog
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(
+      screen.queryByRole("dialog", { name: /Audit record/i }),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -166,14 +166,18 @@ export function PersonDashboardPage() {
         aria-label="Group summary"
         className="grid grid-cols-1 gap-4 sm:grid-cols-2"
       >
-        <div className="rounded-md border border-border-hairline bg-surface p-5">
-          <p className="text-xs font-medium text-ink-muted">Academic groups</p>
+        <div className="rounded-md border border-border-hairline bg-canvas-well p-5">
+          <p className="text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
+            Academic groups
+          </p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-ink-strong">
             {data.academic_group_count}
           </p>
         </div>
-        <div className="rounded-md border border-border-hairline bg-surface p-5">
-          <p className="text-xs font-medium text-ink-muted">Special groups</p>
+        <div className="rounded-md border border-border-hairline bg-canvas-well p-5">
+          <p className="text-xs font-medium uppercase tracking-[0.06em] text-ink-muted">
+            Special groups
+          </p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-ink-strong">
             {data.special_group_count}
           </p>

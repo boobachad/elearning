@@ -4,8 +4,9 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   type AccountStatus,
@@ -131,6 +132,43 @@ export function PeopleDirectoryPage() {
     data: rows,
   });
 
+  const tableRows = table.getRowModel().rows;
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: tableRows.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 48,
+    overscan: 8,
+    initialRect: { width: 1000, height: 600 },
+    observeElementRect: (instance, cb) => {
+      const el = instance.scrollElement;
+      if (!el) {
+        return;
+      }
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        cb({
+          width: rect.width > 0 ? rect.width : 1000,
+          height: rect.height > 0 ? rect.height : 600,
+        });
+      };
+      measure();
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    },
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? totalSize - virtualRows[virtualRows.length - 1].end
+      : 0;
+
   const hasActiveFilters = Boolean(trimmedQuery) || statusFilter !== "ALL";
 
   return (
@@ -224,7 +262,7 @@ export function PeopleDirectoryPage() {
 
       <section
         aria-label="People directory"
-        className="overflow-x-auto rounded-md border border-border-hairline bg-surface"
+        className="overflow-hidden rounded-md border border-border-hairline bg-surface"
       >
         {isPending ? (
           <div className="space-y-2 p-4" aria-busy="true">
@@ -253,39 +291,66 @@ export function PeopleDirectoryPage() {
             ) : null}
           </div>
         ) : (
-          <table className="min-w-full border-collapse text-left text-sm">
-            <thead className="sticky top-0 bg-surface-muted border-b border-border-hairline">
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => (
-                    <th
-                      key={header.id}
-                      scope="col"
-                      className="whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted"
-                    >
-                      {header.isPlaceholder ? null : (
-                        <table.FlexRender header={header} />
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              ))}
-            </thead>
-            <tbody className="divide-y divide-border-hairline">
-              {table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className="hover:bg-canvas">
-                  {row.getAllCells().map((cell) => (
+          <div
+            ref={scrollParentRef}
+            className="max-h-[600px] overflow-auto overscroll-contain"
+          >
+            <table className="min-w-full border-collapse text-left text-sm">
+              <thead className="sticky top-0 z-10 border-b border-border-hairline bg-surface-muted">
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <tr key={headerGroup.id}>
+                    {headerGroup.headers.map((header) => (
+                      <th
+                        key={header.id}
+                        scope="col"
+                        className="whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted"
+                      >
+                        {header.isPlaceholder ? null : (
+                          <table.FlexRender header={header} />
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                ))}
+              </thead>
+              <tbody className="divide-y divide-border-hairline">
+                {paddingTop > 0 ? (
+                  <tr>
                     <td
-                      key={cell.id}
-                      className="whitespace-nowrap px-4 py-3 text-sm text-ink-body"
-                    >
-                      <table.FlexRender cell={cell} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      colSpan={columns.length}
+                      style={{ height: `${paddingTop}px` }}
+                    />
+                  </tr>
+                ) : null}
+                {virtualRows.map((virtualRow) => {
+                  const row = tableRows[virtualRow.index];
+                  if (!row) {
+                    return null;
+                  }
+                  return (
+                    <tr key={row.id} className="hover:bg-canvas">
+                      {row.getAllCells().map((cell) => (
+                        <td
+                          key={cell.id}
+                          className="whitespace-nowrap px-4 py-3 text-sm text-ink-body"
+                        >
+                          <table.FlexRender cell={cell} />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+                {paddingBottom > 0 ? (
+                  <tr>
+                    <td
+                      colSpan={columns.length}
+                      style={{ height: `${paddingBottom}px` }}
+                    />
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>
