@@ -12,13 +12,12 @@ interface AlertBannerProps {
 }
 
 const VARIANT_CLASSES: Record<AlertVariant, string> = {
-  info: "border-border-hairline border-l-primary bg-surface-tint text-ink-strong",
+  info: "border-border-hairline bg-surface-tint text-ink-strong",
   success:
-    "border-status-green-border border-l-status-green-border bg-status-green-soft text-status-green-text",
+    "border-status-green-border bg-status-green-soft text-status-green-text",
   warning:
-    "border-status-amber-border border-l-status-amber-border bg-status-amber-soft text-status-amber-text",
-  error:
-    "border-status-red-border border-l-status-red-border bg-status-red-soft text-status-red-text",
+    "border-status-amber-border bg-status-amber-soft text-status-amber-text",
+  error: "border-status-red-border bg-status-red-soft text-status-red-text",
 };
 
 function VariantIcon({ variant }: { variant: AlertVariant }) {
@@ -34,7 +33,7 @@ function VariantIcon({ variant }: { variant: AlertVariant }) {
   }
 }
 
-/** USWDS-style inline alert banner with 4px left semantic accent bar. */
+/** Inline alert banner with uniform 1px semantic border and tinted surface. */
 export function AlertBanner({
   variant,
   title,
@@ -47,7 +46,7 @@ export function AlertBanner({
   return (
     <div
       role={role}
-      className={`rounded-sm border border-l-4 px-4 py-3 ${VARIANT_CLASSES[variant]} ${className}`.trim()}
+      className={`rounded-sm border px-4 py-3 ${VARIANT_CLASSES[variant]} ${className}`.trim()}
     >
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
