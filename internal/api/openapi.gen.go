@@ -17,6 +17,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AcademicTierRole.
+const (
+	INTAKE     AcademicTierRole = "INTAKE"
+	STRUCTURAL AcademicTierRole = "STRUCTURAL"
+	TERM       AcademicTierRole = "TERM"
+)
+
+// Valid indicates whether the value is a known member of the AcademicTierRole enum.
+func (e AcademicTierRole) Valid() bool {
+	switch e {
+	case INTAKE:
+		return true
+	case STRUCTURAL:
+		return true
+	case TERM:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccountStatus.
 const (
 	ACTIVE      AccountStatus = "ACTIVE"
@@ -414,18 +435,21 @@ type AcademicGroupSummary struct {
 type AcademicHierarchyLevel struct {
 	CreatedAt  time.Time          `json:"created_at"`
 	Id         openapi_types.UUID `json:"id"`
+	InUseCount *int               `json:"in_use_count,omitempty"`
 	IsRequired bool               `json:"is_required"`
 	Key        string             `json:"key"`
 	Label      string             `json:"label"`
 	Position   int                `json:"position"`
+	TierRole   *AcademicTierRole  `json:"tier_role,omitempty"`
 }
 
 // AcademicHierarchyLevelInput defines model for AcademicHierarchyLevelInput.
 type AcademicHierarchyLevelInput struct {
-	IsRequired bool   `json:"is_required"`
-	Key        string `json:"key"`
-	Label      string `json:"label"`
-	Position   int    `json:"position"`
+	IsRequired bool              `json:"is_required"`
+	Key        string            `json:"key"`
+	Label      string            `json:"label"`
+	Position   int               `json:"position"`
+	TierRole   *AcademicTierRole `json:"tier_role,omitempty"`
 }
 
 // AcademicHierarchyResponse defines model for AcademicHierarchyResponse.
@@ -433,6 +457,9 @@ type AcademicHierarchyResponse struct {
 	Levels []AcademicHierarchyLevel `json:"levels"`
 	Locked bool                     `json:"locked"`
 }
+
+// AcademicTierRole defines model for AcademicTierRole.
+type AcademicTierRole string
 
 // AccountStatus defines model for AccountStatus.
 type AccountStatus string
@@ -509,6 +536,21 @@ type AutoCreateGroupPreview struct {
 	EffectiveTo   *openapi_types.Date `json:"effective_to"`
 	Label         string              `json:"label"`
 	Tiers         TierValueMap        `json:"tiers"`
+}
+
+// BatchCreateAcademicGroupsRequest defines model for BatchCreateAcademicGroupsRequest.
+type BatchCreateAcademicGroupsRequest struct {
+	EffectiveFrom openapi_types.Date  `json:"effective_from"`
+	EffectiveTo   *openapi_types.Date `json:"effective_to"`
+	FixedTiers    TierValueMap        `json:"fixed_tiers"`
+	VaryingTiers  map[string][]string `json:"varying_tiers"`
+}
+
+// BatchCreateAcademicGroupsResponse defines model for BatchCreateAcademicGroupsResponse.
+type BatchCreateAcademicGroupsResponse struct {
+	Created           []AcademicGroup `json:"created"`
+	Existing          []AcademicGroup `json:"existing"`
+	TotalCombinations int             `json:"total_combinations"`
 }
 
 // BulkAssignInstructorsRequest defines model for BulkAssignInstructorsRequest.
@@ -1217,6 +1259,9 @@ type ListSubjectsParams struct {
 // CreateAcademicGroupJSONRequestBody defines body for CreateAcademicGroup for application/json ContentType.
 type CreateAcademicGroupJSONRequestBody = CreateAcademicGroupRequest
 
+// BatchCreateAcademicGroupsJSONRequestBody defines body for BatchCreateAcademicGroups for application/json ContentType.
+type BatchCreateAcademicGroupsJSONRequestBody = BatchCreateAcademicGroupsRequest
+
 // BulkAssignAcademicInstructorsJSONRequestBody defines body for BulkAssignAcademicInstructors for application/json ContentType.
 type BulkAssignAcademicInstructorsJSONRequestBody = BulkAssignInstructorsRequest
 
@@ -1330,6 +1375,9 @@ type ServerInterface interface {
 	// CreateAcademicGroup Create an academic group across configured hierarchy levels
 	// (POST /api/v1/academic-groups)
 	CreateAcademicGroup(w http.ResponseWriter, r *http.Request)
+	// BatchCreateAcademicGroups Create a Cartesian matrix of academic groups idempotently
+	// (POST /api/v1/academic-groups/batch-create)
+	BatchCreateAcademicGroups(w http.ResponseWriter, r *http.Request)
 	// BulkAssignAcademicInstructors Allocate active GUEST_INSTRUCTOR persons across explicit academic groups
 	// (POST /api/v1/academic-groups/bulk-assign-instructors)
 	BulkAssignAcademicInstructors(w http.ResponseWriter, r *http.Request)
@@ -1551,6 +1599,12 @@ func (_ Unimplemented) ListAcademicGroups(w http.ResponseWriter, r *http.Request
 // CreateAcademicGroup Create an academic group across configured hierarchy levels
 // (POST /api/v1/academic-groups)
 func (_ Unimplemented) CreateAcademicGroup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BatchCreateAcademicGroups Create a Cartesian matrix of academic groups idempotently
+// (POST /api/v1/academic-groups/batch-create)
+func (_ Unimplemented) BatchCreateAcademicGroups(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2041,6 +2095,20 @@ func (siw *ServerInterfaceWrapper) CreateAcademicGroup(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAcademicGroup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BatchCreateAcademicGroups operation middleware
+func (siw *ServerInterfaceWrapper) BatchCreateAcademicGroups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BatchCreateAcademicGroups(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4007,6 +4075,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/academic-groups", wrapper.CreateAcademicGroup)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/batch-create", wrapper.BatchCreateAcademicGroups)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/academic-groups/tier-options", wrapper.GetAcademicGroupTierOptions)
 	})
 	r.Group(func(r chi.Router) {
@@ -4281,6 +4352,70 @@ func (response CreateAcademicGroup409JSONResponse) VisitCreateAcademicGroupRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BatchCreateAcademicGroupsRequestObject struct {
+	Body *BatchCreateAcademicGroupsJSONRequestBody
+}
+
+type BatchCreateAcademicGroupsResponseObject interface {
+	VisitBatchCreateAcademicGroupsResponse(w http.ResponseWriter) error
+}
+
+type BatchCreateAcademicGroups200JSONResponse BatchCreateAcademicGroupsResponse
+
+func (response BatchCreateAcademicGroups200JSONResponse) VisitBatchCreateAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BatchCreateAcademicGroups400JSONResponse ErrorResponse
+
+func (response BatchCreateAcademicGroups400JSONResponse) VisitBatchCreateAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BatchCreateAcademicGroups401JSONResponse ErrorResponse
+
+func (response BatchCreateAcademicGroups401JSONResponse) VisitBatchCreateAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BatchCreateAcademicGroups403JSONResponse ErrorResponse
+
+func (response BatchCreateAcademicGroups403JSONResponse) VisitBatchCreateAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9193,6 +9328,9 @@ type StrictServerInterface interface {
 	// CreateAcademicGroup Create an academic group across configured hierarchy levels
 	// (POST /api/v1/academic-groups)
 	CreateAcademicGroup(ctx context.Context, request CreateAcademicGroupRequestObject) (CreateAcademicGroupResponseObject, error)
+	// BatchCreateAcademicGroups Create a Cartesian matrix of academic groups idempotently
+	// (POST /api/v1/academic-groups/batch-create)
+	BatchCreateAcademicGroups(ctx context.Context, request BatchCreateAcademicGroupsRequestObject) (BatchCreateAcademicGroupsResponseObject, error)
 	// BulkAssignAcademicInstructors Allocate active GUEST_INSTRUCTOR persons across explicit academic groups
 	// (POST /api/v1/academic-groups/bulk-assign-instructors)
 	BulkAssignAcademicInstructors(ctx context.Context, request BulkAssignAcademicInstructorsRequestObject) (BulkAssignAcademicInstructorsResponseObject, error)
@@ -9494,6 +9632,37 @@ func (sh *strictHandler) CreateAcademicGroup(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateAcademicGroupResponseObject); ok {
 		if err := validResponse.VisitCreateAcademicGroupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BatchCreateAcademicGroups operation middleware
+func (sh *strictHandler) BatchCreateAcademicGroups(w http.ResponseWriter, r *http.Request) {
+	var request BatchCreateAcademicGroupsRequestObject
+
+	var body BatchCreateAcademicGroupsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BatchCreateAcademicGroups(ctx, request.(BatchCreateAcademicGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BatchCreateAcademicGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BatchCreateAcademicGroupsResponseObject); ok {
+		if err := validResponse.VisitBatchCreateAcademicGroupsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

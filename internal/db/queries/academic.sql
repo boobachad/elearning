@@ -1,5 +1,5 @@
 -- name: ListAcademicHierarchyLevels :many
-SELECT id, position, key, label, is_required, created_at
+SELECT id, position, key, label, is_required, tier_role, created_at
 FROM academic_hierarchy_levels
 ORDER BY position ASC;
 
@@ -7,23 +7,65 @@ ORDER BY position ASC;
 SELECT count(*)::bigint
 FROM academic_groups;
 
+-- name: CountGroupsPerTierKey :many
+SELECT
+    kv.key::text AS tier_key,
+    count(*)::bigint AS non_null_count
+FROM academic_groups ag
+CROSS JOIN LATERAL jsonb_each_text(ag.tiers_lower) AS kv(key, value)
+WHERE kv.value IS NOT NULL
+  AND btrim(kv.value) <> ''
+GROUP BY kv.key;
+
+-- name: CountGroupsWithNonNullTierKey :one
+SELECT count(*)::bigint
+FROM academic_groups
+WHERE tiers_lower ->> sqlc.arg(tier_key)::text IS NOT NULL
+  AND btrim(tiers_lower ->> sqlc.arg(tier_key)::text) <> '';
+
+-- name: CountGroupsWithNullTierKey :one
+SELECT count(*)::bigint
+FROM academic_groups
+WHERE tiers_lower ->> sqlc.arg(tier_key)::text IS NULL
+   OR btrim(tiers_lower ->> sqlc.arg(tier_key)::text) = '';
+
 -- name: ClearAcademicHierarchyLevels :exec
 DELETE FROM academic_hierarchy_levels;
 
 -- name: InsertAcademicHierarchyLevel :one
-INSERT INTO academic_hierarchy_levels (position, key, label, is_required)
-VALUES ($1, $2, $3, $4)
-RETURNING id, position, key, label, is_required, created_at;
+INSERT INTO academic_hierarchy_levels (id, position, key, label, is_required, tier_role, created_at)
+VALUES (
+    COALESCE(sqlc.narg(id)::uuid, gen_random_uuid()),
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    COALESCE(sqlc.narg(created_at)::timestamptz, now())
+)
+RETURNING id, position, key, label, is_required, tier_role, created_at;
 
--- name: UpdateAcademicHierarchyLevelLabel :one
-UPDATE academic_hierarchy_levels
-SET label = $2
-WHERE id = $1
-RETURNING id, position, key, label, is_required, created_at;
+-- name: RebuildAcademicGroupSearchTexts :exec
+UPDATE academic_groups ag
+SET search_text = trim(
+    concat_ws(
+        ' ',
+        (
+            SELECT string_agg(
+                lower(btrim(ag.tiers_lower ->> ahl.key)),
+                ' ' ORDER BY ahl.position ASC
+            )
+            FROM academic_hierarchy_levels ahl
+            WHERE ag.tiers_lower ->> ahl.key IS NOT NULL
+              AND btrim(ag.tiers_lower ->> ahl.key) <> ''
+        ),
+        lower(ag.anchor_id)
+    )
+);
 
 -- name: CreateAcademicGroup :one
-INSERT INTO academic_groups (anchor_id, canonical_key, tiers, tiers_lower, effective_from, effective_to)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from, effective_to)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING
     id,
     anchor_id,
@@ -127,16 +169,25 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       sqlc.narg(lifecycle)::text IS NULL
       OR sqlc.narg(lifecycle)::text = 'ALL'
       OR (
-          CASE
-              WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-              WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
-              ELSE 'OPEN'
-          END
-      ) = sqlc.narg(lifecycle)::text
+          sqlc.narg(lifecycle)::text = 'OPEN'
+          AND (
+              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+          )
+      )
+      OR (
+          sqlc.narg(lifecycle)::text = 'NOT_STARTED'
+          AND ag.effective_from > CURRENT_DATE
+      )
+      OR (
+          sqlc.narg(lifecycle)::text = 'CLOSED'
+          AND ag.effective_to IS NOT NULL
+          AND ag.effective_to < CURRENT_DATE
+      )
   )
   AND (
       sqlc.narg(search_like)::text IS NULL
-      OR ag.canonical_key ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR ag.search_text ILIKE sqlc.narg(search_like)::text ESCAPE '\'
   )
   AND (
       sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -160,7 +211,7 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
           )
       )
   )
-ORDER BY ag.canonical_key ASC, ag.created_at ASC;
+ORDER BY ag.search_text ASC, ag.created_at ASC;
 
 -- name: LockAcademicGroupsByIDs :many
 SELECT
@@ -629,7 +680,7 @@ WHERE EXISTS (
       AND agia.instructor_id = $1
       AND agia.revoked_at IS NULL
 )
-ORDER BY ag.canonical_key ASC;
+ORDER BY ag.search_text ASC, ag.created_at ASC;
 
 -- name: ListPersonDashboardSpecialGroups :many
 SELECT

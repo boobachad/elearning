@@ -18,6 +18,7 @@ type AcademicGroup struct {
 	EffectiveTo   pgtype.Date        `json:"effective_to"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	SearchText    string             `json:"search_text"`
 }
 
 type AcademicGroupInstructorAllocation struct {
@@ -43,6 +44,7 @@ type AcademicHierarchyLevel struct {
 	Label      string             `json:"label"`
 	IsRequired bool               `json:"is_required"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	TierRole   string             `json:"tier_role"`
 }
 
 type AuditLog struct {

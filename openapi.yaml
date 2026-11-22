@@ -716,6 +716,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/academic-groups/batch-create:
+    post:
+      operationId: batchCreateAcademicGroups
+      summary: Create a Cartesian matrix of academic groups idempotently
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchCreateAcademicGroupsRequest"
+      responses:
+        "200":
+          description: Batch create summary with created and existing academic groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchCreateAcademicGroupsResponse"
+        "400":
+          description: Validation error, empty combinations, or batch limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/v1/academic-groups/tier-options:
     get:
       operationId: getAcademicGroupTierOptions
@@ -3392,6 +3428,13 @@ components:
         - OPEN
         - CLOSED
 
+    AcademicTierRole:
+      type: string
+      enum:
+        - STRUCTURAL
+        - INTAKE
+        - TERM
+
     AcademicHierarchyLevel:
       type: object
       additionalProperties: false
@@ -3414,6 +3457,11 @@ components:
           type: string
         is_required:
           type: boolean
+        tier_role:
+          $ref: "#/components/schemas/AcademicTierRole"
+        in_use_count:
+          type: integer
+          minimum: 0
         created_at:
           type: string
           format: date-time
@@ -3436,6 +3484,8 @@ components:
           type: string
         is_required:
           type: boolean
+        tier_role:
+          $ref: "#/components/schemas/AcademicTierRole"
 
     AcademicHierarchyResponse:
       type: object
@@ -3540,6 +3590,49 @@ components:
           type: string
           format: date
           nullable: true
+
+    BatchCreateAcademicGroupsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - fixed_tiers
+        - varying_tiers
+        - effective_from
+      properties:
+        fixed_tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        varying_tiers:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+
+    BatchCreateAcademicGroupsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - created
+        - existing
+        - total_combinations
+      properties:
+        created:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        existing:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        total_combinations:
+          type: integer
 
     TierLevelOptions:
       type: object

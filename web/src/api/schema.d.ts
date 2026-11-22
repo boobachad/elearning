@@ -346,6 +346,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/academic-groups/batch-create": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create a Cartesian matrix of academic groups idempotently */
+    post: operations["batchCreateAcademicGroups"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/academic-groups/tier-options": {
     parameters: {
       query?: never;
@@ -1195,6 +1212,8 @@ export interface components {
     GroupLifecycleState: "NOT_STARTED" | "OPEN" | "CLOSED";
     /** @enum {string} */
     GroupLifecycleFilter: "ALL" | "NOT_STARTED" | "OPEN" | "CLOSED";
+    /** @enum {string} */
+    AcademicTierRole: "STRUCTURAL" | "INTAKE" | "TERM";
     AcademicHierarchyLevel: {
       /** Format: uuid */
       id: string;
@@ -1202,6 +1221,8 @@ export interface components {
       key: string;
       label: string;
       is_required: boolean;
+      tier_role?: components["schemas"]["AcademicTierRole"];
+      in_use_count?: number;
       /** Format: date-time */
       created_at: string;
     };
@@ -1210,6 +1231,7 @@ export interface components {
       key: string;
       label: string;
       is_required: boolean;
+      tier_role?: components["schemas"]["AcademicTierRole"];
     };
     AcademicHierarchyResponse: {
       locked: boolean;
@@ -1248,6 +1270,21 @@ export interface components {
       effective_from: string;
       /** Format: date */
       effective_to?: string | null;
+    };
+    BatchCreateAcademicGroupsRequest: {
+      fixed_tiers: components["schemas"]["TierValueMap"];
+      varying_tiers: {
+        [key: string]: string[];
+      };
+      /** Format: date */
+      effective_from: string;
+      /** Format: date */
+      effective_to?: string | null;
+    };
+    BatchCreateAcademicGroupsResponse: {
+      created: components["schemas"]["AcademicGroup"][];
+      existing: components["schemas"]["AcademicGroup"][];
+      total_combinations: number;
     };
     TierLevelOptions: {
       key: string;
@@ -2778,6 +2815,57 @@ export interface operations {
       };
       /** @description Academic group with same canonical tiers already exists */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  batchCreateAcademicGroups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BatchCreateAcademicGroupsRequest"];
+      };
+    };
+    responses: {
+      /** @description Batch create summary with created and existing academic groups */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BatchCreateAcademicGroupsResponse"];
+        };
+      };
+      /** @description Validation error, empty combinations, or batch limit exceeded */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
         headers: {
           [name: string]: unknown;
         };

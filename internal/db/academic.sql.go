@@ -157,6 +157,70 @@ func (q *Queries) CountAcademicGroups(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const countGroupsPerTierKey = `-- name: CountGroupsPerTierKey :many
+SELECT
+    kv.key::text AS tier_key,
+    count(*)::bigint AS non_null_count
+FROM academic_groups ag
+CROSS JOIN LATERAL jsonb_each_text(ag.tiers_lower) AS kv(key, value)
+WHERE kv.value IS NOT NULL
+  AND btrim(kv.value) <> ''
+GROUP BY kv.key
+`
+
+type CountGroupsPerTierKeyRow struct {
+	TierKey      string `json:"tier_key"`
+	NonNullCount int64  `json:"non_null_count"`
+}
+
+func (q *Queries) CountGroupsPerTierKey(ctx context.Context) ([]CountGroupsPerTierKeyRow, error) {
+	rows, err := q.db.Query(ctx, countGroupsPerTierKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountGroupsPerTierKeyRow{}
+	for rows.Next() {
+		var i CountGroupsPerTierKeyRow
+		if err := rows.Scan(&i.TierKey, &i.NonNullCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countGroupsWithNonNullTierKey = `-- name: CountGroupsWithNonNullTierKey :one
+SELECT count(*)::bigint
+FROM academic_groups
+WHERE tiers_lower ->> $1::text IS NOT NULL
+  AND btrim(tiers_lower ->> $1::text) <> ''
+`
+
+func (q *Queries) CountGroupsWithNonNullTierKey(ctx context.Context, tierKey string) (int64, error) {
+	row := q.db.QueryRow(ctx, countGroupsWithNonNullTierKey, tierKey)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countGroupsWithNullTierKey = `-- name: CountGroupsWithNullTierKey :one
+SELECT count(*)::bigint
+FROM academic_groups
+WHERE tiers_lower ->> $1::text IS NULL
+   OR btrim(tiers_lower ->> $1::text) = ''
+`
+
+func (q *Queries) CountGroupsWithNullTierKey(ctx context.Context, tierKey string) (int64, error) {
+	row := q.db.QueryRow(ctx, countGroupsWithNullTierKey, tierKey)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSubjectAcademicGroups = `-- name: CountSubjectAcademicGroups :one
 SELECT count(*)::bigint
 FROM subject_academic_groups
@@ -171,8 +235,8 @@ func (q *Queries) CountSubjectAcademicGroups(ctx context.Context, subjectID pgty
 }
 
 const createAcademicGroup = `-- name: CreateAcademicGroup :one
-INSERT INTO academic_groups (anchor_id, canonical_key, tiers, tiers_lower, effective_from, effective_to)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from, effective_to)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING
     id,
     anchor_id,
@@ -193,6 +257,7 @@ RETURNING
 type CreateAcademicGroupParams struct {
 	AnchorID      string      `json:"anchor_id"`
 	CanonicalKey  string      `json:"canonical_key"`
+	SearchText    string      `json:"search_text"`
 	Tiers         []byte      `json:"tiers"`
 	TiersLower    []byte      `json:"tiers_lower"`
 	EffectiveFrom pgtype.Date `json:"effective_from"`
@@ -216,6 +281,7 @@ func (q *Queries) CreateAcademicGroup(ctx context.Context, arg CreateAcademicGro
 	row := q.db.QueryRow(ctx, createAcademicGroup,
 		arg.AnchorID,
 		arg.CanonicalKey,
+		arg.SearchText,
 		arg.Tiers,
 		arg.TiersLower,
 		arg.EffectiveFrom,
@@ -802,32 +868,57 @@ func (q *Queries) HasAnyAcademicGroupMembership(ctx context.Context, arg HasAnyA
 }
 
 const insertAcademicHierarchyLevel = `-- name: InsertAcademicHierarchyLevel :one
-INSERT INTO academic_hierarchy_levels (position, key, label, is_required)
-VALUES ($1, $2, $3, $4)
-RETURNING id, position, key, label, is_required, created_at
+INSERT INTO academic_hierarchy_levels (id, position, key, label, is_required, tier_role, created_at)
+VALUES (
+    COALESCE($6::uuid, gen_random_uuid()),
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    COALESCE($7::timestamptz, now())
+)
+RETURNING id, position, key, label, is_required, tier_role, created_at
 `
 
 type InsertAcademicHierarchyLevelParams struct {
-	Position   int32  `json:"position"`
-	Key        string `json:"key"`
-	Label      string `json:"label"`
-	IsRequired bool   `json:"is_required"`
+	Position   int32              `json:"position"`
+	Key        string             `json:"key"`
+	Label      string             `json:"label"`
+	IsRequired bool               `json:"is_required"`
+	TierRole   string             `json:"tier_role"`
+	ID         pgtype.UUID        `json:"id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
-func (q *Queries) InsertAcademicHierarchyLevel(ctx context.Context, arg InsertAcademicHierarchyLevelParams) (AcademicHierarchyLevel, error) {
+type InsertAcademicHierarchyLevelRow struct {
+	ID         pgtype.UUID        `json:"id"`
+	Position   int32              `json:"position"`
+	Key        string             `json:"key"`
+	Label      string             `json:"label"`
+	IsRequired bool               `json:"is_required"`
+	TierRole   string             `json:"tier_role"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) InsertAcademicHierarchyLevel(ctx context.Context, arg InsertAcademicHierarchyLevelParams) (InsertAcademicHierarchyLevelRow, error) {
 	row := q.db.QueryRow(ctx, insertAcademicHierarchyLevel,
 		arg.Position,
 		arg.Key,
 		arg.Label,
 		arg.IsRequired,
+		arg.TierRole,
+		arg.ID,
+		arg.CreatedAt,
 	)
-	var i AcademicHierarchyLevel
+	var i InsertAcademicHierarchyLevelRow
 	err := row.Scan(
 		&i.ID,
 		&i.Position,
 		&i.Key,
 		&i.Label,
 		&i.IsRequired,
+		&i.TierRole,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -956,16 +1047,25 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
       $3::text IS NULL
       OR $3::text = 'ALL'
       OR (
-          CASE
-              WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-              WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
-              ELSE 'OPEN'
-          END
-      ) = $3::text
+          $3::text = 'OPEN'
+          AND (
+              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+          )
+      )
+      OR (
+          $3::text = 'NOT_STARTED'
+          AND ag.effective_from > CURRENT_DATE
+      )
+      OR (
+          $3::text = 'CLOSED'
+          AND ag.effective_to IS NOT NULL
+          AND ag.effective_to < CURRENT_DATE
+      )
   )
   AND (
       $4::text IS NULL
-      OR ag.canonical_key ILIKE $4::text ESCAPE '\'
+      OR ag.search_text ILIKE $4::text ESCAPE '\'
   )
   AND (
       $5::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -989,7 +1089,7 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
           )
       )
   )
-ORDER BY ag.canonical_key ASC, ag.created_at ASC
+ORDER BY ag.search_text ASC, ag.created_at ASC
 `
 
 type ListAcademicGroupsParams struct {
@@ -1053,26 +1153,37 @@ func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroups
 }
 
 const listAcademicHierarchyLevels = `-- name: ListAcademicHierarchyLevels :many
-SELECT id, position, key, label, is_required, created_at
+SELECT id, position, key, label, is_required, tier_role, created_at
 FROM academic_hierarchy_levels
 ORDER BY position ASC
 `
 
-func (q *Queries) ListAcademicHierarchyLevels(ctx context.Context) ([]AcademicHierarchyLevel, error) {
+type ListAcademicHierarchyLevelsRow struct {
+	ID         pgtype.UUID        `json:"id"`
+	Position   int32              `json:"position"`
+	Key        string             `json:"key"`
+	Label      string             `json:"label"`
+	IsRequired bool               `json:"is_required"`
+	TierRole   string             `json:"tier_role"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListAcademicHierarchyLevels(ctx context.Context) ([]ListAcademicHierarchyLevelsRow, error) {
 	rows, err := q.db.Query(ctx, listAcademicHierarchyLevels)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AcademicHierarchyLevel{}
+	items := []ListAcademicHierarchyLevelsRow{}
 	for rows.Next() {
-		var i AcademicHierarchyLevel
+		var i ListAcademicHierarchyLevelsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Position,
 			&i.Key,
 			&i.Label,
 			&i.IsRequired,
+			&i.TierRole,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -1109,7 +1220,7 @@ WHERE EXISTS (
       AND agia.instructor_id = $1
       AND agia.revoked_at IS NULL
 )
-ORDER BY ag.canonical_key ASC
+ORDER BY ag.search_text ASC, ag.created_at ASC
 `
 
 type ListPersonDashboardAcademicGroupsRow struct {
@@ -1619,6 +1730,30 @@ func (q *Queries) MapSubjectToAcademicGroup(ctx context.Context, arg MapSubjectT
 	return subject_id, err
 }
 
+const rebuildAcademicGroupSearchTexts = `-- name: RebuildAcademicGroupSearchTexts :exec
+UPDATE academic_groups ag
+SET search_text = trim(
+    concat_ws(
+        ' ',
+        (
+            SELECT string_agg(
+                lower(btrim(ag.tiers_lower ->> ahl.key)),
+                ' ' ORDER BY ahl.position ASC
+            )
+            FROM academic_hierarchy_levels ahl
+            WHERE ag.tiers_lower ->> ahl.key IS NOT NULL
+              AND btrim(ag.tiers_lower ->> ahl.key) <> ''
+        ),
+        lower(ag.anchor_id)
+    )
+)
+`
+
+func (q *Queries) RebuildAcademicGroupSearchTexts(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, rebuildAcademicGroupSearchTexts)
+	return err
+}
+
 const removeSpecialGroupMember = `-- name: RemoveSpecialGroupMember :exec
 DELETE FROM special_group_memberships
 WHERE special_group_id = $1
@@ -1686,32 +1821,6 @@ type UpdateAcademicGroupEffectiveToParams struct {
 func (q *Queries) UpdateAcademicGroupEffectiveTo(ctx context.Context, arg UpdateAcademicGroupEffectiveToParams) error {
 	_, err := q.db.Exec(ctx, updateAcademicGroupEffectiveTo, arg.ID, arg.EffectiveTo)
 	return err
-}
-
-const updateAcademicHierarchyLevelLabel = `-- name: UpdateAcademicHierarchyLevelLabel :one
-UPDATE academic_hierarchy_levels
-SET label = $2
-WHERE id = $1
-RETURNING id, position, key, label, is_required, created_at
-`
-
-type UpdateAcademicHierarchyLevelLabelParams struct {
-	ID    pgtype.UUID `json:"id"`
-	Label string      `json:"label"`
-}
-
-func (q *Queries) UpdateAcademicHierarchyLevelLabel(ctx context.Context, arg UpdateAcademicHierarchyLevelLabelParams) (AcademicHierarchyLevel, error) {
-	row := q.db.QueryRow(ctx, updateAcademicHierarchyLevelLabel, arg.ID, arg.Label)
-	var i AcademicHierarchyLevel
-	err := row.Scan(
-		&i.ID,
-		&i.Position,
-		&i.Key,
-		&i.Label,
-		&i.IsRequired,
-		&i.CreatedAt,
-	)
-	return i, err
 }
 
 const updateSpecialGroup = `-- name: UpdateSpecialGroup :one

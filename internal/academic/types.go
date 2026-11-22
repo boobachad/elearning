@@ -15,9 +15,14 @@ const (
 	ErrCodeNotFound                   = "NOT_FOUND"
 	ErrCodeHierarchyLocked            = "HIERARCHY_LOCKED"
 	ErrCodeHierarchyNotConfigured     = "HIERARCHY_NOT_CONFIGURED"
+	ErrCodeHierarchyTierInUse         = "HIERARCHY_TIER_IN_USE"
+	ErrCodeHierarchyTierHasNulls      = "HIERARCHY_TIER_HAS_NULLS"
 	ErrCodeBatchTierRequired          = "BATCH_TIER_REQUIRED"
+	ErrCodeIntakeTierRequired         = "INTAKE_TIER_REQUIRED"
+	ErrCodeMultipleTermTiers          = "MULTIPLE_TERM_TIERS"
 	ErrCodeRequiredTierMissing        = "REQUIRED_TIER_MISSING"
 	ErrCodeInvalidTierKey             = "INVALID_TIER_KEY"
+	ErrCodeBatchLimitExceeded         = "BATCH_LIMIT_EXCEEDED"
 	ErrCodeAcademicGroupAlreadyExists = "ACADEMIC_GROUP_ALREADY_EXISTS"
 	ErrCodeSpecialGroupAlreadyExists  = "SPECIAL_GROUP_ALREADY_EXISTS"
 	ErrCodeSubjectAlreadyExists       = "SUBJECT_ALREADY_EXISTS"
@@ -39,6 +44,13 @@ const (
 	LifecycleNotStarted = "NOT_STARTED"
 	LifecycleOpen       = "OPEN"
 	LifecycleClosed     = "CLOSED"
+)
+
+// Tier roles classify academic hierarchy levels for cross-year isolation and rollover.
+const (
+	TierRoleStructural = "STRUCTURAL"
+	TierRoleIntake     = "INTAKE"
+	TierRoleTerm       = "TERM"
 )
 
 // NoneTierSentinel represents an explicit filter for omitted optional tiers.
@@ -104,6 +116,8 @@ type HierarchyLevel struct {
 	Key        string
 	Label      string
 	IsRequired bool
+	TierRole   string
+	InUseCount int
 	CreatedAt  time.Time
 }
 
@@ -113,6 +127,7 @@ type HierarchyLevelInput struct {
 	Key        string
 	Label      string
 	IsRequired bool
+	TierRole   string
 }
 
 // HierarchyConfig contains the university's ordered tiers and whether structural edits are locked.
@@ -165,6 +180,21 @@ type CreateAcademicGroupInput struct {
 	Tiers         map[string]*string
 	EffectiveFrom time.Time
 	EffectiveTo   *time.Time
+}
+
+// BatchCreateAcademicGroupsInput holds inputs for idempotently creating a Cartesian matrix of AcademicGroups.
+type BatchCreateAcademicGroupsInput struct {
+	FixedTiers    map[string]*string
+	VaryingTiers  map[string][]string
+	EffectiveFrom time.Time
+	EffectiveTo   *time.Time
+}
+
+// BatchCreateAcademicGroupsResult reports created and existing AcademicGroups from batch creation.
+type BatchCreateAcademicGroupsResult struct {
+	Created           []AcademicGroup
+	Existing          []AcademicGroup
+	TotalCombinations int
 }
 
 // ListAcademicGroupsFilter holds faceted prefix query parameters for listing AcademicGroups.

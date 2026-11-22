@@ -101,6 +101,7 @@ var routeCapabilities = map[string]auth.Capability{
 	"DELETE /api/v1/persons/{id}/google":                                 auth.CapPersonGoogleUnlink,
 	"PUT /api/v1/academic-hierarchy":                                     auth.CapAcademicHierarchyManage,
 	"POST /api/v1/academic-groups":                                       auth.CapAcademicGroupCreate,
+	"POST /api/v1/academic-groups/batch-create":                          auth.CapAcademicGroupCreate,
 	"POST /api/v1/academic-groups/bulk-close":                            auth.CapAcademicGroupUpdate,
 	"POST /api/v1/academic-groups/bulk-assign-instructors":               auth.CapInstructorGroupAssign,
 	"DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId}":   auth.CapInstructorGroupRevoke,

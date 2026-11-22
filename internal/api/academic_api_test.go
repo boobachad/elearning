@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -181,19 +182,59 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	}
 	g2 := decodeJSON[api.AcademicGroup](t, res.body)
 
-	// Structural change must return 409 HIERARCHY_LOCKED.
+	// Removing used tier key must return 409 HIERARCHY_TIER_IN_USE.
 	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
 		"levels": []map[string]any{
 			{"position": 1, "key": "college", "label": "College", "is_required": true},
-			{"position": 2, "key": "batch", "label": "Batch", "is_required": true},
+			{"position": 2, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
 		},
 	}, &mgmtCookies)
 	if res.status != http.StatusConflict {
-		t.Fatalf("expected 409 HIERARCHY_LOCKED, got %d (%s)", res.status, res.body)
+		t.Fatalf("expected 409 HIERARCHY_TIER_IN_USE, got %d (%s)", res.status, res.body)
 	}
 	errBody := decodeJSON[api.ErrorResponse](t, res.body)
-	if errBody.Code != academic.ErrCodeHierarchyLocked {
-		t.Fatalf("expected HIERARCHY_LOCKED code, got %+v", errBody)
+	if errBody.Code != academic.ErrCodeHierarchyTierInUse {
+		t.Fatalf("expected HIERARCHY_TIER_IN_USE code, got %+v", errBody)
+	}
+
+	// Tightening optional specialization with existing nulls must return 409 HIERARCHY_TIER_HAS_NULLS.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "degree", "label": "Degree", "is_required": true},
+			{"position": 3, "key": "specialization", "label": "Specialization", "is_required": true},
+			{"position": 4, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
+			{"position": 5, "key": "semester", "label": "Semester", "is_required": true, "tier_role": "TERM"},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusConflict {
+		t.Fatalf("expected 409 HIERARCHY_TIER_HAS_NULLS, got %d (%s)", res.status, res.body)
+	}
+	errBody = decodeJSON[api.ErrorResponse](t, res.body)
+	if errBody.Code != academic.ErrCodeHierarchyTierHasNulls {
+		t.Fatalf("expected HIERARCHY_TIER_HAS_NULLS code, got %+v", errBody)
+	}
+
+	// Missing INTAKE tier -> 400 INTAKE_TIER_REQUIRED.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true, "tier_role": "STRUCTURAL"},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusBadRequest || decodeJSON[api.ErrorResponse](t, res.body).Code != academic.ErrCodeIntakeTierRequired {
+		t.Fatalf("expected 400 INTAKE_TIER_REQUIRED, got %d (%s)", res.status, res.body)
+	}
+
+	// Multiple TERM tiers -> 400 MULTIPLE_TERM_TIERS.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
+			{"position": 2, "key": "semester", "label": "Semester", "is_required": true, "tier_role": "TERM"},
+			{"position": 3, "key": "term2", "label": "Term 2", "is_required": false, "tier_role": "TERM"},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusBadRequest || decodeJSON[api.ErrorResponse](t, res.body).Code != academic.ErrCodeMultipleTermTiers {
+		t.Fatalf("expected 400 MULTIPLE_TERM_TIERS, got %d (%s)", res.status, res.body)
 	}
 
 	// Sparse + tiers[specialization]=__none__ HTTP query matches only g1.
@@ -379,5 +420,132 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug, nil, &guestCookies)
 	if res.status != http.StatusForbidden {
 		t.Fatalf("expected 403 for revoked guest instructor, got %d (%s)", res.status, res.body)
+	}
+}
+
+func TestAcademicGroupsBatchCreateAndSearchHTTP(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	enrStu := "ENR-BATCH-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student User", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "degree", "label": "Degree", "is_required": true},
+			{"position": 3, "key": "specialization", "label": "Specialization", "is_required": false},
+			{"position": 4, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
+			{"position": 5, "key": "semester", "label": "Semester", "is_required": true, "tier_role": "TERM"},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 PutAcademicHierarchy, got %d (%s)", res.status, res.body)
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+
+	// Student forbidden -> 403.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/batch-create", map[string]any{
+		"fixed_tiers":    map[string]any{"college": "LIT", "degree": "B.Tech", "batch": "2024-2028"},
+		"varying_tiers":  map[string][]string{"semester": {"S1"}},
+		"effective_from": today,
+	}, &stuCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for student batch-create, got %d (%s)", res.status, res.body)
+	}
+
+	// > 200 combinations -> 400 BATCH_LIMIT_EXCEEDED.
+	over := make([]string, 201)
+	for i := range over {
+		over[i] = fmt.Sprintf("S%03d", i+1)
+	}
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/batch-create", map[string]any{
+		"fixed_tiers":    map[string]any{"college": "LIT", "degree": "B.Tech", "batch": "2024-2028"},
+		"varying_tiers":  map[string][]string{"semester": over},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusBadRequest || decodeJSON[api.ErrorResponse](t, res.body).Code != academic.ErrCodeBatchLimitExceeded {
+		t.Fatalf("expected 400 BATCH_LIMIT_EXCEEDED, got %d (%s)", res.status, res.body)
+	}
+
+	// Batch create 2x2 = 4 cohorts including "AI & ML".
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/batch-create", map[string]any{
+		"fixed_tiers": map[string]any{
+			"college": "LIT",
+			"degree":  "B.Tech",
+			"batch":   "2024-2028",
+		},
+		"varying_tiers": map[string][]string{
+			"specialization": {"AI & ML", "Data Science"},
+			"semester":       {"S1", "S2"},
+		},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 batch-create, got %d (%s)", res.status, res.body)
+	}
+	batch1 := decodeJSON[api.BatchCreateAcademicGroupsResponse](t, res.body)
+	if batch1.TotalCombinations != 4 || len(batch1.Created) != 4 || len(batch1.Existing) != 0 {
+		t.Fatalf("unexpected batch1 result: %+v", batch1)
+	}
+
+	// Repeat with 1 new semester (2x3 = 6 total: 4 existing, 2 created).
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/batch-create", map[string]any{
+		"fixed_tiers": map[string]any{
+			"college": "LIT",
+			"degree":  "B.Tech",
+			"batch":   "2024-2028",
+		},
+		"varying_tiers": map[string][]string{
+			"specialization": {"AI & ML", "Data Science"},
+			"semester":       {"S1", "S2", "S3"},
+		},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 repeat batch-create, got %d (%s)", res.status, res.body)
+	}
+	batch2 := decodeJSON[api.BatchCreateAcademicGroupsResponse](t, res.body)
+	if batch2.TotalCombinations != 6 || len(batch2.Created) != 2 || len(batch2.Existing) != 4 {
+		t.Fatalf("unexpected batch2 result: %+v", batch2)
+	}
+
+	// Search q="AI & ML" with lifecycle=OPEN returns the 3 AI & ML groups.
+	searchURL := srv.URL + "/api/v1/academic-groups?lifecycle=OPEN&q=" + url.QueryEscape("AI & ML")
+	res = doJSONRequest(t, http.MethodGet, searchURL, nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 search q='AI & ML', got %d (%s)", res.status, res.body)
+	}
+	listResp := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if len(listResp.Items) != 3 {
+		t.Fatalf("expected 3 AI & ML groups, got %d (%+v)", len(listResp.Items), listResp.Items)
+	}
+
+	// Hierarchy GET exposes tier_role and in_use_count.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-hierarchy", nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 get hierarchy, got %d (%s)", res.status, res.body)
+	}
+	hResp := decodeJSON[api.AcademicHierarchyResponse](t, res.body)
+	if len(hResp.Levels) != 5 || hResp.Levels[3].TierRole == nil || *hResp.Levels[3].TierRole != api.INTAKE || hResp.Levels[3].InUseCount == nil || *hResp.Levels[3].InUseCount != 6 {
+		t.Fatalf("expected batch level tier_role=INTAKE and in_use_count=6, got %+v", hResp.Levels)
 	}
 }

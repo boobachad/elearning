@@ -36,11 +36,16 @@ func (s *Server) PutAcademicHierarchy(ctx context.Context, request PutAcademicHi
 
 	inputs := make([]academic.HierarchyLevelInput, 0, len(request.Body.Levels))
 	for _, lvl := range request.Body.Levels {
+		tierRole := ""
+		if lvl.TierRole != nil {
+			tierRole = string(*lvl.TierRole)
+		}
 		inputs = append(inputs, academic.HierarchyLevelInput{
 			Position:   lvl.Position,
 			Key:        lvl.Key,
 			Label:      lvl.Label,
 			IsRequired: lvl.IsRequired,
+			TierRole:   tierRole,
 		})
 	}
 
@@ -148,6 +153,64 @@ func (s *Server) CreateAcademicGroup(ctx context.Context, request CreateAcademic
 		"canonical_key": created.CanonicalKey,
 	})
 	return CreateAcademicGroup201JSONResponse(toAPIAcademicGroup(created)), nil
+}
+
+func (s *Server) BatchCreateAcademicGroups(ctx context.Context, request BatchCreateAcademicGroupsRequestObject) (BatchCreateAcademicGroupsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return BatchCreateAcademicGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BatchCreateAcademicGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	var effTo *time.Time
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+
+	res, err := s.academic.BatchCreateAcademicGroups(ctx, academic.BatchCreateAcademicGroupsInput{
+		FixedTiers:    map[string]*string(request.Body.FixedTiers),
+		VaryingTiers:  request.Body.VaryingTiers,
+		EffectiveFrom: request.Body.EffectiveFrom.Time,
+		EffectiveTo:   effTo,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BatchCreateAcademicGroups400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BatchCreateAcademicGroups403JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	createdAPI := make([]AcademicGroup, 0, len(res.Created))
+	for _, g := range res.Created {
+		createdAPI = append(createdAPI, toAPIAcademicGroup(g))
+	}
+	existingAPI := make([]AcademicGroup, 0, len(res.Existing))
+	for _, g := range res.Existing {
+		existingAPI = append(existingAPI, toAPIAcademicGroup(g))
+	}
+
+	s.recordActorAudit(ctx, session, "academic_group.batch_create", "academic_group", "batch", audit.OutcomeSuccess, map[string]any{
+		"total_combinations": res.TotalCombinations,
+		"created_count":      len(res.Created),
+		"existing_count":     len(res.Existing),
+	})
+
+	return BatchCreateAcademicGroups200JSONResponse{
+		Created:           createdAPI,
+		Existing:          existingAPI,
+		TotalCombinations: res.TotalCombinations,
+	}, nil
 }
 
 func (s *Server) GetAcademicGroupTierOptions(ctx context.Context, request GetAcademicGroupTierOptionsRequestObject) (GetAcademicGroupTierOptionsResponseObject, error) {
@@ -1073,12 +1136,16 @@ func extractTierFilters(ctx context.Context, rawParams *[]string) (map[string]st
 func toAPIAcademicHierarchyResponse(cfg academic.HierarchyConfig) AcademicHierarchyResponse {
 	levels := make([]AcademicHierarchyLevel, 0, len(cfg.Levels))
 	for _, l := range cfg.Levels {
+		role := AcademicTierRole(l.TierRole)
+		inUse := l.InUseCount
 		levels = append(levels, AcademicHierarchyLevel{
 			Id:         openapi_types.UUID(l.ID),
 			Position:   l.Position,
 			Key:        l.Key,
 			Label:      l.Label,
 			IsRequired: l.IsRequired,
+			TierRole:   &role,
+			InUseCount: &inUse,
 			CreatedAt:  l.CreatedAt,
 		})
 	}

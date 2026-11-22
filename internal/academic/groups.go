@@ -62,9 +62,11 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 			if genErr != nil {
 				return genErr
 			}
+			searchText := BuildAcademicGroupSearchText(cfg.Levels, tiersDisplay, anchorID)
 			row, insErr := qtx.CreateAcademicGroup(ctx, db.CreateAcademicGroupParams{
 				AnchorID:      anchorID,
 				CanonicalKey:  canonicalKey,
+				SearchText:    searchText,
 				Tiers:         tiersJSON,
 				TiersLower:    tiersLowerJSON,
 				EffectiveFrom: pgDate(effFrom),
@@ -93,6 +95,219 @@ func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicG
 		return AcademicGroup{}, err
 	}
 	return created, nil
+}
+
+const maxBatchCreateCombinations = 200
+
+// BatchCreateAcademicGroups idempotently creates a Cartesian matrix of AcademicGroups under a single advisory lock.
+func (s *Service) BatchCreateAcademicGroups(ctx context.Context, input BatchCreateAcademicGroupsInput) (BatchCreateAcademicGroupsResult, error) {
+	effFrom := NormalizeDate(input.EffectiveFrom)
+	var effTo *time.Time
+	if input.EffectiveTo != nil {
+		d := NormalizeDate(*input.EffectiveTo)
+		if d.Before(effFrom) {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
+		}
+		effTo = &d
+	}
+
+	if len(input.VaryingTiers) == 0 {
+		return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, "varying_tiers must contain at least one tier")
+	}
+
+	fixedNorm := make(map[string]*string, len(input.FixedTiers))
+	for k, v := range input.FixedTiers {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "" {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Invalid tier key %q", k))
+		}
+		if _, dup := fixedNorm[lk]; dup {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier key %q in fixed_tiers", lk))
+		}
+		fixedNorm[lk] = v
+	}
+
+	varyingNorm := make(map[string][]string, len(input.VaryingTiers))
+	for k, rawVals := range input.VaryingTiers {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "" {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Invalid tier key %q", k))
+		}
+		if _, dup := varyingNorm[lk]; dup {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier key %q in varying_tiers", lk))
+		}
+		if _, overlap := fixedNorm[lk]; overlap {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Tier key %q cannot appear in both fixed_tiers and varying_tiers", lk))
+		}
+
+		seenVals := make(map[string]struct{}, len(rawVals))
+		vals := make([]string, 0, len(rawVals))
+		for _, rv := range rawVals {
+			trimmed := strings.TrimSpace(rv)
+			if trimmed == "" {
+				continue
+			}
+			lower := strings.ToLower(trimmed)
+			if _, ok := seenVals[lower]; ok {
+				continue
+			}
+			seenVals[lower] = struct{}{}
+			vals = append(vals, trimmed)
+		}
+		if len(vals) == 0 {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("varying_tiers[%q] must contain at least one non-empty value", lk))
+		}
+		varyingNorm[lk] = vals
+	}
+
+	totalCombinations := 1
+	for _, vals := range varyingNorm {
+		if totalCombinations > maxBatchCreateCombinations/len(vals) {
+			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeBatchLimitExceeded, fmt.Sprintf("Batch create exceeds maximum of %d combinations", maxBatchCreateCombinations))
+		}
+		totalCombinations *= len(vals)
+	}
+
+	var result BatchCreateAcademicGroupsResult
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
+			return fmt.Errorf("acquire hierarchy lock: %w", lockErr)
+		}
+		qtx := s.queries.WithTx(tx)
+
+		cfg, cfgErr := s.loadHierarchyConfig(ctx, qtx)
+		if cfgErr != nil {
+			return cfgErr
+		}
+		if len(cfg.Levels) == 0 {
+			return badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before creating academic groups")
+		}
+
+		known := make(map[string]struct{}, len(cfg.Levels))
+		for _, lvl := range cfg.Levels {
+			known[lvl.Key] = struct{}{}
+		}
+		for k := range fixedNorm {
+			if _, ok := known[k]; !ok {
+				return badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q", k))
+			}
+		}
+		for k := range varyingNorm {
+			if _, ok := known[k]; !ok {
+				return badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q", k))
+			}
+		}
+
+		type axis struct {
+			key    string
+			values []string
+		}
+		axes := make([]axis, 0, len(varyingNorm))
+		for _, lvl := range cfg.Levels {
+			if vals, ok := varyingNorm[lvl.Key]; ok {
+				axes = append(axes, axis{key: lvl.Key, values: vals})
+			}
+		}
+
+		combos := make([]map[string]*string, 0, totalCombinations)
+		indices := make([]int, len(axes))
+		for i := 0; i < totalCombinations; i++ {
+			merged := make(map[string]*string, len(fixedNorm)+len(axes))
+			for fk, fv := range fixedNorm {
+				merged[fk] = fv
+			}
+			for axIdx, ax := range axes {
+				val := ax.values[indices[axIdx]]
+				merged[ax.key] = &val
+			}
+			combos = append(combos, merged)
+
+			for pos := len(axes) - 1; pos >= 0; pos-- {
+				indices[pos]++
+				if indices[pos] < len(axes[pos].values) {
+					break
+				}
+				indices[pos] = 0
+			}
+		}
+
+		created := make([]AcademicGroup, 0, totalCombinations)
+		existing := make([]AcademicGroup, 0)
+
+		for _, combo := range combos {
+			tiersDisplay, tiersLower, canonicalKey, valErr := BuildAcademicGroupTiers(cfg.Levels, combo)
+			if valErr != nil {
+				return valErr
+			}
+
+			existingRow, lookupErr := qtx.GetAcademicGroupByCanonicalKey(ctx, canonicalKey)
+			if lookupErr == nil {
+				grp, mapErr := ToAcademicGroup(cfg.Levels, existingRow.ID, existingRow.AnchorID, existingRow.CanonicalKey, existingRow.Tiers, existingRow.EffectiveFrom, existingRow.EffectiveTo, existingRow.LifecycleState, existingRow.CreatedAt, existingRow.UpdatedAt)
+				if mapErr != nil {
+					return mapErr
+				}
+				existing = append(existing, grp)
+				continue
+			}
+			if !errors.Is(lookupErr, pgx.ErrNoRows) {
+				return fmt.Errorf("lookup academic group by canonical_key: %w", lookupErr)
+			}
+
+			tiersJSON, mErr := json.Marshal(tiersDisplay)
+			if mErr != nil {
+				return fmt.Errorf("marshal tiers: %w", mErr)
+			}
+			tiersLowerJSON, mErr := json.Marshal(tiersLower)
+			if mErr != nil {
+				return fmt.Errorf("marshal tiers_lower: %w", mErr)
+			}
+
+			inserted := false
+			for attempt := 0; attempt < 5; attempt++ {
+				anchorID, genErr := GenerateAnchorID()
+				if genErr != nil {
+					return genErr
+				}
+				searchText := BuildAcademicGroupSearchText(cfg.Levels, tiersDisplay, anchorID)
+				row, insErr := qtx.CreateAcademicGroup(ctx, db.CreateAcademicGroupParams{
+					AnchorID:      anchorID,
+					CanonicalKey:  canonicalKey,
+					SearchText:    searchText,
+					Tiers:         tiersJSON,
+					TiersLower:    tiersLowerJSON,
+					EffectiveFrom: pgDate(effFrom),
+					EffectiveTo:   pgOptionalDate(effTo),
+				})
+				if insErr != nil {
+					if isUniqueViolation(insErr, "academic_groups_anchor_id_key") {
+						continue
+					}
+					return fmt.Errorf("batch create academic group: %w", insErr)
+				}
+				grp, mapErr := ToAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+				if mapErr != nil {
+					return mapErr
+				}
+				created = append(created, grp)
+				inserted = true
+				break
+			}
+			if !inserted {
+				return fmt.Errorf("failed to generate unique academic group anchor_id")
+			}
+		}
+
+		result = BatchCreateAcademicGroupsResult{
+			Created:           created,
+			Existing:          existing,
+			TotalCombinations: totalCombinations,
+		}
+		return nil
+	})
+	if err != nil {
+		return BatchCreateAcademicGroupsResult{}, err
+	}
+	return result, nil
 }
 
 // EnsureAcademicGroupByTiersTx resolves an AcademicGroup by canonical_key inside tx or creates it
@@ -151,9 +366,11 @@ func (s *Service) EnsureAcademicGroupByTiersTx(
 		if genErr != nil {
 			return AcademicGroup{}, false, genErr
 		}
+		searchText := BuildAcademicGroupSearchText(levels, tiersDisplay, anchorID)
 		row, insErr := qtx.CreateAcademicGroup(ctx, db.CreateAcademicGroupParams{
 			AnchorID:      anchorID,
 			CanonicalKey:  canonicalKey,
+			SearchText:    searchText,
 			Tiers:         tiersJSON,
 			TiersLower:    tiersLowerJSON,
 			EffectiveFrom: pgDate(effFrom),
@@ -600,7 +817,7 @@ func ensureAcademicGroupVisible(ctx context.Context, q *db.Queries, groupID uuid
 }
 
 // BuildAcademicGroupTiers normalizes raw tier values against hierarchy levels and returns
-// display tiers, lowercased tiers, and the deterministic canonical_key.
+// display tiers, lowercased tiers, and the lossless key-sorted canonical_key (omitting blank/nil optional tiers).
 func BuildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (map[string]*string, map[string]*string, string, error) {
 	known := make(map[string]struct{}, len(levels))
 	normalizedIn := make(map[string]*string, len(raw))
@@ -617,7 +834,11 @@ func BuildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (m
 
 	tiersDisplay := make(map[string]*string, len(levels))
 	tiersLower := make(map[string]*string, len(levels))
-	segments := make([]string, 0, len(levels))
+	type canonicalPart struct {
+		key     string
+		segment string
+	}
+	parts := make([]canonicalPart, 0, len(levels))
 
 	for _, lvl := range levels {
 		trimmed := trimOptionalString(normalizedIn[lvl.Key])
@@ -627,16 +848,55 @@ func BuildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (m
 			}
 			tiersDisplay[lvl.Key] = nil
 			tiersLower[lvl.Key] = nil
-			segments = append(segments, lvl.Key+"=")
 			continue
 		}
 		lower := strings.ToLower(*trimmed)
 		tiersDisplay[lvl.Key] = trimmed
 		tiersLower[lvl.Key] = &lower
-		segments = append(segments, encodeCanonicalSegment(lvl.Key, lower))
+		parts = append(parts, canonicalPart{
+			key:     lvl.Key,
+			segment: encodeCanonicalSegment(lvl.Key, lower),
+		})
+	}
+
+	sort.Slice(parts, func(i, j int) bool {
+		return parts[i].key < parts[j].key
+	})
+	segments := make([]string, len(parts))
+	for i, p := range parts {
+		segments[i] = p.segment
 	}
 
 	return tiersDisplay, tiersLower, strings.Join(segments, "|"), nil
+}
+
+// BuildAcademicGroupSearchText builds the position-ordered lowercase search_text for an
+// AcademicGroup by joining non-empty tier values in hierarchy position order plus anchorID.
+func BuildAcademicGroupSearchText(levels []HierarchyLevel, tiers map[string]*string, anchorID string) string {
+	ordered := make([]HierarchyLevel, len(levels))
+	copy(ordered, levels)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Position == ordered[j].Position {
+			return ordered[i].Key < ordered[j].Key
+		}
+		return ordered[i].Position < ordered[j].Position
+	})
+
+	parts := make([]string, 0, len(ordered)+1)
+	for _, lvl := range ordered {
+		val := tiers[lvl.Key]
+		if val == nil {
+			continue
+		}
+		trimmed := strings.TrimSpace(*val)
+		if trimmed != "" {
+			parts = append(parts, strings.ToLower(trimmed))
+		}
+	}
+	if trimmedAnchor := strings.ToLower(strings.TrimSpace(anchorID)); trimmedAnchor != "" {
+		parts = append(parts, trimmedAnchor)
+	}
+	return strings.Join(parts, " ")
 }
 
 func normalizeFilterMap(raw map[string]string) map[string]string {
