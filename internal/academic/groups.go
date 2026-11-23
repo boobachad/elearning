@@ -400,20 +400,30 @@ func (s *Service) EnsureAcademicGroupByTiersTx(
 	return AcademicGroup{}, false, fmt.Errorf("failed to generate unique academic group anchor_id")
 }
 
-// ListAcademicGroups executes a role-scoped faceted prefix query over academic_groups.
-func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPrincipal, filter ListAcademicGroupsFilter) ([]AcademicGroup, error) {
+// ListAcademicGroups executes a role-scoped faceted prefix query over academic_groups with pagination.
+func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPrincipal, filter ListAcademicGroupsFilter) (ListAcademicGroupsResult, error) {
 	if !isValidLifecycleFilter(filter.Lifecycle) {
-		return nil, badRequestError(ErrCodeBadRequest, "Invalid lifecycle filter")
+		return ListAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, "Invalid lifecycle filter")
+	}
+	if filter.Limit < 0 || filter.Limit > 500 {
+		return ListAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, "limit must be between 1 and 500")
+	}
+	if filter.Offset < 0 {
+		return ListAcademicGroupsResult{}, badRequestError(ErrCodeBadRequest, "offset must be >= 0")
+	}
+	limit := filter.Limit
+	if limit == 0 {
+		limit = 200
 	}
 
 	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
 	if err != nil {
-		return nil, err
+		return ListAcademicGroupsResult{}, err
 	}
 
 	tiersContain, noneKeys, err := buildTierFilterArgs(filter.Tiers)
 	if err != nil {
-		return nil, err
+		return ListAcademicGroupsResult{}, err
 	}
 
 	var lifecycleArg *string
@@ -433,24 +443,96 @@ func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPri
 		SearchLike:   searchArg,
 		ViewerRole:   string(viewer.ActiveRole),
 		ViewerID:     pgUUID(viewer.PersonID),
+		PageLimit:    int32(limit),
+		PageOffset:   int32(filter.Offset),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list academic groups: %w", err)
+		return ListAcademicGroupsResult{}, fmt.Errorf("list academic groups: %w", err)
+	}
+
+	totalCount := 0
+	if len(rows) > 0 {
+		totalCount = int(rows[0].TotalCount)
+	} else if filter.Offset > 0 {
+		cnt, cntErr := s.queries.CountFilteredAcademicGroups(ctx, db.CountFilteredAcademicGroupsParams{
+			TiersContain: tiersContain,
+			NoneKeys:     noneKeys,
+			Lifecycle:    lifecycleArg,
+			SearchLike:   searchArg,
+			ViewerRole:   string(viewer.ActiveRole),
+			ViewerID:     pgUUID(viewer.PersonID),
+		})
+		if cntErr != nil {
+			return ListAcademicGroupsResult{}, fmt.Errorf("count academic groups: %w", cntErr)
+		}
+		totalCount = int(cnt)
 	}
 
 	groups := make([]AcademicGroup, 0, len(rows))
 	for _, r := range rows {
 		g, mapErr := ToAcademicGroup(cfg.Levels, r.ID, r.AnchorID, r.CanonicalKey, r.Tiers, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
 		if mapErr != nil {
-			return nil, mapErr
+			return ListAcademicGroupsResult{}, mapErr
 		}
 		groups = append(groups, g)
 	}
-	return groups, nil
+	return ListAcademicGroupsResult{
+		Items:      groups,
+		TotalCount: totalCount,
+	}, nil
 }
 
-// GetAcademicGroupTierOptions computes live distinct tier values (plus has_none) per hierarchy level
-// filtered by all other active tier selections within the caller's role-scoped visibility.
+// ResolveAcademicGroupsByIDs resolves explicit academic group IDs within the caller's role-scoped visibility.
+// Any ID that does not exist or is hidden from the caller's role is returned in MissingIDs.
+func (s *Service) ResolveAcademicGroupsByIDs(ctx context.Context, viewer auth.SessionPrincipal, ids []uuid.UUID) (ResolveAcademicGroupsResult, error) {
+	uniqueIDs := deduplicateUUIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return ResolveAcademicGroupsResult{
+			Items:      []AcademicGroup{},
+			MissingIDs: []uuid.UUID{},
+		}, nil
+	}
+
+	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
+	if err != nil {
+		return ResolveAcademicGroupsResult{}, err
+	}
+
+	rows, err := s.queries.ResolveAcademicGroupsByIDs(ctx, db.ResolveAcademicGroupsByIDsParams{
+		Ids:        pgUUIDSlice(uniqueIDs),
+		ViewerRole: string(viewer.ActiveRole),
+		ViewerID:   pgUUID(viewer.PersonID),
+	})
+	if err != nil {
+		return ResolveAcademicGroupsResult{}, fmt.Errorf("resolve academic groups: %w", err)
+	}
+
+	items := make([]AcademicGroup, 0, len(rows))
+	found := make(map[uuid.UUID]struct{}, len(rows))
+	for _, r := range rows {
+		g, mapErr := ToAcademicGroup(cfg.Levels, r.ID, r.AnchorID, r.CanonicalKey, r.Tiers, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
+		if mapErr != nil {
+			return ResolveAcademicGroupsResult{}, mapErr
+		}
+		items = append(items, g)
+		found[g.ID] = struct{}{}
+	}
+
+	missingIDs := make([]uuid.UUID, 0)
+	for _, id := range uniqueIDs {
+		if _, ok := found[id]; !ok {
+			missingIDs = append(missingIDs, id)
+		}
+	}
+
+	return ResolveAcademicGroupsResult{
+		Items:      items,
+		MissingIDs: missingIDs,
+	}, nil
+}
+
+// GetAcademicGroupTierOptions computes live distinct tier values (plus has_none, none_count, value_counts)
+// per hierarchy level filtered by all other active tier selections within the caller's role-scoped visibility.
 func (s *Service) GetAcademicGroupTierOptions(ctx context.Context, viewer auth.SessionPrincipal, filter ListAcademicGroupsFilter) ([]TierLevelOptions, error) {
 	if !isValidLifecycleFilter(filter.Lifecycle) {
 		return nil, badRequestError(ErrCodeBadRequest, "Invalid lifecycle filter")
@@ -460,7 +542,8 @@ func (s *Service) GetAcademicGroupTierOptions(ctx context.Context, viewer auth.S
 	if err != nil {
 		return nil, err
 	}
-	if len(cfg.Levels) == 0 {
+	levelCount := len(cfg.Levels)
+	if levelCount == 0 {
 		return []TierLevelOptions{}, nil
 	}
 
@@ -469,77 +552,121 @@ func (s *Service) GetAcademicGroupTierOptions(ctx context.Context, viewer auth.S
 		lifecycleArg = &trimmed
 	}
 
-	rows, err := s.queries.ListAcademicGroups(ctx, db.ListAcademicGroupsParams{
-		TiersContain: nil,
-		NoneKeys:     []string{},
-		Lifecycle:    lifecycleArg,
-		SearchLike:   nil,
-		ViewerRole:   string(viewer.ActiveRole),
-		ViewerID:     pgUUID(viewer.PersonID),
+	tierRows, err := s.queries.ListAcademicGroupTiersForOptions(ctx, db.ListAcademicGroupTiersForOptionsParams{
+		Lifecycle:  lifecycleArg,
+		ViewerRole: string(viewer.ActiveRole),
+		ViewerID:   pgUUID(viewer.PersonID),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list visible academic groups for tier options: %w", err)
-	}
-
-	type decodedGroup struct {
-		tiers      map[string]*string
-		tiersLower map[string]*string
-	}
-	decoded := make([]decodedGroup, 0, len(rows))
-	for _, r := range rows {
-		td, decErr := decodeTiersJSON(r.Tiers)
-		if decErr != nil {
-			return nil, decErr
-		}
-		tl, decErr := decodeTiersJSON(r.TiersLower)
-		if decErr != nil {
-			return nil, decErr
-		}
-		decoded = append(decoded, decodedGroup{tiers: td, tiersLower: tl})
+		return nil, fmt.Errorf("list academic group tiers for options: %w", err)
 	}
 
 	normalizedFilters := normalizeFilterMap(filter.Tiers)
+	levelIndex := make(map[string]int, levelCount)
+	for i, lvl := range cfg.Levels {
+		levelIndex[lvl.Key] = i
+	}
 
-	result := make([]TierLevelOptions, 0, len(cfg.Levels))
-	for _, lvl := range cfg.Levels {
-		distinctLower := make(map[string]string)
-		hasNone := false
+	type activeFilter struct {
+		idx    int
+		key    string
+		want   string
+		isNone bool
+	}
+	activeFilters := make([]activeFilter, 0, len(normalizedFilters))
+	var fullMask uint64
+	unknownMismatch := false
+	for k, want := range normalizedFilters {
+		idx, ok := levelIndex[k]
+		if !ok {
+			if want != NoneTierSentinel {
+				unknownMismatch = true
+			}
+			continue
+		}
+		fullMask |= uint64(1) << idx
+		activeFilters = append(activeFilters, activeFilter{
+			idx:    idx,
+			key:    k,
+			want:   want,
+			isNone: want == NoneTierSentinel,
+		})
+	}
 
-		for _, g := range decoded {
-			if !matchesOtherFilters(g.tiersLower, normalizedFilters, lvl.Key) {
-				continue
+	noneCounts := make([]int, levelCount)
+	distinctLower := make([]map[string]string, levelCount)
+	valueCounts := make([]map[string]int, levelCount)
+	for i := 0; i < levelCount; i++ {
+		distinctLower[i] = make(map[string]string)
+		valueCounts[i] = make(map[string]int)
+	}
+
+	if !unknownMismatch {
+		rowTiers := make(map[string]string, levelCount)
+		for _, raw := range tierRows {
+			clear(rowTiers)
+			if uErr := json.Unmarshal(raw, &rowTiers); uErr != nil {
+				return nil, fmt.Errorf("decode academic group tiers: %w", uErr)
 			}
-			valPtr := g.tiers[lvl.Key]
-			if valPtr == nil || strings.TrimSpace(*valPtr) == "" {
-				hasNone = true
-				continue
+
+			var matchMask uint64
+			for _, af := range activeFilters {
+				got := strings.TrimSpace(rowTiers[af.key])
+				var matched bool
+				if af.isNone {
+					matched = got == ""
+				} else {
+					matched = got != "" && strings.EqualFold(got, af.want)
+				}
+				if matched {
+					matchMask |= uint64(1) << af.idx
+				}
 			}
-			val := strings.TrimSpace(*valPtr)
-			lower := strings.ToLower(val)
-			if _, exists := distinctLower[lower]; !exists {
-				distinctLower[lower] = val
+
+			for i, lvl := range cfg.Levels {
+				requiredMask := fullMask &^ (uint64(1) << i)
+				if (matchMask & requiredMask) != requiredMask {
+					continue
+				}
+				val := strings.TrimSpace(rowTiers[lvl.Key])
+				if val == "" {
+					noneCounts[i]++
+					continue
+				}
+				lower := strings.ToLower(val)
+				display, exists := distinctLower[i][lower]
+				if !exists {
+					display = val
+					distinctLower[i][lower] = display
+				}
+				valueCounts[i][display]++
 			}
 		}
+	}
 
-		values := make([]string, 0, len(distinctLower))
-		for _, displayVal := range distinctLower {
+	result := make([]TierLevelOptions, 0, levelCount)
+	for i, lvl := range cfg.Levels {
+		values := make([]string, 0, len(distinctLower[i]))
+		for _, displayVal := range distinctLower[i] {
 			values = append(values, displayVal)
 		}
-		sort.Slice(values, func(i, j int) bool {
-			li, lj := strings.ToLower(values[i]), strings.ToLower(values[j])
-			if li == lj {
-				return values[i] < values[j]
+		sort.Slice(values, func(a, b int) bool {
+			la, lb := strings.ToLower(values[a]), strings.ToLower(values[b])
+			if la == lb {
+				return values[a] < values[b]
 			}
-			return li < lj
+			return la < lb
 		})
 
 		result = append(result, TierLevelOptions{
-			Key:        lvl.Key,
-			Label:      lvl.Label,
-			Position:   lvl.Position,
-			IsRequired: lvl.IsRequired,
-			HasNone:    hasNone,
-			Values:     values,
+			Key:         lvl.Key,
+			Label:       lvl.Label,
+			Position:    lvl.Position,
+			IsRequired:  lvl.IsRequired,
+			HasNone:     noneCounts[i] > 0,
+			NoneCount:   noneCounts[i],
+			Values:      values,
+			ValueCounts: valueCounts[i],
 		})
 	}
 	return result, nil
@@ -941,25 +1068,6 @@ func buildTierFilterArgs(raw map[string]string) ([]byte, []string, error) {
 		containBytes = rawBytes
 	}
 	return containBytes, noneKeys, nil
-}
-
-func matchesOtherFilters(tiersLower map[string]*string, filters map[string]string, excludeKey string) bool {
-	for k, want := range filters {
-		if k == excludeKey {
-			continue
-		}
-		got := tiersLower[k]
-		if want == NoneTierSentinel {
-			if got != nil && strings.TrimSpace(*got) != "" {
-				return false
-			}
-			continue
-		}
-		if got == nil || *got != want {
-			return false
-		}
-	}
-	return true
 }
 
 // ToAcademicGroup maps a database academic_groups row into the canonical domain AcademicGroup.

@@ -14,7 +14,7 @@ import (
 )
 
 // ListSubjects lists globally defined Subjects scoped by caller visibility and optional filters.
-func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, query string, academicGroupID *uuid.UUID) ([]Subject, error) {
+func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, query string, academicGroupID *uuid.UUID, includeGroupIDs bool) ([]Subject, error) {
 	var searchArg *string
 	if trimmed := strings.TrimSpace(query); trimmed != "" {
 		pattern := escapeLikePattern(trimmed)
@@ -26,6 +26,7 @@ func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal
 	}
 
 	rows, err := s.queries.ListSubjects(ctx, db.ListSubjectsParams{
+		IncludeGroupIds: includeGroupIDs,
 		SearchLike:      searchArg,
 		AcademicGroupID: groupArg,
 		ViewerRole:      string(viewer.ActiveRole),
@@ -41,18 +42,22 @@ func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal
 		if idErr != nil {
 			return nil, fmt.Errorf("decode subject id: %w", idErr)
 		}
-		groupIDs := make([]uuid.UUID, 0, len(r.AcademicGroupIds))
-		for _, pgGID := range r.AcademicGroupIds {
-			gid, gErr := uuidFromPG(pgGID)
-			if gErr != nil {
-				return nil, fmt.Errorf("decode mapped academic_group_id: %w", gErr)
+		var groupIDs []uuid.UUID
+		if includeGroupIDs {
+			groupIDs = make([]uuid.UUID, 0, len(r.AcademicGroupIds))
+			for _, pgGID := range r.AcademicGroupIds {
+				gid, gErr := uuidFromPG(pgGID)
+				if gErr != nil {
+					return nil, fmt.Errorf("decode mapped academic_group_id: %w", gErr)
+				}
+				groupIDs = append(groupIDs, gid)
 			}
-			groupIDs = append(groupIDs, gid)
 		}
 		items = append(items, Subject{
 			ID:               id,
 			SubjectCode:      r.SubjectCode,
 			Name:             r.Name,
+			MappedGroupCount: int(r.MappedGroupCount),
 			AcademicGroupIDs: groupIDs,
 			CreatedAt:        r.CreatedAt.Time.UTC(),
 			UpdatedAt:        r.UpdatedAt.Time.UTC(),
@@ -107,6 +112,7 @@ func (s *Service) CreateSubject(ctx context.Context, subjectCode, name string) (
 			ID:               id,
 			SubjectCode:      row.SubjectCode,
 			Name:             row.Name,
+			MappedGroupCount: 0,
 			AcademicGroupIDs: []uuid.UUID{},
 			CreatedAt:        row.CreatedAt.Time.UTC(),
 			UpdatedAt:        row.UpdatedAt.Time.UTC(),
@@ -154,6 +160,7 @@ func (s *Service) UpdateSubject(ctx context.Context, subjectID uuid.UUID, name s
 		ID:               subjectID,
 		SubjectCode:      row.SubjectCode,
 		Name:             row.Name,
+		MappedGroupCount: len(groupIDs),
 		AcademicGroupIDs: groupIDs,
 		CreatedAt:        row.CreatedAt.Time.UTC(),
 		UpdatedAt:        row.UpdatedAt.Time.UTC(),

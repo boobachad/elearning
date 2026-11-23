@@ -287,6 +287,11 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/AccountStatus"
+        - name: role
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/Role"
       responses:
         "200":
           description: Uniform people directory
@@ -656,6 +661,21 @@ paths:
           required: false
           schema:
             type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: Matching academic groups
@@ -747,6 +767,36 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
           description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/resolve:
+    post:
+      operationId: resolveAcademicGroups
+      summary: Resolve academic group IDs into visible academic groups and missing/hidden IDs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveAcademicGroupsRequest"
+      responses:
+        "200":
+          description: Resolved academic groups and missing IDs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveAcademicGroupsResponse"
+        "400":
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
           content:
             application/json:
               schema:
@@ -1656,6 +1706,12 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: include_group_ids
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Subjects list
@@ -3568,11 +3624,43 @@ components:
       additionalProperties: false
       required:
         - items
+        - total_count
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/AcademicGroup"
+        total_count:
+          type: integer
+
+    ResolveAcademicGroupsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_ids
+      properties:
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    ResolveAcademicGroupsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - missing_ids
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        missing_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
 
     CreateAcademicGroupRequest:
       type: object
@@ -3655,10 +3743,16 @@ components:
           type: boolean
         has_none:
           type: boolean
+        none_count:
+          type: integer
         values:
           type: array
           items:
             type: string
+        value_counts:
+          type: object
+          additionalProperties:
+            type: integer
 
     TierOptionsResponse:
       type: object
@@ -4203,7 +4297,7 @@ components:
         - id
         - subject_code
         - name
-        - academic_group_ids
+        - mapped_group_count
         - created_at
         - updated_at
       properties:
@@ -4214,6 +4308,8 @@ components:
           type: string
         name:
           type: string
+        mapped_group_count:
+          type: integer
         academic_group_ids:
           type: array
           items:

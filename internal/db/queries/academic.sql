@@ -154,7 +154,8 @@ SELECT
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
-    ag.updated_at
+    ag.updated_at,
+    COUNT(*) OVER()::bigint AS total_count
 FROM academic_groups ag
 WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(tiers_contain)::jsonb)
   AND (
@@ -189,6 +190,150 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       sqlc.narg(search_like)::text IS NULL
       OR ag.search_text ILIKE sqlc.narg(search_like)::text ESCAPE '\'
   )
+  AND (
+      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      OR (
+          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_instructor_allocations agia
+              WHERE agia.academic_group_id = ag.id
+                AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                AND agia.revoked_at IS NULL
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'STUDENT'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm
+              WHERE agm.academic_group_id = ag.id
+                AND agm.student_id = sqlc.arg(viewer_id)::uuid
+          )
+      )
+  )
+ORDER BY ag.search_text ASC, ag.created_at ASC
+LIMIT sqlc.arg(page_limit)::int OFFSET sqlc.arg(page_offset)::int;
+
+-- name: CountFilteredAcademicGroups :one
+SELECT COUNT(*)::bigint AS total_count
+FROM academic_groups ag
+WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(tiers_contain)::jsonb)
+  AND (
+      cardinality(sqlc.arg(none_keys)::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest(sqlc.arg(none_keys)::text[]) AS nk(key)
+          WHERE ag.tiers_lower ->> nk.key IS NOT NULL
+      )
+  )
+  AND (
+      sqlc.narg(lifecycle)::text IS NULL
+      OR sqlc.narg(lifecycle)::text = 'ALL'
+      OR (
+          sqlc.narg(lifecycle)::text = 'OPEN'
+          AND (
+              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+          )
+      )
+      OR (
+          sqlc.narg(lifecycle)::text = 'NOT_STARTED'
+          AND ag.effective_from > CURRENT_DATE
+      )
+      OR (
+          sqlc.narg(lifecycle)::text = 'CLOSED'
+          AND ag.effective_to IS NOT NULL
+          AND ag.effective_to < CURRENT_DATE
+      )
+  )
+  AND (
+      sqlc.narg(search_like)::text IS NULL
+      OR ag.search_text ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+  )
+  AND (
+      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      OR (
+          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_instructor_allocations agia
+              WHERE agia.academic_group_id = ag.id
+                AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                AND agia.revoked_at IS NULL
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'STUDENT'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm
+              WHERE agm.academic_group_id = ag.id
+                AND agm.student_id = sqlc.arg(viewer_id)::uuid
+          )
+      )
+  );
+
+-- name: ListAcademicGroupTiersForOptions :many
+SELECT ag.tiers
+FROM academic_groups ag
+WHERE (
+    sqlc.narg(lifecycle)::text IS NULL
+    OR sqlc.narg(lifecycle)::text = 'ALL'
+    OR (
+        sqlc.narg(lifecycle)::text = 'OPEN'
+        AND ag.effective_from <= CURRENT_DATE
+        AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+    )
+    OR (
+        sqlc.narg(lifecycle)::text = 'CLOSED'
+        AND ag.effective_to IS NOT NULL
+        AND ag.effective_to < CURRENT_DATE
+    )
+    OR (
+        sqlc.narg(lifecycle)::text = 'NOT_STARTED'
+        AND ag.effective_from > CURRENT_DATE
+    )
+)
+AND (
+    sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+    OR (
+        sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+        AND EXISTS (
+            SELECT 1 FROM academic_group_instructor_allocations agia
+            WHERE agia.academic_group_id = ag.id
+              AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+              AND agia.revoked_at IS NULL
+        )
+    )
+    OR (
+        sqlc.arg(viewer_role)::text = 'STUDENT'
+        AND EXISTS (
+            SELECT 1 FROM academic_group_memberships agm
+            WHERE agm.academic_group_id = ag.id
+              AND agm.student_id = sqlc.arg(viewer_id)::uuid
+        )
+    )
+);
+
+-- name: ResolveAcademicGroupsByIDs :many
+SELECT
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    CASE
+        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.id = ANY(sqlc.arg(ids)::uuid[])
   AND (
       sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
@@ -550,15 +695,23 @@ SELECT
     s.name,
     s.created_at,
     s.updated_at,
-    COALESCE(
-        ARRAY(
-            SELECT sag.academic_group_id
-            FROM subject_academic_groups sag
-            WHERE sag.subject_id = s.id
-            ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
-        ),
-        ARRAY[]::uuid[]
-    )::uuid[] AS academic_group_ids
+    (
+        SELECT COUNT(*)::int
+        FROM subject_academic_groups sagc
+        WHERE sagc.subject_id = s.id
+    ) AS mapped_group_count,
+    CASE
+        WHEN sqlc.arg(include_group_ids)::boolean THEN COALESCE(
+            ARRAY(
+                SELECT sag.academic_group_id
+                FROM subject_academic_groups sag
+                WHERE sag.subject_id = s.id
+                ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
+            ),
+            ARRAY[]::uuid[]
+        )
+        ELSE ARRAY[]::uuid[]
+    END::uuid[] AS academic_group_ids
 FROM subjects s
 WHERE (
       sqlc.narg(search_like)::text IS NULL

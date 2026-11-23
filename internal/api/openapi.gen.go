@@ -414,7 +414,8 @@ type AcademicGroupDetail struct {
 
 // AcademicGroupListResponse defines model for AcademicGroupListResponse.
 type AcademicGroupListResponse struct {
-	Items []AcademicGroup `json:"items"`
+	Items      []AcademicGroup `json:"items"`
+	TotalCount int             `json:"total_count"`
 }
 
 // AcademicGroupRosterResponse defines model for AcademicGroupRosterResponse.
@@ -939,6 +940,17 @@ type ReorderTextBlocksRequest struct {
 	BlockIds []openapi_types.UUID `json:"block_ids"`
 }
 
+// ResolveAcademicGroupsRequest defines model for ResolveAcademicGroupsRequest.
+type ResolveAcademicGroupsRequest struct {
+	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
+}
+
+// ResolveAcademicGroupsResponse defines model for ResolveAcademicGroupsResponse.
+type ResolveAcademicGroupsResponse struct {
+	Items      []AcademicGroup      `json:"items"`
+	MissingIds []openapi_types.UUID `json:"missing_ids"`
+}
+
 // Role defines model for Role.
 type Role string
 
@@ -1071,12 +1083,13 @@ type StudentPlacement struct {
 
 // Subject defines model for Subject.
 type Subject struct {
-	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
-	CreatedAt        time.Time            `json:"created_at"`
-	Id               openapi_types.UUID   `json:"id"`
-	Name             string               `json:"name"`
-	SubjectCode      string               `json:"subject_code"`
-	UpdatedAt        time.Time            `json:"updated_at"`
+	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	CreatedAt        time.Time             `json:"created_at"`
+	Id               openapi_types.UUID    `json:"id"`
+	MappedGroupCount int                   `json:"mapped_group_count"`
+	Name             string                `json:"name"`
+	SubjectCode      string                `json:"subject_code"`
+	UpdatedAt        time.Time             `json:"updated_at"`
 }
 
 // SubjectListResponse defines model for SubjectListResponse.
@@ -1140,12 +1153,14 @@ type TeachingSessionSummary struct {
 
 // TierLevelOptions defines model for TierLevelOptions.
 type TierLevelOptions struct {
-	HasNone    bool     `json:"has_none"`
-	IsRequired bool     `json:"is_required"`
-	Key        string   `json:"key"`
-	Label      string   `json:"label"`
-	Position   int      `json:"position"`
-	Values     []string `json:"values"`
+	HasNone     bool            `json:"has_none"`
+	IsRequired  bool            `json:"is_required"`
+	Key         string          `json:"key"`
+	Label       string          `json:"label"`
+	NoneCount   *int            `json:"none_count,omitempty"`
+	Position    int             `json:"position"`
+	ValueCounts *map[string]int `json:"value_counts,omitempty"`
+	Values      []string        `json:"values"`
 }
 
 // TierOptionsResponse defines model for TierOptionsResponse.
@@ -1209,6 +1224,8 @@ type ListAcademicGroupsParams struct {
 	Tier      *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
 	Lifecycle *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
 	Q         *string               `form:"q,omitempty" json:"q,omitempty"`
+	Limit     *int                  `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset    *int                  `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetAcademicGroupTierOptionsParams defines parameters for GetAcademicGroupTierOptions.
@@ -1232,6 +1249,7 @@ type ListAuditLogsParams struct {
 type ListPeopleParams struct {
 	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
 	Status *AccountStatus `form:"status,omitempty" json:"status,omitempty"`
+	Role   *Role          `form:"role,omitempty" json:"role,omitempty"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -1254,6 +1272,7 @@ type ListSpecialGroupsParams struct {
 type ListSubjectsParams struct {
 	Q               *string             `form:"q,omitempty" json:"q,omitempty"`
 	AcademicGroupId *openapi_types.UUID `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
+	IncludeGroupIds *bool               `form:"include_group_ids,omitempty" json:"include_group_ids,omitempty"`
 }
 
 // CreateAcademicGroupJSONRequestBody defines body for CreateAcademicGroup for application/json ContentType.
@@ -1279,6 +1298,9 @@ type CorrectionPlacementJSONRequestBody = PlacementCorrectionRequest
 
 // TransitionPlacementJSONRequestBody defines body for TransitionPlacement for application/json ContentType.
 type TransitionPlacementJSONRequestBody = PlacementTransitionRequest
+
+// ResolveAcademicGroupsJSONRequestBody defines body for ResolveAcademicGroups for application/json ContentType.
+type ResolveAcademicGroupsJSONRequestBody = ResolveAcademicGroupsRequest
 
 // AddAcademicGroupRosterMemberJSONRequestBody defines body for AddAcademicGroupRosterMember for application/json ContentType.
 type AddAcademicGroupRosterMemberJSONRequestBody = AddRosterMemberRequest
@@ -1396,6 +1418,9 @@ type ServerInterface interface {
 	// TransitionPlacement Progression transition closing active placement and opening target placement atomically
 	// (POST /api/v1/academic-groups/placements/transition)
 	TransitionPlacement(w http.ResponseWriter, r *http.Request)
+	// ResolveAcademicGroups Resolve academic group IDs into visible academic groups and missing/hidden IDs
+	// (POST /api/v1/academic-groups/resolve)
+	ResolveAcademicGroups(w http.ResponseWriter, r *http.Request)
 	// GetAcademicGroupTierOptions Get live distinct tier options filtered by other active tier selections
 	// (GET /api/v1/academic-groups/tier-options)
 	GetAcademicGroupTierOptions(w http.ResponseWriter, r *http.Request, params GetAcademicGroupTierOptionsParams)
@@ -1641,6 +1666,12 @@ func (_ Unimplemented) CorrectionPlacement(w http.ResponseWriter, r *http.Reques
 // TransitionPlacement Progression transition closing active placement and opening target placement atomically
 // (POST /api/v1/academic-groups/placements/transition)
 func (_ Unimplemented) TransitionPlacement(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ResolveAcademicGroups Resolve academic group IDs into visible academic groups and missing/hidden IDs
+// (POST /api/v1/academic-groups/resolve)
+func (_ Unimplemented) ResolveAcademicGroups(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2079,6 +2110,32 @@ func (siw *ServerInterfaceWrapper) ListAcademicGroups(w http.ResponseWriter, r *
 		return
 	}
 
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAcademicGroups(w, r, params)
 	}))
@@ -2193,6 +2250,20 @@ func (siw *ServerInterfaceWrapper) TransitionPlacement(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TransitionPlacement(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveAcademicGroups operation middleware
+func (siw *ServerInterfaceWrapper) ResolveAcademicGroups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveAcademicGroups(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2803,6 +2874,19 @@ func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Req
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "role" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "role", r.URL.Query(), &params.Role, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "role"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "role", Err: err})
 		}
 		return
 	}
@@ -3775,6 +3859,19 @@ func (siw *ServerInterfaceWrapper) ListSubjects(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ------------- Optional query parameter "include_group_ids" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_group_ids", r.URL.Query(), &params.IncludeGroupIds, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_group_ids"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_group_ids", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSubjects(w, r, params)
 	}))
@@ -4076,6 +4173,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/academic-groups/batch-create", wrapper.BatchCreateAcademicGroups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/resolve", wrapper.ResolveAcademicGroups)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/academic-groups/tier-options", wrapper.GetAcademicGroupTierOptions)
@@ -4940,6 +5040,56 @@ func (response TransitionPlacement409JSONResponse) VisitTransitionPlacementRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveAcademicGroupsRequestObject struct {
+	Body *ResolveAcademicGroupsJSONRequestBody
+}
+
+type ResolveAcademicGroupsResponseObject interface {
+	VisitResolveAcademicGroupsResponse(w http.ResponseWriter) error
+}
+
+type ResolveAcademicGroups200JSONResponse ResolveAcademicGroupsResponse
+
+func (response ResolveAcademicGroups200JSONResponse) VisitResolveAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveAcademicGroups400JSONResponse ErrorResponse
+
+func (response ResolveAcademicGroups400JSONResponse) VisitResolveAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveAcademicGroups401JSONResponse ErrorResponse
+
+func (response ResolveAcademicGroups401JSONResponse) VisitResolveAcademicGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9349,6 +9499,9 @@ type StrictServerInterface interface {
 	// TransitionPlacement Progression transition closing active placement and opening target placement atomically
 	// (POST /api/v1/academic-groups/placements/transition)
 	TransitionPlacement(ctx context.Context, request TransitionPlacementRequestObject) (TransitionPlacementResponseObject, error)
+	// ResolveAcademicGroups Resolve academic group IDs into visible academic groups and missing/hidden IDs
+	// (POST /api/v1/academic-groups/resolve)
+	ResolveAcademicGroups(ctx context.Context, request ResolveAcademicGroupsRequestObject) (ResolveAcademicGroupsResponseObject, error)
 	// GetAcademicGroupTierOptions Get live distinct tier options filtered by other active tier selections
 	// (GET /api/v1/academic-groups/tier-options)
 	GetAcademicGroupTierOptions(ctx context.Context, request GetAcademicGroupTierOptionsRequestObject) (GetAcademicGroupTierOptionsResponseObject, error)
@@ -9849,6 +10002,37 @@ func (sh *strictHandler) TransitionPlacement(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TransitionPlacementResponseObject); ok {
 		if err := validResponse.VisitTransitionPlacementResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveAcademicGroups operation middleware
+func (sh *strictHandler) ResolveAcademicGroups(w http.ResponseWriter, r *http.Request) {
+	var request ResolveAcademicGroupsRequestObject
+
+	var body ResolveAcademicGroupsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResolveAcademicGroups(ctx, request.(ResolveAcademicGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveAcademicGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveAcademicGroupsResponseObject); ok {
+		if err := validResponse.VisitResolveAcademicGroupsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

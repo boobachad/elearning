@@ -200,16 +200,32 @@ type ListAcademicGroupsFilter struct {
 	Tiers     map[string]string
 	Lifecycle string
 	Query     string
+	Limit     int
+	Offset    int
 }
 
-// TierLevelOptions holds live filtered values for a single hierarchy tier combobox.
+// ListAcademicGroupsResult holds paginated AcademicGroups and the total matching count.
+type ListAcademicGroupsResult struct {
+	Items      []AcademicGroup
+	TotalCount int
+}
+
+// ResolveAcademicGroupsResult holds resolved visible AcademicGroups and missing/hidden IDs.
+type ResolveAcademicGroupsResult struct {
+	Items      []AcademicGroup
+	MissingIDs []uuid.UUID
+}
+
+// TierLevelOptions holds live filtered values and counts for a single hierarchy tier combobox.
 type TierLevelOptions struct {
-	Key        string
-	Label      string
-	Position   int
-	IsRequired bool
-	HasNone    bool
-	Values     []string
+	Key         string
+	Label       string
+	Position    int
+	IsRequired  bool
+	HasNone     bool
+	NoneCount   int
+	Values      []string
+	ValueCounts map[string]int
 }
 
 // BulkCloseResult reports updated and skipped AcademicGroups from a bulk-close operation.
@@ -295,11 +311,12 @@ type UpdateSpecialGroupInput struct {
 	ClearEffectiveTo bool
 }
 
-// Subject represents a globally unique Subject and its mapped AcademicGroup IDs.
+// Subject represents a globally unique Subject and its mapped AcademicGroup count/IDs.
 type Subject struct {
 	ID               uuid.UUID
 	SubjectCode      string
 	Name             string
+	MappedGroupCount int
 	AcademicGroupIDs []uuid.UUID
 	CreatedAt        time.Time
 	UpdatedAt        time.Time

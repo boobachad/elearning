@@ -942,18 +942,18 @@ func TestScaleBaseline(t *testing.T) {
 		}),
 		measure("ListAcademicGroups(ADMIN, q='AI & ML')", func() (int, any, error) {
 			groups, lErr := acadSvc.ListAcademicGroups(ctx, admin, academic.ListAcademicGroupsFilter{Query: "AI & ML", Lifecycle: academic.LifecycleAll})
-			return len(groups), groups, lErr
+			return len(groups.Items), groups, lErr
 		}),
 		measure("ListAcademicGroups(ADMIN, lifecycle='OPEN')", func() (int, any, error) {
 			groups, lErr := acadSvc.ListAcademicGroups(ctx, admin, academic.ListAcademicGroupsFilter{Lifecycle: academic.LifecycleOpen})
-			return len(groups), groups, lErr
+			return len(groups.Items), groups, lErr
 		}),
 		measure("person.Service.ListPeople(status='ACTIVE')", func() (int, any, error) {
 			people, pErr := personSvc.ListPeople(ctx, "", "ACTIVE")
 			return len(people), people, pErr
 		}),
 		measure("ListSubjects(ADMIN, all)", func() (int, any, error) {
-			subjects, sErr := acadSvc.ListSubjects(ctx, admin, "", nil)
+			subjects, sErr := acadSvc.ListSubjects(ctx, admin, "", nil, false)
 			return len(subjects), subjects, sErr
 		}),
 	}

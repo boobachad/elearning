@@ -397,16 +397,26 @@ LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE ($1::text IS NULL OR p.account_status = $1::text)
   AND (
       $2::text IS NULL
-      OR p.name ILIKE $2::text ESCAPE '\'
-      OR p.email ILIKE $2::text ESCAPE '\'
-      OR COALESCE(sa.enrollment_number, '') ILIKE $2::text ESCAPE '\'
-      OR COALESCE(ea.employee_id, '') ILIKE $2::text ESCAPE '\'
+      OR EXISTS (
+          SELECT 1
+          FROM person_roles prf
+          WHERE prf.person_id = p.id
+            AND prf.role = $2::text
+      )
+  )
+  AND (
+      $3::text IS NULL
+      OR p.name ILIKE $3::text ESCAPE '\'
+      OR p.email ILIKE $3::text ESCAPE '\'
+      OR COALESCE(sa.enrollment_number, '') ILIKE $3::text ESCAPE '\'
+      OR COALESCE(ea.employee_id, '') ILIKE $3::text ESCAPE '\'
   )
 ORDER BY lower(p.name) ASC, p.created_at ASC
 `
 
 type ListPeopleDirectoryParams struct {
 	Status     *string `json:"status"`
+	Role       *string `json:"role"`
 	SearchLike *string `json:"search_like"`
 }
 
@@ -424,7 +434,7 @@ type ListPeopleDirectoryRow struct {
 }
 
 func (q *Queries) ListPeopleDirectory(ctx context.Context, arg ListPeopleDirectoryParams) ([]ListPeopleDirectoryRow, error) {
-	rows, err := q.db.Query(ctx, listPeopleDirectory, arg.Status, arg.SearchLike)
+	rows, err := q.db.Query(ctx, listPeopleDirectory, arg.Status, arg.Role, arg.SearchLike)
 	if err != nil {
 		return nil, err
 	}

@@ -365,8 +365,12 @@ func (s *Server) ListPeople(ctx context.Context, request ListPeopleRequestObject
 	if request.Params.Status != nil {
 		statusFilter = string(*request.Params.Status)
 	}
+	roleFilter := ""
+	if request.Params.Role != nil {
+		roleFilter = string(*request.Params.Role)
+	}
 
-	people, err := s.person.ListPeople(ctx, q, statusFilter)
+	people, err := s.person.ListPeopleWithRole(ctx, q, statusFilter, roleFilter)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if handled && status == http.StatusBadRequest {

@@ -472,3 +472,47 @@ func TestPeopleGovernanceRoleSwitchRevocationAndUniformDashboardHTTP(t *testing.
 		t.Fatalf("expected masked INTERNAL_ERROR response, got %s", res.body)
 	}
 }
+
+func TestListPeopleRoleFilterAPI(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAuthTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool)
+	empG := "EMP-GR1"
+	guest, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Guest Prof", Email: "guest-role@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empG,
+	})
+	if err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	enrS := "ENR-SR1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student", Email: "stu-role@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrS,
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	loginRes := googleSignIn(t, srv.URL, "admin-tok", false)
+	if loginRes.status != http.StatusOK {
+		t.Fatalf("admin login: %d (%s)", loginRes.status, loginRes.body)
+	}
+	adminCookies := extractAuthCookies(t, loginRes.cookies)
+
+	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people?role=GUEST_INSTRUCTOR", nil, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 /people?role=GUEST_INSTRUCTOR, got %d (%s)", res.status, res.body)
+	}
+	var list api.PeopleListResponse
+	if err := json.Unmarshal(res.body, &list); err != nil || len(list.Items) != 1 || uuid.UUID(list.Items[0].Id) != guest.ID {
+		t.Fatalf("expected 1 GUEST_INSTRUCTOR, got %+v err=%v", list, err)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people?role=INVALID_ROLE", nil, &adminCookies)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid role query, got %d (%s)", res.status, res.body)
+	}
+}

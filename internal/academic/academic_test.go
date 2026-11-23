@@ -279,7 +279,7 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAcademicGroups sparse none query: %v", err)
 	}
-	if len(noneRes) != 1 || noneRes[0].ID != g1.ID {
+	if len(noneRes.Items) != 1 || noneRes.Items[0].ID != g1.ID || noneRes.TotalCount != 1 {
 		t.Fatalf("expected only g1 for (None) specialization filter, got %+v", noneRes)
 	}
 
@@ -299,7 +299,7 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 			specOpt = o
 		}
 	}
-	if !specOpt.HasNone || len(specOpt.Values) != 1 || specOpt.Values[0] != "AI & ML" {
+	if !specOpt.HasNone || specOpt.NoneCount != 1 || len(specOpt.Values) != 1 || specOpt.Values[0] != "AI & ML" || specOpt.ValueCounts["AI & ML"] != 1 {
 		t.Fatalf("unexpected specialization tier options: %+v", specOpt)
 	}
 
@@ -321,7 +321,7 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAcademicGroups search query failed: %v", err)
 	}
-	if len(searchMatches) != 1 || searchMatches[0].ID != g2.ID {
+	if len(searchMatches.Items) != 1 || searchMatches.Items[0].ID != g2.ID || searchMatches.TotalCount != 1 {
 		t.Fatalf("expected only g2 for q='AI & ML', got %+v", searchMatches)
 	}
 
@@ -904,5 +904,103 @@ func TestNoneSentinelNormalizedToNilOnWrite(t *testing.T) {
 	}
 	if len(batchRes.Created) != 1 || batchRes.Created[0].Tiers["specialization"] != nil || strings.Contains(batchRes.Created[0].CanonicalKey, "__none__") {
 		t.Fatalf("unexpected batch result for __none__: %+v", batchRes)
+	}
+}
+
+func TestPaginationResolveTierCountsAndSubjectsLightweight(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+
+	svc := academic.NewService(pool)
+	viewer := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleManagement}
+	student := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleStudent}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+
+	if _, err := svc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
+		{Position: 1, Key: "college", Label: "College", IsRequired: true, TierRole: academic.TierRoleStructural},
+		{Position: 2, Key: "branch", Label: "Branch", IsRequired: false, TierRole: academic.TierRoleStructural},
+		{Position: 3, Key: "batch", Label: "Batch", IsRequired: true, TierRole: academic.TierRoleIntake},
+	}); err != nil {
+		t.Fatalf("PutHierarchy: %v", err)
+	}
+
+	g1, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": strPtr("LIT"), "branch": strPtr("CSE"), "batch": strPtr("2026")},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup g1: %v", err)
+	}
+	g2, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": strPtr("LIT"), "branch": nil, "batch": strPtr("2026")},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup g2: %v", err)
+	}
+	g3, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": strPtr("SOE"), "branch": strPtr("ECE"), "batch": strPtr("2026")},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup g3: %v", err)
+	}
+
+	// Pagination: limit=2 offset=0, limit=2 offset=2, limit=2 offset=10 (beyond end).
+	p1, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{Limit: 2, Offset: 0})
+	if err != nil || p1.TotalCount != 3 || len(p1.Items) != 2 {
+		t.Fatalf("expected total=3 len=2, got %+v err=%v", p1, err)
+	}
+	p2, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{Limit: 2, Offset: 2})
+	if err != nil || p2.TotalCount != 3 || len(p2.Items) != 1 {
+		t.Fatalf("expected total=3 len=1, got %+v err=%v", p2, err)
+	}
+	p3, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{Limit: 2, Offset: 10})
+	if err != nil || p3.TotalCount != 3 || len(p3.Items) != 0 {
+		t.Fatalf("expected total=3 len=0 for offset beyond end, got %+v err=%v", p3, err)
+	}
+
+	// Tier options: value_counts & none_count.
+	opts, err := svc.GetAcademicGroupTierOptions(ctx, viewer, academic.ListAcademicGroupsFilter{
+		Tiers: map[string]string{"college": "LIT"},
+	})
+	if err != nil {
+		t.Fatalf("GetAcademicGroupTierOptions: %v", err)
+	}
+	if opts[1].Key != "branch" || !opts[1].HasNone || opts[1].NoneCount != 1 || opts[1].ValueCounts["CSE"] != 1 {
+		t.Fatalf("unexpected branch tier options: %+v", opts[1])
+	}
+
+	// ResolveAcademicGroupsByIDs: empty input, mixed valid + missing, and student visibility enforcement.
+	emptyRes, err := svc.ResolveAcademicGroupsByIDs(ctx, viewer, nil)
+	if err != nil || len(emptyRes.Items) != 0 || len(emptyRes.MissingIDs) != 0 {
+		t.Fatalf("expected empty resolve result, got %+v err=%v", emptyRes, err)
+	}
+	missingID := uuid.New()
+	resAdmin, err := svc.ResolveAcademicGroupsByIDs(ctx, viewer, []uuid.UUID{g1.ID, missingID, g2.ID, g1.ID})
+	if err != nil || len(resAdmin.Items) != 2 || len(resAdmin.MissingIDs) != 1 || resAdmin.MissingIDs[0] != missingID {
+		t.Fatalf("unexpected admin resolve result: %+v err=%v", resAdmin, err)
+	}
+	resStu, err := svc.ResolveAcademicGroupsByIDs(ctx, student, []uuid.UUID{g1.ID, g3.ID})
+	if err != nil || len(resStu.Items) != 0 || len(resStu.MissingIDs) != 2 {
+		t.Fatalf("expected unallocated student to see 0 items and 2 missing_ids, got %+v err=%v", resStu, err)
+	}
+
+	// Subjects lightweight vs include_group_ids=true.
+	subj, err := svc.CreateSubject(ctx, "CS101", "Algorithms")
+	if err != nil {
+		t.Fatalf("CreateSubject: %v", err)
+	}
+	if _, err := svc.MapSubjectToGroups(ctx, subj.ID, []uuid.UUID{g1.ID, g2.ID}); err != nil {
+		t.Fatalf("MapSubjectToGroups: %v", err)
+	}
+	light, err := svc.ListSubjects(ctx, viewer, "", nil, false)
+	if err != nil || len(light) != 1 || light[0].MappedGroupCount != 2 || light[0].AcademicGroupIDs != nil {
+		t.Fatalf("expected mapped_group_count=2 and nil academic_group_ids, got %+v err=%v", light, err)
+	}
+	full, err := svc.ListSubjects(ctx, viewer, "", nil, true)
+	if err != nil || len(full) != 1 || full[0].MappedGroupCount != 2 || len(full[0].AcademicGroupIDs) != 2 {
+		t.Fatalf("expected mapped_group_count=2 and 2 academic_group_ids, got %+v err=%v", full, err)
 	}
 }

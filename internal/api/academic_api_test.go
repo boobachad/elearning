@@ -549,3 +549,165 @@ func TestAcademicGroupsBatchCreateAndSearchHTTP(t *testing.T) {
 		t.Fatalf("expected batch level tier_role=INTAKE and in_use_count=6, got %+v", hResp.Levels)
 	}
 }
+
+func TestAcademicGroupsResolvePaginationTierCountsAndSubjectsAPI(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	enrStu := "ENR-S1B"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student User", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true, "tier_role": "STRUCTURAL"},
+			{"position": 2, "key": "branch", "label": "Branch", "is_required": false, "tier_role": "STRUCTURAL"},
+			{"position": 3, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PutHierarchy: %d (%s)", res.status, res.body)
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups", map[string]any{
+		"tiers":          map[string]any{"college": "LIT", "branch": "CSE", "batch": "2026"},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create g1: %d (%s)", res.status, res.body)
+	}
+	g1 := decodeJSON[api.AcademicGroup](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups", map[string]any{
+		"tiers":          map[string]any{"college": "LIT", "branch": nil, "batch": "2026"},
+		"effective_from": today,
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create g2: %d (%s)", res.status, res.body)
+	}
+	g2 := decodeJSON[api.AcademicGroup](t, res.body)
+
+	// Pagination positive + negative tests.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups?limit=1&offset=1", nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("paginated list: %d (%s)", res.status, res.body)
+	}
+	page := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if page.TotalCount != 2 || len(page.Items) != 1 {
+		t.Fatalf("expected total_count=2 len=1, got %+v", page)
+	}
+
+	for _, badQuery := range []string{"limit=0", "limit=501", "offset=-1"} {
+		res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups?"+badQuery, nil, &mgmtCookies)
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d (%s)", badQuery, res.status, res.body)
+		}
+	}
+
+	// Tier options returns value_counts and none_count.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/tier-options", nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("tier-options: %d (%s)", res.status, res.body)
+	}
+	tierOpts := decodeJSON[api.TierOptionsResponse](t, res.body)
+	branchOpt := tierOpts.Levels[1]
+	if branchOpt.NoneCount == nil || *branchOpt.NoneCount != 1 || branchOpt.ValueCounts == nil || (*branchOpt.ValueCounts)["CSE"] != 1 {
+		t.Fatalf("expected branch none_count=1 and value_counts[CSE]=1, got %+v", branchOpt)
+	}
+
+	// Resolve: empty array, management resolve with missing ID, and student visibility enforcement.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/resolve", map[string]any{
+		"academic_group_ids": []string{},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("resolve empty: %d (%s)", res.status, res.body)
+	}
+	emptyResolve := decodeJSON[api.ResolveAcademicGroupsResponse](t, res.body)
+	if len(emptyResolve.Items) != 0 || len(emptyResolve.MissingIds) != 0 {
+		t.Fatalf("expected empty resolve response, got %+v", emptyResolve)
+	}
+
+	missingID := uuid.New()
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/resolve", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String(), missingID.String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("resolve mgmt: %d (%s)", res.status, res.body)
+	}
+	mgmtResolve := decodeJSON[api.ResolveAcademicGroupsResponse](t, res.body)
+	if len(mgmtResolve.Items) != 1 || len(mgmtResolve.MissingIds) != 1 || uuid.UUID(mgmtResolve.MissingIds[0]) != missingID {
+		t.Fatalf("unexpected mgmt resolve: %+v", mgmtResolve)
+	}
+
+	// Unallocated STUDENT cannot resolve g1 or g2 (both appear in missing_ids).
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/resolve", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String(), uuid.UUID(g2.Id).String()},
+	}, &stuCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("resolve student: %d (%s)", res.status, res.body)
+	}
+	stuResolve := decodeJSON[api.ResolveAcademicGroupsResponse](t, res.body)
+	if len(stuResolve.Items) != 0 || len(stuResolve.MissingIds) != 2 {
+		t.Fatalf("expected student resolve to hide unallocated groups in missing_ids, got %+v", stuResolve)
+	}
+
+	// Subjects: default omits academic_group_ids, includes mapped_group_count; ?include_group_ids=true populates it.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects", map[string]any{
+		"subject_code": "CS101",
+		"name":         "Algorithms",
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create subject: %d (%s)", res.status, res.body)
+	}
+	subj := decodeJSON[api.Subject](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects/"+uuid.UUID(subj.Id).String()+"/map-groups", map[string]any{
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String(), uuid.UUID(g2.Id).String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("map-groups: %d (%s)", res.status, res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects", nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("list subjects lightweight: %d (%s)", res.status, res.body)
+	}
+	var rawSubjects struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(res.body, &rawSubjects); err != nil || len(rawSubjects.Items) != 1 {
+		t.Fatalf("decode raw subjects: %v (%s)", err, res.body)
+	}
+	if _, hasIDs := rawSubjects.Items[0]["academic_group_ids"]; hasIDs {
+		t.Fatalf("expected academic_group_ids to be omitted by default, got %s", res.body)
+	}
+	if cnt, ok := rawSubjects.Items[0]["mapped_group_count"].(float64); !ok || int(cnt) != 2 {
+		t.Fatalf("expected mapped_group_count=2, got %s", res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects?include_group_ids=true", nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("list subjects with group ids: %d (%s)", res.status, res.body)
+	}
+	fullSubj := decodeJSON[api.SubjectListResponse](t, res.body)
+	if len(fullSubj.Items) != 1 || fullSubj.Items[0].MappedGroupCount != 2 || fullSubj.Items[0].AcademicGroupIds == nil || len(*fullSubj.Items[0].AcademicGroupIds) != 2 {
+		t.Fatalf("expected academic_group_ids populated with include_group_ids=true, got %+v", fullSubj)
+	}
+}

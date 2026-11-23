@@ -328,3 +328,38 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 		t.Fatalf("expected session to be immediately revoked on DeactivatePerson")
 	}
 }
+
+func TestListPeopleRolePushdownAndValidation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc := person.NewService(pool)
+
+	if _, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
+		Name:       "Visiting Prof",
+		Email:      "guest@example.edu",
+		Roles:      []auth.Role{auth.RoleGuestInstructor},
+		EmployeeID: strPtr("EMP-G1"),
+	}); err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	if _, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
+		Name:             "Student One",
+		Email:            "stu1@example.edu",
+		Roles:            []auth.Role{auth.RoleStudent},
+		EnrollmentNumber: strPtr("ENR-S1"),
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	guests, err := svc.ListPeopleWithRole(ctx, "", "ACTIVE", string(auth.RoleGuestInstructor))
+	if err != nil || len(guests) != 1 || guests[0].Email != "guest@example.edu" {
+		t.Fatalf("expected 1 GUEST_INSTRUCTOR, got %+v err=%v", guests, err)
+	}
+
+	if _, err := svc.ListPeopleWithRole(ctx, "", "ACTIVE", "NOT_A_ROLE"); err == nil {
+		t.Fatalf("expected 400 error on invalid role filter")
+	} else if pErr, ok := person.AsError(err); !ok || pErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected 400 status, got %v", err)
+	}
+}

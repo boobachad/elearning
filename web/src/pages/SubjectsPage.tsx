@@ -455,7 +455,7 @@ export function SubjectsPage() {
                       {subject.name}
                     </td>
                     <td className="px-4 py-3 tabular-nums text-ink-body">
-                      {subject.academic_group_ids.length}
+                      {subject.mapped_group_count}
                     </td>
                     {canManage ? (
                       <td className="px-4 py-3 text-right">

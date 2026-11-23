@@ -157,6 +157,89 @@ func (q *Queries) CountAcademicGroups(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const countFilteredAcademicGroups = `-- name: CountFilteredAcademicGroups :one
+SELECT COUNT(*)::bigint AS total_count
+FROM academic_groups ag
+WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
+  AND (
+      cardinality($2::text[]) = 0
+      OR NOT EXISTS (
+          SELECT 1
+          FROM unnest($2::text[]) AS nk(key)
+          WHERE ag.tiers_lower ->> nk.key IS NOT NULL
+      )
+  )
+  AND (
+      $3::text IS NULL
+      OR $3::text = 'ALL'
+      OR (
+          $3::text = 'OPEN'
+          AND (
+              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+          )
+      )
+      OR (
+          $3::text = 'NOT_STARTED'
+          AND ag.effective_from > CURRENT_DATE
+      )
+      OR (
+          $3::text = 'CLOSED'
+          AND ag.effective_to IS NOT NULL
+          AND ag.effective_to < CURRENT_DATE
+      )
+  )
+  AND (
+      $4::text IS NULL
+      OR ag.search_text ILIKE $4::text ESCAPE '\'
+  )
+  AND (
+      $5::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      OR (
+          $5::text = 'GUEST_INSTRUCTOR'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_instructor_allocations agia
+              WHERE agia.academic_group_id = ag.id
+                AND agia.instructor_id = $6::uuid
+                AND agia.revoked_at IS NULL
+          )
+      )
+      OR (
+          $5::text = 'STUDENT'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm
+              WHERE agm.academic_group_id = ag.id
+                AND agm.student_id = $6::uuid
+          )
+      )
+  )
+`
+
+type CountFilteredAcademicGroupsParams struct {
+	TiersContain []byte      `json:"tiers_contain"`
+	NoneKeys     []string    `json:"none_keys"`
+	Lifecycle    *string     `json:"lifecycle"`
+	SearchLike   *string     `json:"search_like"`
+	ViewerRole   string      `json:"viewer_role"`
+	ViewerID     pgtype.UUID `json:"viewer_id"`
+}
+
+func (q *Queries) CountFilteredAcademicGroups(ctx context.Context, arg CountFilteredAcademicGroupsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countFilteredAcademicGroups,
+		arg.TiersContain,
+		arg.NoneKeys,
+		arg.Lifecycle,
+		arg.SearchLike,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
+	var total_count int64
+	err := row.Scan(&total_count)
+	return total_count, err
+}
+
 const countGroupsPerTierKey = `-- name: CountGroupsPerTierKey :many
 SELECT
     kv.key::text AS tier_key,
@@ -1017,6 +1100,75 @@ func (q *Queries) ListAcademicGroupSubjects(ctx context.Context, academicGroupID
 	return items, nil
 }
 
+const listAcademicGroupTiersForOptions = `-- name: ListAcademicGroupTiersForOptions :many
+SELECT ag.tiers
+FROM academic_groups ag
+WHERE (
+    $1::text IS NULL
+    OR $1::text = 'ALL'
+    OR (
+        $1::text = 'OPEN'
+        AND ag.effective_from <= CURRENT_DATE
+        AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+    )
+    OR (
+        $1::text = 'CLOSED'
+        AND ag.effective_to IS NOT NULL
+        AND ag.effective_to < CURRENT_DATE
+    )
+    OR (
+        $1::text = 'NOT_STARTED'
+        AND ag.effective_from > CURRENT_DATE
+    )
+)
+AND (
+    $2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+    OR (
+        $2::text = 'GUEST_INSTRUCTOR'
+        AND EXISTS (
+            SELECT 1 FROM academic_group_instructor_allocations agia
+            WHERE agia.academic_group_id = ag.id
+              AND agia.instructor_id = $3::uuid
+              AND agia.revoked_at IS NULL
+        )
+    )
+    OR (
+        $2::text = 'STUDENT'
+        AND EXISTS (
+            SELECT 1 FROM academic_group_memberships agm
+            WHERE agm.academic_group_id = ag.id
+              AND agm.student_id = $3::uuid
+        )
+    )
+)
+`
+
+type ListAcademicGroupTiersForOptionsParams struct {
+	Lifecycle  *string     `json:"lifecycle"`
+	ViewerRole string      `json:"viewer_role"`
+	ViewerID   pgtype.UUID `json:"viewer_id"`
+}
+
+func (q *Queries) ListAcademicGroupTiersForOptions(ctx context.Context, arg ListAcademicGroupTiersForOptionsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listAcademicGroupTiersForOptions, arg.Lifecycle, arg.ViewerRole, arg.ViewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var tiers []byte
+		if err := rows.Scan(&tiers); err != nil {
+			return nil, err
+		}
+		items = append(items, tiers)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAcademicGroups = `-- name: ListAcademicGroups :many
 SELECT
     ag.id,
@@ -1032,7 +1184,8 @@ SELECT
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
-    ag.updated_at
+    ag.updated_at,
+    COUNT(*) OVER()::bigint AS total_count
 FROM academic_groups ag
 WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
   AND (
@@ -1090,6 +1243,7 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
       )
   )
 ORDER BY ag.search_text ASC, ag.created_at ASC
+LIMIT $8::int OFFSET $7::int
 `
 
 type ListAcademicGroupsParams struct {
@@ -1099,6 +1253,8 @@ type ListAcademicGroupsParams struct {
 	SearchLike   *string     `json:"search_like"`
 	ViewerRole   string      `json:"viewer_role"`
 	ViewerID     pgtype.UUID `json:"viewer_id"`
+	PageOffset   int32       `json:"page_offset"`
+	PageLimit    int32       `json:"page_limit"`
 }
 
 type ListAcademicGroupsRow struct {
@@ -1112,6 +1268,7 @@ type ListAcademicGroupsRow struct {
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	TotalCount     int64              `json:"total_count"`
 }
 
 func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroupsParams) ([]ListAcademicGroupsRow, error) {
@@ -1122,6 +1279,8 @@ func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroups
 		arg.SearchLike,
 		arg.ViewerRole,
 		arg.ViewerID,
+		arg.PageOffset,
+		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -1141,6 +1300,7 @@ func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroups
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1565,51 +1725,59 @@ SELECT
     s.name,
     s.created_at,
     s.updated_at,
-    COALESCE(
-        ARRAY(
-            SELECT sag.academic_group_id
-            FROM subject_academic_groups sag
-            WHERE sag.subject_id = s.id
-            ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
-        ),
-        ARRAY[]::uuid[]
-    )::uuid[] AS academic_group_ids
+    (
+        SELECT COUNT(*)::int
+        FROM subject_academic_groups sagc
+        WHERE sagc.subject_id = s.id
+    ) AS mapped_group_count,
+    CASE
+        WHEN $1::boolean THEN COALESCE(
+            ARRAY(
+                SELECT sag.academic_group_id
+                FROM subject_academic_groups sag
+                WHERE sag.subject_id = s.id
+                ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
+            ),
+            ARRAY[]::uuid[]
+        )
+        ELSE ARRAY[]::uuid[]
+    END::uuid[] AS academic_group_ids
 FROM subjects s
 WHERE (
-      $1::text IS NULL
-      OR s.subject_code ILIKE $1::text ESCAPE '\'
-      OR s.name ILIKE $1::text ESCAPE '\'
+      $2::text IS NULL
+      OR s.subject_code ILIKE $2::text ESCAPE '\'
+      OR s.name ILIKE $2::text ESCAPE '\'
   )
   AND (
-      $2::uuid IS NULL
+      $3::uuid IS NULL
       OR EXISTS (
           SELECT 1
           FROM subject_academic_groups sag
           WHERE sag.subject_id = s.id
-            AND sag.academic_group_id = $2::uuid
+            AND sag.academic_group_id = $3::uuid
       )
   )
   AND (
-      $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $4::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $3::text = 'GUEST_INSTRUCTOR'
+          $4::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM subject_academic_groups sag
               JOIN academic_group_instructor_allocations agia ON agia.academic_group_id = sag.academic_group_id
               WHERE sag.subject_id = s.id
-                AND agia.instructor_id = $4::uuid
+                AND agia.instructor_id = $5::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $3::text = 'STUDENT'
+          $4::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM subject_academic_groups sag
               JOIN academic_group_memberships agm ON agm.academic_group_id = sag.academic_group_id
               WHERE sag.subject_id = s.id
-                AND agm.student_id = $4::uuid
+                AND agm.student_id = $5::uuid
           )
       )
   )
@@ -1617,6 +1785,7 @@ ORDER BY lower(s.subject_code) ASC
 `
 
 type ListSubjectsParams struct {
+	IncludeGroupIds bool        `json:"include_group_ids"`
 	SearchLike      *string     `json:"search_like"`
 	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
 	ViewerRole      string      `json:"viewer_role"`
@@ -1629,11 +1798,13 @@ type ListSubjectsRow struct {
 	Name             string             `json:"name"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	MappedGroupCount int32              `json:"mapped_group_count"`
 	AcademicGroupIds []pgtype.UUID      `json:"academic_group_ids"`
 }
 
 func (q *Queries) ListSubjects(ctx context.Context, arg ListSubjectsParams) ([]ListSubjectsRow, error) {
 	rows, err := q.db.Query(ctx, listSubjects,
+		arg.IncludeGroupIds,
 		arg.SearchLike,
 		arg.AcademicGroupID,
 		arg.ViewerRole,
@@ -1652,6 +1823,7 @@ func (q *Queries) ListSubjects(ctx context.Context, arg ListSubjectsParams) ([]L
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MappedGroupCount,
 			&i.AcademicGroupIds,
 		); err != nil {
 			return nil, err
@@ -1768,6 +1940,99 @@ type RemoveSpecialGroupMemberParams struct {
 func (q *Queries) RemoveSpecialGroupMember(ctx context.Context, arg RemoveSpecialGroupMemberParams) error {
 	_, err := q.db.Exec(ctx, removeSpecialGroupMember, arg.SpecialGroupID, arg.PersonID)
 	return err
+}
+
+const resolveAcademicGroupsByIDs = `-- name: ResolveAcademicGroupsByIDs :many
+SELECT
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    CASE
+        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.id = ANY($1::uuid[])
+  AND (
+      $2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      OR (
+          $2::text = 'GUEST_INSTRUCTOR'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_instructor_allocations agia
+              WHERE agia.academic_group_id = ag.id
+                AND agia.instructor_id = $3::uuid
+                AND agia.revoked_at IS NULL
+          )
+      )
+      OR (
+          $2::text = 'STUDENT'
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm
+              WHERE agm.academic_group_id = ag.id
+                AND agm.student_id = $3::uuid
+          )
+      )
+  )
+ORDER BY ag.search_text ASC, ag.created_at ASC
+`
+
+type ResolveAcademicGroupsByIDsParams struct {
+	Ids        []pgtype.UUID `json:"ids"`
+	ViewerRole string        `json:"viewer_role"`
+	ViewerID   pgtype.UUID   `json:"viewer_id"`
+}
+
+type ResolveAcademicGroupsByIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	CanonicalKey   string             `json:"canonical_key"`
+	Tiers          []byte             `json:"tiers"`
+	TiersLower     []byte             `json:"tiers_lower"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ResolveAcademicGroupsByIDs(ctx context.Context, arg ResolveAcademicGroupsByIDsParams) ([]ResolveAcademicGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, resolveAcademicGroupsByIDs, arg.Ids, arg.ViewerRole, arg.ViewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ResolveAcademicGroupsByIDsRow{}
+	for rows.Next() {
+		var i ResolveAcademicGroupsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.CanonicalKey,
+			&i.Tiers,
+			&i.TiersLower,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const revokeAcademicGroupInstructorAllocation = `-- name: RevokeAcademicGroupInstructorAllocation :exec

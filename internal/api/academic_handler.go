@@ -91,11 +91,27 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 	if request.Params.Q != nil {
 		q = *request.Params.Q
 	}
+	limit := 200
+	if request.Params.Limit != nil {
+		if *request.Params.Limit < 1 || *request.Params.Limit > 500 {
+			return ListAcademicGroups400JSONResponse{Code: academic.ErrCodeBadRequest, Message: "limit must be between 1 and 500"}, nil
+		}
+		limit = *request.Params.Limit
+	}
+	offset := 0
+	if request.Params.Offset != nil {
+		if *request.Params.Offset < 0 {
+			return ListAcademicGroups400JSONResponse{Code: academic.ErrCodeBadRequest, Message: "offset must be >= 0"}, nil
+		}
+		offset = *request.Params.Offset
+	}
 
-	groups, err := s.academic.ListAcademicGroups(ctx, session, academic.ListAcademicGroupsFilter{
+	res, err := s.academic.ListAcademicGroups(ctx, session, academic.ListAcademicGroupsFilter{
 		Tiers:     tierFilters,
 		Lifecycle: lifecycle,
 		Query:     q,
+		Limit:     limit,
+		Offset:    offset,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -105,11 +121,39 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 		return nil, err
 	}
 
-	items := make([]AcademicGroup, 0, len(groups))
-	for _, g := range groups {
+	items := make([]AcademicGroup, 0, len(res.Items))
+	for _, g := range res.Items {
 		items = append(items, toAPIAcademicGroup(g))
 	}
-	return ListAcademicGroups200JSONResponse{Items: items}, nil
+	return ListAcademicGroups200JSONResponse{Items: items, TotalCount: res.TotalCount}, nil
+}
+
+func (s *Server) ResolveAcademicGroups(ctx context.Context, request ResolveAcademicGroupsRequestObject) (ResolveAcademicGroupsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ResolveAcademicGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return ResolveAcademicGroups400JSONResponse{Code: academic.ErrCodeBadRequest, Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.ResolveAcademicGroupsByIDs(ctx, session, toUUIDSlice(request.Body.AcademicGroupIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return ResolveAcademicGroups400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	items := make([]AcademicGroup, 0, len(res.Items))
+	for _, g := range res.Items {
+		items = append(items, toAPIAcademicGroup(g))
+	}
+	return ResolveAcademicGroups200JSONResponse{
+		Items:      items,
+		MissingIds: toAPIUUIDSlice(res.MissingIDs),
+	}, nil
 }
 
 func (s *Server) CreateAcademicGroup(ctx context.Context, request CreateAcademicGroupRequestObject) (CreateAcademicGroupResponseObject, error) {
@@ -243,13 +287,17 @@ func (s *Server) GetAcademicGroupTierOptions(ctx context.Context, request GetAca
 
 	levels := make([]TierLevelOptions, 0, len(opts))
 	for _, o := range opts {
+		noneCount := o.NoneCount
+		valueCounts := o.ValueCounts
 		levels = append(levels, TierLevelOptions{
-			Key:        o.Key,
-			Label:      o.Label,
-			Position:   o.Position,
-			IsRequired: o.IsRequired,
-			HasNone:    o.HasNone,
-			Values:     o.Values,
+			Key:         o.Key,
+			Label:       o.Label,
+			Position:    o.Position,
+			IsRequired:  o.IsRequired,
+			HasNone:     o.HasNone,
+			NoneCount:   &noneCount,
+			Values:      o.Values,
+			ValueCounts: &valueCounts,
 		})
 	}
 	return GetAcademicGroupTierOptions200JSONResponse{Levels: levels}, nil
@@ -983,8 +1031,9 @@ func (s *Server) ListSubjects(ctx context.Context, request ListSubjectsRequestOb
 		id := uuid.UUID(*request.Params.AcademicGroupId)
 		groupID = &id
 	}
+	includeGroupIDs := request.Params.IncludeGroupIds != nil && *request.Params.IncludeGroupIds
 
-	subjects, err := s.academic.ListSubjects(ctx, session, q, groupID)
+	subjects, err := s.academic.ListSubjects(ctx, session, q, groupID, includeGroupIDs)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if handled && status == http.StatusBadRequest {
@@ -1251,14 +1300,19 @@ func toAPISpecialGroupDetail(d academic.SpecialGroupDetail) SpecialGroupDetail {
 }
 
 func toAPISubject(s academic.Subject) Subject {
-	return Subject{
+	out := Subject{
 		Id:               openapi_types.UUID(s.ID),
 		SubjectCode:      s.SubjectCode,
 		Name:             s.Name,
-		AcademicGroupIds: toAPIUUIDSlice(s.AcademicGroupIDs),
+		MappedGroupCount: s.MappedGroupCount,
 		CreatedAt:        s.CreatedAt,
 		UpdatedAt:        s.UpdatedAt,
 	}
+	if s.AcademicGroupIDs != nil {
+		ids := toAPIUUIDSlice(s.AcademicGroupIDs)
+		out.AcademicGroupIds = &ids
+	}
+	return out
 }
 
 func toUUIDSlice(in []openapi_types.UUID) []uuid.UUID {

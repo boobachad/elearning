@@ -34,12 +34,27 @@ func NewService(pool *pgxpool.Pool) *Service {
 
 // ListPeople returns the uniform people directory filtered by optional search query and account status.
 func (s *Service) ListPeople(ctx context.Context, query, status string) ([]PersonSummary, error) {
+	return s.ListPeopleWithRole(ctx, query, status, "")
+}
+
+// ListPeopleWithRole returns the uniform people directory filtered by optional search query, account status, and role.
+func (s *Service) ListPeopleWithRole(ctx context.Context, query, status, role string) ([]PersonSummary, error) {
 	var statusArg *string
 	if trimmedStatus := strings.TrimSpace(status); trimmedStatus != "" {
 		if trimmedStatus != "ACTIVE" && trimmedStatus != "DEACTIVATED" {
 			return nil, badRequestError(ErrCodeInvalidInput, "Invalid account status filter")
 		}
 		statusArg = &trimmedStatus
+	}
+
+	var roleArg *string
+	if trimmedRole := strings.TrimSpace(role); trimmedRole != "" {
+		switch auth.Role(trimmedRole) {
+		case auth.RoleAdmin, auth.RoleManagement, auth.RoleFaculty, auth.RoleGuestInstructor, auth.RoleStudent:
+			roleArg = &trimmedRole
+		default:
+			return nil, badRequestError(ErrCodeInvalidInput, "Invalid role filter")
+		}
 	}
 
 	var searchArg *string
@@ -50,6 +65,7 @@ func (s *Service) ListPeople(ctx context.Context, query, status string) ([]Perso
 
 	rows, err := s.queries.ListPeopleDirectory(ctx, db.ListPeopleDirectoryParams{
 		Status:     statusArg,
+		Role:       roleArg,
 		SearchLike: searchArg,
 	})
 	if err != nil {

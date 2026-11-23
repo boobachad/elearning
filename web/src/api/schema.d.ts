@@ -363,6 +363,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/academic-groups/resolve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resolve academic group IDs into visible academic groups and missing/hidden IDs */
+    post: operations["resolveAcademicGroups"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/academic-groups/tier-options": {
     parameters: {
       query?: never;
@@ -1263,6 +1280,14 @@ export interface components {
     };
     AcademicGroupListResponse: {
       items: components["schemas"]["AcademicGroup"][];
+      total_count: number;
+    };
+    ResolveAcademicGroupsRequest: {
+      academic_group_ids: string[];
+    };
+    ResolveAcademicGroupsResponse: {
+      items: components["schemas"]["AcademicGroup"][];
+      missing_ids: string[];
     };
     CreateAcademicGroupRequest: {
       tiers: components["schemas"]["TierValueMap"];
@@ -1292,7 +1317,11 @@ export interface components {
       position: number;
       is_required: boolean;
       has_none: boolean;
+      none_count?: number;
       values: string[];
+      value_counts?: {
+        [key: string]: number;
+      };
     };
     TierOptionsResponse: {
       levels: components["schemas"]["TierLevelOptions"][];
@@ -1501,7 +1530,8 @@ export interface components {
       id: string;
       subject_code: string;
       name: string;
-      academic_group_ids: string[];
+      mapped_group_count: number;
+      academic_group_ids?: string[];
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -2241,6 +2271,7 @@ export interface operations {
       query?: {
         q?: string;
         status?: components["schemas"]["AccountStatus"];
+        role?: components["schemas"]["Role"];
       };
       header?: never;
       path?: never;
@@ -2728,6 +2759,8 @@ export interface operations {
         tier?: string[];
         lifecycle?: components["schemas"]["GroupLifecycleFilter"];
         q?: string;
+        limit?: number;
+        offset?: number;
       };
       header?: never;
       path?: never;
@@ -2866,6 +2899,48 @@ export interface operations {
       };
       /** @description Insufficient capability */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  resolveAcademicGroups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ResolveAcademicGroupsRequest"];
+      };
+    };
+    responses: {
+      /** @description Resolved academic groups and missing IDs */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResolveAcademicGroupsResponse"];
+        };
+      };
+      /** @description Invalid request body */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -4070,6 +4145,7 @@ export interface operations {
       query?: {
         q?: string;
         academic_group_id?: string;
+        include_group_ids?: boolean;
       };
       header?: never;
       path?: never;

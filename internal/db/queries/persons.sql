@@ -220,6 +220,15 @@ LEFT JOIN student_affiliations sa ON sa.person_id = p.id
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE (sqlc.narg(status)::text IS NULL OR p.account_status = sqlc.narg(status)::text)
   AND (
+      sqlc.narg(role)::text IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM person_roles prf
+          WHERE prf.person_id = p.id
+            AND prf.role = sqlc.narg(role)::text
+      )
+  )
+  AND (
       sqlc.narg(search_like)::text IS NULL
       OR p.name ILIKE sqlc.narg(search_like)::text ESCAPE '\'
       OR p.email ILIKE sqlc.narg(search_like)::text ESCAPE '\'
