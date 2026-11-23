@@ -266,7 +266,7 @@ function parseVaryingValues(raw: string): string[] {
   const result: string[] = [];
   for (const part of raw.split(/[\n,]+/)) {
     const trimmed = part.trim();
-    if (!trimmed || trimmed === NONE_TIER_VALUE) {
+    if (!trimmed || trimmed.toLowerCase() === NONE_TIER_VALUE) {
       continue;
     }
     const lower = trimmed.toLowerCase();

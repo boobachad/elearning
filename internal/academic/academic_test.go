@@ -856,3 +856,53 @@ func TestHierarchyEvolutionRaggedUniversity(t *testing.T) {
 		t.Fatal(cErr)
 	}
 }
+
+func TestNoneSentinelNormalizedToNilOnWrite(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc := academic.NewService(pool)
+	seedHierarchy(t, svc)
+
+	today := time.Now().UTC()
+	created, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":        strPtr("LIT"),
+			"degree":         strPtr("B.Tech"),
+			"branch":         strPtr("CSE"),
+			"specialization": strPtr("__NONE__"),
+			"batch":          strPtr("2026-2030"),
+			"semester":       strPtr("S1"),
+		},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup with __NONE__ failed: %v", err)
+	}
+	if created.Tiers["specialization"] != nil {
+		t.Fatalf("expected specialization to normalize to nil, got %v", *created.Tiers["specialization"])
+	}
+	if strings.Contains(created.CanonicalKey, "__none__") {
+		t.Fatalf("expected canonical_key to omit __none__, got %q", created.CanonicalKey)
+	}
+
+	batchRes, err := svc.BatchCreateAcademicGroups(ctx, academic.BatchCreateAcademicGroupsInput{
+		FixedTiers: map[string]*string{
+			"college":        strPtr("LIT"),
+			"degree":         strPtr("B.Tech"),
+			"specialization": strPtr("__none__"),
+			"batch":          strPtr("2026-2030"),
+			"semester":       strPtr("S2"),
+		},
+		VaryingTiers: map[string][]string{
+			"branch": {"ECE", "__none__"},
+		},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("BatchCreateAcademicGroups with __none__ failed: %v", err)
+	}
+	if len(batchRes.Created) != 1 || batchRes.Created[0].Tiers["specialization"] != nil || strings.Contains(batchRes.Created[0].CanonicalKey, "__none__") {
+		t.Fatalf("unexpected batch result for __none__: %+v", batchRes)
+	}
+}

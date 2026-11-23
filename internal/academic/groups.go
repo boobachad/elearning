@@ -144,7 +144,7 @@ func (s *Service) BatchCreateAcademicGroups(ctx context.Context, input BatchCrea
 		vals := make([]string, 0, len(rawVals))
 		for _, rv := range rawVals {
 			trimmed := strings.TrimSpace(rv)
-			if trimmed == "" {
+			if trimmed == "" || strings.EqualFold(trimmed, NoneTierSentinel) {
 				continue
 			}
 			lower := strings.ToLower(trimmed)
@@ -842,6 +842,9 @@ func BuildAcademicGroupTiers(levels []HierarchyLevel, raw map[string]*string) (m
 
 	for _, lvl := range levels {
 		trimmed := trimOptionalString(normalizedIn[lvl.Key])
+		if trimmed != nil && strings.EqualFold(*trimmed, NoneTierSentinel) {
+			trimmed = nil
+		}
 		if trimmed == nil {
 			if lvl.IsRequired {
 				return nil, nil, "", badRequestError(ErrCodeRequiredTierMissing, fmt.Sprintf("Required tier %q is missing", lvl.Key))

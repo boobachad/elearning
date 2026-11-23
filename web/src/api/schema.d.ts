@@ -2710,7 +2710,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      /** @description Structural hierarchy is locked once academic groups exist */
+      /** @description Tier key is in use or optional tier has existing null values */
       409: {
         headers: {
           [name: string]: unknown;
