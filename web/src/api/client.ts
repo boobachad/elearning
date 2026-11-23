@@ -16,6 +16,7 @@ export type ErrorResponse = components["schemas"]["ErrorResponse"];
 export type GroupLifecycleState = components["schemas"]["GroupLifecycleState"];
 export type GroupLifecycleFilter =
   components["schemas"]["GroupLifecycleFilter"];
+export type AcademicTierRole = components["schemas"]["AcademicTierRole"];
 export type AcademicHierarchyLevel =
   components["schemas"]["AcademicHierarchyLevel"];
 export type AcademicHierarchyLevelInput =
@@ -31,6 +32,10 @@ export type AcademicGroupListResponse =
   components["schemas"]["AcademicGroupListResponse"];
 export type CreateAcademicGroupRequest =
   components["schemas"]["CreateAcademicGroupRequest"];
+export type BatchCreateAcademicGroupsRequest =
+  components["schemas"]["BatchCreateAcademicGroupsRequest"];
+export type BatchCreateAcademicGroupsResponse =
+  components["schemas"]["BatchCreateAcademicGroupsResponse"];
 export type TierLevelOptions = components["schemas"]["TierLevelOptions"];
 export type TierOptionsResponse = components["schemas"]["TierOptionsResponse"];
 export type AllocatedInstructor = components["schemas"]["AllocatedInstructor"];

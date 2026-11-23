@@ -194,13 +194,11 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       ).toBeInTheDocument();
     });
 
-    // Open Configure hierarchy modal and verify locked structural indicator
+    // Open Configure hierarchy modal and verify additive evolution indicator
     fireEvent.click(
       screen.getByRole("button", { name: "Configure hierarchy" }),
     );
-    expect(
-      screen.getByText(/Structural hierarchy is locked/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Academic groups exist\./i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Filter to 2024 and add matching group to basket
@@ -1390,6 +1388,666 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
     await waitFor(() => {
       expect(screen.getByText("120 groups")).toBeInTheDocument();
+    });
+  });
+
+  it("supports Day-0 presets, tier_role, in_use_count badges, additive evolution, and 409 errors in ConfigureHierarchyDialog", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-hier",
+    );
+
+    let currentHierarchy: AcademicHierarchyResponse = {
+      locked: false,
+      levels: [
+        {
+          id: "lvl-1",
+          position: 1,
+          key: "batch",
+          label: "Batch",
+          is_required: true,
+          tier_role: "INTAKE",
+          in_use_count: 0,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+
+    const putPayloads: Array<{
+      levels: Array<{
+        position: number;
+        key: string;
+        label: string;
+        is_required: boolean;
+        tier_role?: string;
+      }>;
+    }> = [];
+    let nextPutError: { status: number; code: string; message: string } | null =
+      null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        if (req.method === "PUT") {
+          const body = JSON.parse(await req.clone().text()) as {
+            levels: Array<{
+              position: number;
+              key: string;
+              label: string;
+              is_required: boolean;
+              tier_role?: string;
+            }>;
+          };
+          putPayloads.push(body);
+          if (nextPutError) {
+            return jsonResponse(
+              { code: nextPutError.code, message: nextPutError.message },
+              nextPutError.status,
+            );
+          }
+          currentHierarchy = {
+            locked: currentHierarchy.locked,
+            levels: body.levels.map((lvl, idx) => ({
+              id: `lvl-${idx + 1}`,
+              position: lvl.position,
+              key: lvl.key,
+              label: lvl.label,
+              is_required: lvl.is_required,
+              tier_role:
+                (lvl.tier_role as "STRUCTURAL" | "INTAKE" | "TERM") ??
+                "STRUCTURAL",
+              in_use_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+            })),
+          };
+          return jsonResponse(currentHierarchy);
+        }
+        return jsonResponse(currentHierarchy);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const firstView = render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole("combobox", { name: "Batch" });
+
+    // Day-0: test all 3 presets
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure hierarchy" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Configure academic hierarchy",
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Graduate / Cohort-Only",
+      }),
+    );
+    expect(within(dialog).getByDisplayValue("school")).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue("cohort")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Liberal Arts / Degree-Program",
+      }),
+    );
+    expect(within(dialog).getByDisplayValue("section")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Standard Engineering / Multi-Campus",
+      }),
+    );
+    expect(
+      within(dialog).getByDisplayValue("specialization"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue("division")).toBeInTheDocument();
+
+    // Sole INTAKE tier (batch at index 4) has Required checked & disabled, and Remove disabled
+    const batchReqCheckbox = within(dialog).getByLabelText("Required", {
+      selector: "#hier-req-4",
+    });
+    expect(batchReqCheckbox).toBeChecked();
+    expect(batchReqCheckbox).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "Remove Batch" }),
+    ).toBeDisabled();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save hierarchy" }),
+    );
+
+    await waitFor(() => {
+      expect(putPayloads).toHaveLength(1);
+    });
+    expect(putPayloads[0].levels).toEqual([
+      {
+        position: 1,
+        key: "college",
+        label: "College",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        position: 2,
+        key: "degree",
+        label: "Degree",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        position: 3,
+        key: "branch",
+        label: "Branch",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        position: 4,
+        key: "specialization",
+        label: "Specialization",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        position: 5,
+        key: "batch",
+        label: "Batch",
+        is_required: true,
+        tier_role: "INTAKE",
+      },
+      {
+        position: 6,
+        key: "semester",
+        label: "Semester",
+        is_required: false,
+        tier_role: "TERM",
+      },
+      {
+        position: 7,
+        key: "division",
+        label: "Division",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+    ]);
+    firstView.unmount();
+
+    // Locked (groups exist) with in_use_count badges, additive edits, and 409 surfacing
+    currentHierarchy = {
+      locked: true,
+      levels: [
+        {
+          id: "lvl-c",
+          position: 1,
+          key: "college",
+          label: "College",
+          is_required: true,
+          tier_role: "STRUCTURAL",
+          in_use_count: 12,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-b",
+          position: 2,
+          key: "branch",
+          label: "Branch",
+          is_required: true,
+          tier_role: "STRUCTURAL",
+          in_use_count: 12,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-in",
+          position: 3,
+          key: "batch",
+          label: "Batch",
+          is_required: true,
+          tier_role: "INTAKE",
+          in_use_count: 12,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-s",
+          position: 4,
+          key: "semester",
+          label: "Semester",
+          is_required: false,
+          tier_role: "STRUCTURAL",
+          in_use_count: 0,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole("combobox", { name: "College" });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure hierarchy" }),
+    );
+    const lockedDialog = await screen.findByRole("dialog", {
+      name: "Configure academic hierarchy",
+    });
+
+    expect(within(lockedDialog).getAllByText("12 groups")).toHaveLength(3);
+    // Used key input is disabled
+    expect(within(lockedDialog).getByDisplayValue("college")).toBeDisabled();
+
+    // Relax required on Branch, set Semester tier_role to TERM, reorder, and add optional tier
+    const branchRequired = lockedDialog.querySelector(
+      "#hier-req-1",
+    ) as HTMLInputElement;
+    expect(branchRequired).not.toBeDisabled();
+    fireEvent.click(branchRequired);
+    expect(branchRequired).not.toBeChecked();
+
+    const semesterRole = lockedDialog.querySelector(
+      "#hier-role-3",
+    ) as HTMLSelectElement;
+    fireEvent.change(semesterRole, { target: { value: "TERM" } });
+
+    fireEvent.click(
+      within(lockedDialog).getByRole("button", { name: "Add tier level" }),
+    );
+    const newKeyInput = lockedDialog.querySelector(
+      "#hier-key-4",
+    ) as HTMLInputElement;
+    const newLabelInput = lockedDialog.querySelector(
+      "#hier-label-4",
+    ) as HTMLInputElement;
+    expect(newKeyInput).not.toBeDisabled();
+    fireEvent.change(newKeyInput, { target: { value: "department" } });
+    fireEvent.change(newLabelInput, { target: { value: "Department" } });
+    fireEvent.click(
+      within(lockedDialog).getByRole("button", { name: "Move Department up" }),
+    );
+
+    // 409 HIERARCHY_TIER_HAS_NULLS keeps dialog open and shows exact backend message
+    nextPutError = {
+      status: 409,
+      code: "HIERARCHY_TIER_HAS_NULLS",
+      message:
+        "Cannot make tier 'department' required while 5 groups have null values.",
+    };
+    fireEvent.click(
+      within(lockedDialog).getByRole("button", { name: "Save hierarchy" }),
+    );
+    await waitFor(() => {
+      expect(
+        within(lockedDialog).getByText(
+          "Cannot make tier 'department' required while 5 groups have null values.",
+        ),
+      ).toBeInTheDocument();
+    });
+    expect(lockedDialog).toBeInTheDocument();
+
+    // 409 HIERARCHY_TIER_IN_USE keeps dialog open and shows exact backend message
+    nextPutError = {
+      status: 409,
+      code: "HIERARCHY_TIER_IN_USE",
+      message: "Cannot remove tier 'branch' while 12 groups use it.",
+    };
+    fireEvent.click(
+      within(lockedDialog).getByRole("button", { name: "Save hierarchy" }),
+    );
+    await waitFor(() => {
+      expect(
+        within(lockedDialog).getByText(
+          "Cannot remove tier 'branch' while 12 groups use it.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Clear error and save successfully
+    nextPutError = null;
+    fireEvent.click(
+      within(lockedDialog).getByRole("button", { name: "Save hierarchy" }),
+    );
+    await waitFor(() => {
+      expect(putPayloads).toHaveLength(4);
+    });
+    const lastPut = putPayloads[3].levels;
+    expect(lastPut.map((l) => l.key)).toEqual([
+      "college",
+      "branch",
+      "batch",
+      "department",
+      "semester",
+    ]);
+    expect(lastPut.find((l) => l.key === "branch")?.is_required).toBe(false);
+    expect(lastPut.find((l) => l.key === "semester")?.tier_role).toBe("TERM");
+  });
+
+  it("pre-fills CreateGroupDialog from active Prefix (mapping __none__ to null), supports Matrix Generator preview, rejects >200 combinations, and submits batch-create", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-matrix",
+    );
+
+    const fiveLevelHierarchy: AcademicHierarchyResponse = {
+      locked: true,
+      levels: [
+        {
+          id: "lvl-1",
+          position: 1,
+          key: "college",
+          label: "College",
+          is_required: true,
+          tier_role: "STRUCTURAL",
+          in_use_count: 2,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-2",
+          position: 2,
+          key: "branch",
+          label: "Branch",
+          is_required: false,
+          tier_role: "STRUCTURAL",
+          in_use_count: 2,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-3",
+          position: 3,
+          key: "specialization",
+          label: "Specialization",
+          is_required: false,
+          tier_role: "STRUCTURAL",
+          in_use_count: 0,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-4",
+          position: 4,
+          key: "batch",
+          label: "Batch",
+          is_required: true,
+          tier_role: "INTAKE",
+          in_use_count: 2,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "lvl-5",
+          position: 5,
+          key: "division",
+          label: "Division",
+          is_required: false,
+          tier_role: "STRUCTURAL",
+          in_use_count: 2,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+
+    const batchCreateCalls: Array<{ body: unknown }> = [];
+    const singleCreateCalls: Array<{ body: unknown }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(fiveLevelHierarchy);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering"],
+            },
+            {
+              key: "branch",
+              label: "Branch",
+              position: 2,
+              is_required: false,
+              has_none: true,
+              values: ["CSE", "ECE"],
+            },
+            {
+              key: "specialization",
+              label: "Specialization",
+              position: 3,
+              is_required: false,
+              has_none: true,
+              values: ["AI"],
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 4,
+              is_required: true,
+              has_none: false,
+              values: ["2026-2030"],
+            },
+            {
+              key: "division",
+              label: "Division",
+              position: 5,
+              is_required: false,
+              has_none: true,
+              values: ["A", "B"],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        if (req.method === "POST") {
+          const body = JSON.parse(await req.clone().text());
+          singleCreateCalls.push({ body });
+          return jsonResponse(GROUP_1, 201);
+        }
+        return jsonResponse({ items: [GROUP_1] });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/batch-create" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text());
+        batchCreateCalls.push({ body });
+        return jsonResponse({
+          created: [GROUP_1, GROUP_2],
+          existing: [GROUP_1],
+          total_combinations: 6,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const collegeCombo = await screen.findByRole("combobox", {
+      name: "College",
+    });
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+
+    const specCombo = screen.getByRole("combobox", { name: "Specialization" });
+    fireEvent.click(specCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "(None)" }));
+
+    // Open All tiers popover to pick Batch 2026-2030
+    fireEvent.click(screen.getByRole("button", { name: /All tiers/i }));
+    const allTiersDialog = await screen.findByRole("dialog", {
+      name: /All tiers/i,
+    });
+    const batchCombo = within(allTiersDialog).getByRole("combobox", {
+      name: "Batch",
+    });
+    fireEvent.click(batchCombo);
+    fireEvent.click(
+      await within(allTiersDialog).findByRole("option", { name: "2026-2030" }),
+    );
+    fireEvent.click(
+      within(allTiersDialog).getByRole("button", { name: "Done" }),
+    );
+
+    // Open Create group dialog and verify pre-fill (__none__ -> empty/null, never "__none__")
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    const createDialog = await screen.findByRole("dialog", {
+      name: "Create academic group",
+    });
+
+    expect(
+      within(createDialog).getByRole("combobox", { name: "College" }),
+    ).toHaveValue("Engineering");
+    expect(
+      within(createDialog).getByRole("combobox", { name: "Batch" }),
+    ).toHaveValue("2026-2030");
+    const modalSpecInput = within(createDialog).getByRole("combobox", {
+      name: /Specialization/i,
+    });
+    expect(modalSpecInput).toHaveValue("");
+    expect(modalSpecInput).not.toHaveValue("__none__");
+    expect(
+      within(createDialog).getByText("Pinned to (None) from active prefix"),
+    ).toBeInTheDocument();
+
+    // Submit once in Single mode to confirm __none__ maps to null in POST /api/v1/academic-groups
+    fireEvent.change(within(createDialog).getByLabelText("Effective from"), {
+      target: { value: "2026-07-01" },
+    });
+    fireEvent.click(
+      within(createDialog).getByRole("button", { name: "Save group" }),
+    );
+    await waitFor(() => {
+      expect(singleCreateCalls).toHaveLength(1);
+    });
+    expect(singleCreateCalls[0].body).toEqual({
+      tiers: {
+        college: "Engineering",
+        branch: null,
+        specialization: null,
+        batch: "2026-2030",
+        division: null,
+      },
+      effective_from: "2026-07-01",
+      effective_to: null,
+    });
+
+    // Re-open Create group dialog and test Matrix generator mode
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    const matrixDialog = await screen.findByRole("dialog", {
+      name: "Create academic group",
+    });
+
+    // Toggle to Matrix generator mode
+    fireEvent.click(
+      within(matrixDialog).getByRole("button", { name: "Matrix generator" }),
+    );
+
+    // Pre-filled fixed tiers preserve Engineering, 2026-2030, and empty/(None) specialization
+    expect(
+      within(matrixDialog).getByRole("combobox", { name: "College" }),
+    ).toHaveValue("Engineering");
+    expect(
+      within(matrixDialog).getByRole("combobox", {
+        name: /Specialization/i,
+      }),
+    ).toHaveValue("");
+
+    // Switch Branch and Division to Varying
+    fireEvent.click(
+      within(matrixDialog).getByRole("button", { name: "Branch varying" }),
+    );
+    fireEvent.click(
+      within(matrixDialog).getByRole("button", { name: "Division varying" }),
+    );
+
+    const branchValuesInput =
+      within(matrixDialog).getByLabelText(/Branch values/i);
+    const divisionValuesInput =
+      within(matrixDialog).getByLabelText(/Division values/i);
+
+    fireEvent.change(branchValuesInput, {
+      target: { value: "CSE, ECE, ME" },
+    });
+    fireEvent.change(divisionValuesInput, {
+      target: { value: "A, B" },
+    });
+
+    expect(
+      within(matrixDialog).getByText(/6 cohorts to generate/i),
+    ).toBeInTheDocument();
+
+    // Exceed 200 combinations -> inline error and 0 batch-create POST calls
+    const overLimitDivisions = Array.from(
+      { length: 68 },
+      (_, idx) => `D${idx + 1}`,
+    ).join(", ");
+    fireEvent.change(divisionValuesInput, {
+      target: { value: overLimitDivisions },
+    });
+
+    expect(
+      within(matrixDialog).getByText(
+        /Matrix generator supports at most 200 combinations per batch \(currently 204\)\./i,
+      ),
+    ).toBeInTheDocument();
+
+    const submitButton = within(matrixDialog).getByRole("button", {
+      name: /Generate/i,
+    });
+    fireEvent.click(submitButton);
+    expect(batchCreateCalls).toHaveLength(0);
+
+    // Back under limit (3 x 2 = 6) and submit
+    fireEvent.change(divisionValuesInput, {
+      target: { value: "A, B" },
+    });
+    fireEvent.change(within(matrixDialog).getByLabelText("Effective from"), {
+      target: { value: "2026-07-01" },
+    });
+
+    fireEvent.click(
+      within(matrixDialog).getByRole("button", { name: /Generate 6 groups/i }),
+    );
+
+    await waitFor(() => {
+      expect(batchCreateCalls).toHaveLength(1);
+    });
+    expect(batchCreateCalls[0].body).toEqual({
+      fixed_tiers: {
+        college: "Engineering",
+        specialization: null,
+        batch: "2026-2030",
+      },
+      varying_tiers: {
+        branch: ["CSE", "ECE", "ME"],
+        division: ["A", "B"],
+      },
+      effective_from: "2026-07-01",
+      effective_to: null,
     });
   });
 });

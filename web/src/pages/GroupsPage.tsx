@@ -25,6 +25,7 @@ import {
   type AcademicGroup,
   type AcademicHierarchyLevelInput,
   type AcademicHierarchyResponse,
+  type AcademicTierRole,
   ApiRequestError,
   apiClient,
   type GroupLifecycleFilter,
@@ -117,6 +118,175 @@ function todayDateString(): string {
 
 interface EditableHierarchyRow extends AcademicHierarchyLevelInput {
   clientId: string;
+  tier_role: AcademicTierRole;
+  inUseCount: number;
+}
+
+interface HierarchyPreset {
+  id: string;
+  name: string;
+  levels: ReadonlyArray<{
+    key: string;
+    label: string;
+    is_required: boolean;
+    tier_role: AcademicTierRole;
+  }>;
+}
+
+const HIERARCHY_PRESETS: ReadonlyArray<HierarchyPreset> = [
+  {
+    id: "engineering",
+    name: "Standard Engineering / Multi-Campus",
+    levels: [
+      {
+        key: "college",
+        label: "College",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "degree",
+        label: "Degree",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "branch",
+        label: "Branch",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "specialization",
+        label: "Specialization",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "batch",
+        label: "Batch",
+        is_required: true,
+        tier_role: "INTAKE",
+      },
+      {
+        key: "semester",
+        label: "Semester",
+        is_required: false,
+        tier_role: "TERM",
+      },
+      {
+        key: "division",
+        label: "Division",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+    ],
+  },
+  {
+    id: "liberal-arts",
+    name: "Liberal Arts / Degree-Program",
+    levels: [
+      {
+        key: "college",
+        label: "College",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "program",
+        label: "Program",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "batch",
+        label: "Batch",
+        is_required: true,
+        tier_role: "INTAKE",
+      },
+      {
+        key: "semester",
+        label: "Semester",
+        is_required: false,
+        tier_role: "TERM",
+      },
+      {
+        key: "section",
+        label: "Section",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+    ],
+  },
+  {
+    id: "graduate",
+    name: "Graduate / Cohort-Only",
+    levels: [
+      {
+        key: "school",
+        label: "School",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "program",
+        label: "Program",
+        is_required: true,
+        tier_role: "STRUCTURAL",
+      },
+      {
+        key: "batch",
+        label: "Batch",
+        is_required: true,
+        tier_role: "INTAKE",
+      },
+      {
+        key: "cohort",
+        label: "Cohort",
+        is_required: false,
+        tier_role: "STRUCTURAL",
+      },
+    ],
+  },
+];
+
+const TIER_ROLE_OPTIONS: ReadonlyArray<{
+  value: AcademicTierRole;
+  label: string;
+}> = [
+  { value: "STRUCTURAL", label: "Structural" },
+  { value: "INTAKE", label: "Intake" },
+  { value: "TERM", label: "Term" },
+];
+
+const MAX_BATCH_COMBINATIONS = 200;
+
+function parseVaryingValues(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[\n,]+/)) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === NONE_TIER_VALUE) {
+      continue;
+    }
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function defaultTierRole(
+  key: string,
+  tierRole?: AcademicTierRole,
+): AcademicTierRole {
+  if (tierRole) {
+    return tierRole;
+  }
+  return key.trim().toLowerCase() === "batch" ? "INTAKE" : "STRUCTURAL";
 }
 
 function ConfigureHierarchyDialog({
@@ -137,26 +307,53 @@ function ConfigureHierarchyDialog({
         key: lvl.key,
         label: lvl.label,
         is_required: lvl.is_required,
+        tier_role: defaultTierRole(lvl.key, lvl.tier_role),
+        inUseCount: lvl.in_use_count ?? 0,
       })),
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const locked = hierarchy.locked;
+  const intakeCount = rows.filter((row) => row.tier_role === "INTAKE").length;
+
+  const applyPreset = (preset: HierarchyPreset) => {
+    if (locked) {
+      return;
+    }
+    setErrorMessage(null);
+    setRows(
+      preset.levels.map((lvl, idx) => ({
+        clientId: `preset-${preset.id}-${lvl.key}-${Date.now()}-${idx}`,
+        position: idx + 1,
+        key: lvl.key,
+        label: lvl.label,
+        is_required: lvl.is_required,
+        tier_role: lvl.tier_role,
+        inUseCount: 0,
+      })),
+    );
+  };
 
   const updateRow = (
     index: number,
-    patch: Partial<AcademicHierarchyLevelInput>,
+    patch: Partial<Omit<EditableHierarchyRow, "clientId" | "inUseCount">>,
   ) => {
     setRows((prev) =>
-      prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)),
+      prev.map((row, idx) => {
+        if (idx !== index) {
+          return row;
+        }
+        const next = { ...row, ...patch };
+        if (next.tier_role === "INTAKE") {
+          next.is_required = true;
+        }
+        return next;
+      }),
     );
   };
 
   const moveRow = (index: number, direction: -1 | 1) => {
-    if (locked) {
-      return;
-    }
     const target = index + direction;
     if (target < 0 || target >= rows.length) {
       return;
@@ -171,9 +368,6 @@ function ConfigureHierarchyDialog({
   };
 
   const addRow = () => {
-    if (locked) {
-      return;
-    }
     setRows((prev) => [
       ...prev,
       {
@@ -182,14 +376,13 @@ function ConfigureHierarchyDialog({
         key: "",
         label: "",
         is_required: false,
+        tier_role: "STRUCTURAL",
+        inUseCount: 0,
       },
     ]);
   };
 
   const removeRow = (index: number) => {
-    if (locked) {
-      return;
-    }
     setRows((prev) =>
       prev
         .filter((_, idx) => idx !== index)
@@ -210,21 +403,32 @@ function ConfigureHierarchyDialog({
       position: idx + 1,
       key: row.key.trim().toLowerCase(),
       label: row.label.trim(),
-      is_required: row.is_required,
+      is_required: row.tier_role === "INTAKE" ? true : row.is_required,
+      tier_role: row.tier_role,
     }));
 
+    const seenKeys = new Set<string>();
     for (const row of normalized) {
       if (!row.key || !row.label) {
         setErrorMessage("Every tier needs both a key and a display label.");
         return;
       }
+      if (seenKeys.has(row.key)) {
+        setErrorMessage("Hierarchy tier keys must be unique.");
+        return;
+      }
+      seenKeys.add(row.key);
     }
 
-    const hasBatch = normalized.some(
-      (row) => row.key === "batch" && row.is_required,
-    );
-    if (!hasBatch) {
-      setErrorMessage("The required 'batch' tier must remain configured.");
+    const intakeTiers = normalized.filter((row) => row.tier_role === "INTAKE");
+    if (intakeTiers.length !== 1 || !intakeTiers[0]?.is_required) {
+      setErrorMessage("Exactly one required tier must have role INTAKE.");
+      return;
+    }
+
+    const termTiers = normalized.filter((row) => row.tier_role === "TERM");
+    if (termTiers.length > 1) {
+      setErrorMessage("At most one tier can have role TERM.");
       return;
     }
 
@@ -262,7 +466,7 @@ function ConfigureHierarchyDialog({
         event.preventDefault();
         onClose();
       }}
-      className="m-auto w-full max-w-2xl rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+      className="m-auto max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
     >
       <div className="space-y-4">
         <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -285,9 +489,25 @@ function ConfigureHierarchyDialog({
         {locked ? (
           <AlertBanner
             variant="info"
-            message="Structural hierarchy is locked because academic groups already exist. You can rename tier labels without changing keys or order."
+            message="Academic groups exist. You can add optional tiers, relax required tiers, reorder display positions, or set the Term tier. Removing used keys or tightening tiers with empty values is blocked."
           />
-        ) : null}
+        ) : (
+          <div className="space-y-2 rounded-sm border border-border-hairline bg-canvas p-3">
+            <p className="text-xs font-medium text-ink-strong">Day-0 presets</p>
+            <div className="flex flex-wrap gap-2">
+              {HIERARCHY_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {errorMessage ? (
           <AlertBanner variant="error" message={errorMessage} />
@@ -295,71 +515,104 @@ function ConfigureHierarchyDialog({
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-3">
-            {rows.map((row, idx) => (
-              <div
-                key={row.clientId}
-                className="grid grid-cols-1 gap-3 rounded-sm border border-border-hairline bg-canvas p-3 sm:grid-cols-12 sm:items-end"
-              >
-                <div className="sm:col-span-4 space-y-1">
-                  <label
-                    htmlFor={`hier-key-${idx}`}
-                    className="block text-xs font-medium text-ink-strong"
-                  >
-                    Tier key
-                  </label>
-                  <input
-                    id={`hier-key-${idx}`}
-                    type="text"
-                    disabled={locked}
-                    value={row.key}
-                    onChange={(event) =>
-                      updateRow(idx, { key: event.target.value })
-                    }
-                    className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 font-mono text-sm text-ink-strong disabled:bg-surface-muted disabled:text-ink-muted"
-                  />
-                </div>
+            {rows.map((row, idx) => {
+              const isSoleIntake =
+                row.tier_role === "INTAKE" && intakeCount <= 1;
+              return (
+                <div
+                  key={row.clientId}
+                  className="grid grid-cols-1 gap-3 rounded-sm border border-border-hairline bg-canvas p-3 sm:grid-cols-12 sm:items-end"
+                >
+                  <div className="space-y-1 sm:col-span-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`hier-key-${idx}`}
+                        className="block text-xs font-medium text-ink-strong"
+                      >
+                        Tier key
+                      </label>
+                      {row.inUseCount > 0 ? (
+                        <span className="inline-flex items-center rounded-pill border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-ink-muted">
+                          {row.inUseCount}{" "}
+                          {row.inUseCount === 1 ? "group" : "groups"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      id={`hier-key-${idx}`}
+                      type="text"
+                      disabled={row.inUseCount > 0}
+                      value={row.key}
+                      onChange={(event) =>
+                        updateRow(idx, { key: event.target.value })
+                      }
+                      className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 font-mono text-sm text-ink-strong disabled:bg-surface-muted disabled:text-ink-muted"
+                    />
+                  </div>
 
-                <div className="sm:col-span-4 space-y-1">
-                  <label
-                    htmlFor={`hier-label-${idx}`}
-                    className="block text-xs font-medium text-ink-strong"
-                  >
-                    Display label
-                  </label>
-                  <input
-                    id={`hier-label-${idx}`}
-                    type="text"
-                    value={row.label}
-                    onChange={(event) =>
-                      updateRow(idx, { label: event.target.value })
-                    }
-                    className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
-                  />
-                </div>
+                  <div className="space-y-1 sm:col-span-3">
+                    <label
+                      htmlFor={`hier-label-${idx}`}
+                      className="block text-xs font-medium text-ink-strong"
+                    >
+                      Display label
+                    </label>
+                    <input
+                      id={`hier-label-${idx}`}
+                      type="text"
+                      value={row.label}
+                      onChange={(event) =>
+                        updateRow(idx, { label: event.target.value })
+                      }
+                      className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                    />
+                  </div>
 
-                <div className="sm:col-span-2 flex items-center gap-2 pb-1.5">
-                  <input
-                    id={`hier-req-${idx}`}
-                    type="checkbox"
-                    disabled={
-                      locked || row.key.trim().toLowerCase() === "batch"
-                    }
-                    checked={row.is_required}
-                    onChange={(event) =>
-                      updateRow(idx, { is_required: event.target.checked })
-                    }
-                    className="h-4 w-4 accent-primary"
-                  />
-                  <label
-                    htmlFor={`hier-req-${idx}`}
-                    className="text-xs font-medium text-ink-strong"
-                  >
-                    Required
-                  </label>
-                </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label
+                      htmlFor={`hier-role-${idx}`}
+                      className="block text-xs font-medium text-ink-strong"
+                    >
+                      Tier role
+                    </label>
+                    <select
+                      id={`hier-role-${idx}`}
+                      value={row.tier_role}
+                      onChange={(event) =>
+                        updateRow(idx, {
+                          tier_role: event.target.value as AcademicTierRole,
+                        })
+                      }
+                      className="h-9 w-full rounded-sm border border-border-control bg-surface px-2 text-sm text-ink-strong"
+                    >
+                      {TIER_ROLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                {!locked ? (
-                  <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                  <div className="flex items-center gap-2 pb-1.5 sm:col-span-2">
+                    <input
+                      id={`hier-req-${idx}`}
+                      type="checkbox"
+                      disabled={row.tier_role === "INTAKE"}
+                      checked={row.is_required}
+                      onChange={(event) =>
+                        updateRow(idx, { is_required: event.target.checked })
+                      }
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <label
+                      htmlFor={`hier-req-${idx}`}
+                      className="text-xs font-medium text-ink-strong"
+                    >
+                      Required
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1 sm:col-span-2">
                     <button
                       type="button"
                       disabled={idx === 0}
@@ -380,7 +633,7 @@ function ConfigureHierarchyDialog({
                     </button>
                     <button
                       type="button"
-                      disabled={row.key.trim().toLowerCase() === "batch"}
+                      disabled={isSoleIntake}
                       onClick={() => removeRow(idx)}
                       aria-label={`Remove ${row.label || row.key}`}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border-control bg-surface text-status-red-text hover:bg-status-red-soft disabled:opacity-40"
@@ -388,21 +641,19 @@ function ConfigureHierarchyDialog({
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </div>
-                ) : null}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
 
-          {!locked ? (
-            <button
-              type="button"
-              onClick={addRow}
-              className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add tier level</span>
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={addRow}
+            className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Add tier level</span>
+          </button>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
             <button
@@ -427,14 +678,28 @@ function ConfigureHierarchyDialog({
   );
 }
 
+function buildInitialTierValues(
+  levels: AcademicHierarchyResponse["levels"],
+  selectedTiers: TierSelectionMap,
+): Record<string, string> {
+  const initial: Record<string, string> = {};
+  for (const lvl of levels) {
+    const raw = selectedTiers[lvl.key] ?? "";
+    initial[lvl.key] = raw === NONE_TIER_VALUE ? "" : raw;
+  }
+  return initial;
+}
+
 function CreateGroupDialog({
   levels,
   tierOptions,
+  selectedTiers,
   onClose,
   onSuccess,
 }: {
   levels: AcademicHierarchyResponse["levels"];
   tierOptions: TierLevelOptions[];
+  selectedTiers: TierSelectionMap;
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
@@ -447,25 +712,53 @@ function CreateGroupDialog({
     [tierOptions],
   );
 
-  const [tierValues, setTierValues] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState<"single" | "matrix">("single");
+  const [tierValues, setTierValues] = useState<Record<string, string>>(() =>
+    buildInitialTierValues(levels, selectedTiers),
+  );
+  const [tierModes, setTierModes] = useState<
+    Record<string, "fixed" | "varying">
+  >({});
+  const [varyingTexts, setVaryingTexts] = useState<Record<string, string>>({});
   const [effectiveFrom, setEffectiveFrom] = useState(todayDateString);
   const [effectiveTo, setEffectiveTo] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const varyingDimensions = useMemo(
+    () =>
+      orderedLevels
+        .filter((lvl) => (tierModes[lvl.key] ?? "fixed") === "varying")
+        .map((lvl) => ({
+          level: lvl,
+          values: parseVaryingValues(varyingTexts[lvl.key] ?? ""),
+        })),
+    [orderedLevels, tierModes, varyingTexts],
+  );
+
+  const totalCombinations = useMemo(() => {
+    if (varyingDimensions.length === 0) {
+      return 0;
+    }
+    return varyingDimensions.reduce((acc, dim) => acc * dim.values.length, 1);
+  }, [varyingDimensions]);
+
+  const isOverBatchLimit =
+    mode === "matrix" && totalCombinations > MAX_BATCH_COMBINATIONS;
+
+  const removeVaryingChip = (key: string, valueToRemove: string) => {
+    const remaining = parseVaryingValues(varyingTexts[key] ?? "").filter(
+      (val) => val !== valueToRemove,
+    );
+    setVaryingTexts((prev) => ({
+      ...prev,
+      [key]: remaining.join(", "),
+    }));
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
-
-    const payloadTiers: TierValueMap = {};
-    for (const lvl of orderedLevels) {
-      const raw = (tierValues[lvl.key] ?? "").trim();
-      if (lvl.is_required && !raw) {
-        setErrorMessage(`${lvl.label} is required.`);
-        return;
-      }
-      payloadTiers[lvl.key] = raw ? raw : null;
-    }
 
     if (!effectiveFrom) {
       setErrorMessage("Effective start date is required.");
@@ -476,11 +769,90 @@ function CreateGroupDialog({
       return;
     }
 
+    if (mode === "single") {
+      const payloadTiers: TierValueMap = {};
+      for (const lvl of orderedLevels) {
+        const raw = (tierValues[lvl.key] ?? "").trim();
+        if (lvl.is_required && (!raw || raw === NONE_TIER_VALUE)) {
+          setErrorMessage(`${lvl.label} is required.`);
+          return;
+        }
+        payloadTiers[lvl.key] = raw && raw !== NONE_TIER_VALUE ? raw : null;
+      }
+
+      setSubmitting(true);
+      try {
+        const res = await apiClient.POST("/api/v1/academic-groups", {
+          body: {
+            tiers: payloadTiers,
+            effective_from: effectiveFrom,
+            effective_to: effectiveTo ? effectiveTo : null,
+          },
+        });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to create academic group.",
+          );
+        }
+        toast.success(`Created ${res.data.label}.`);
+        await onSuccess();
+        onClose();
+      } catch (err) {
+        setErrorMessage(
+          err instanceof ApiRequestError
+            ? err.message
+            : "Unable to create academic group.",
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (varyingDimensions.length === 0) {
+      setErrorMessage(
+        "Set at least one tier to Varying, or switch to Single group mode.",
+      );
+      return;
+    }
+    for (const dim of varyingDimensions) {
+      if (dim.values.length === 0) {
+        setErrorMessage(
+          `${dim.level.label} requires at least one value when Varying.`,
+        );
+        return;
+      }
+    }
+    if (totalCombinations > MAX_BATCH_COMBINATIONS) {
+      setErrorMessage(
+        `Matrix generator supports at most ${MAX_BATCH_COMBINATIONS} combinations per batch (currently ${totalCombinations}).`,
+      );
+      return;
+    }
+
+    const fixedTiers: TierValueMap = {};
+    const varyingTiers: Record<string, string[]> = {};
+    for (const lvl of orderedLevels) {
+      if ((tierModes[lvl.key] ?? "fixed") === "varying") {
+        varyingTiers[lvl.key] = parseVaryingValues(varyingTexts[lvl.key] ?? "");
+        continue;
+      }
+      const raw = (tierValues[lvl.key] ?? "").trim();
+      if (lvl.is_required && (!raw || raw === NONE_TIER_VALUE)) {
+        setErrorMessage(`${lvl.label} is required.`);
+        return;
+      }
+      fixedTiers[lvl.key] = raw && raw !== NONE_TIER_VALUE ? raw : null;
+    }
+
     setSubmitting(true);
     try {
-      const res = await apiClient.POST("/api/v1/academic-groups", {
+      const res = await apiClient.POST("/api/v1/academic-groups/batch-create", {
         body: {
-          tiers: payloadTiers,
+          fixed_tiers: fixedTiers,
+          varying_tiers: varyingTiers,
           effective_from: effectiveFrom,
           effective_to: effectiveTo ? effectiveTo : null,
         },
@@ -489,17 +861,19 @@ function CreateGroupDialog({
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to create academic group.",
+          "Unable to generate academic groups.",
         );
       }
-      toast.success(`Created ${res.data.label}.`);
+      toast.success(
+        `Created ${res.data.created.length} groups (${res.data.existing.length} already existed).`,
+      );
       await onSuccess();
       onClose();
     } catch (err) {
       setErrorMessage(
         err instanceof ApiRequestError
           ? err.message
-          : "Unable to create academic group.",
+          : "Unable to generate academic groups.",
       );
     } finally {
       setSubmitting(false);
@@ -514,7 +888,7 @@ function CreateGroupDialog({
         event.preventDefault();
         onClose();
       }}
-      className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+      className="m-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
     >
       <div className="space-y-4">
         <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -534,40 +908,256 @@ function CreateGroupDialog({
           </button>
         </div>
 
+        <fieldset className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5">
+          <legend className="sr-only">Creation mode</legend>
+          <button
+            type="button"
+            aria-pressed={mode === "single"}
+            onClick={() => {
+              setMode("single");
+              setErrorMessage(null);
+            }}
+            className={`rounded-xs px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+              mode === "single"
+                ? "bg-surface text-ink-strong shadow-control"
+                : "text-ink-muted hover:text-ink-strong"
+            }`}
+          >
+            Single group
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "matrix"}
+            onClick={() => {
+              setMode("matrix");
+              setErrorMessage(null);
+            }}
+            className={`rounded-xs px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+              mode === "matrix"
+                ? "bg-surface text-ink-strong shadow-control"
+                : "text-ink-muted hover:text-ink-strong"
+            }`}
+          >
+            Matrix generator
+          </button>
+        </fieldset>
+
+        {isOverBatchLimit ? (
+          <AlertBanner
+            variant="error"
+            message={`Matrix generator supports at most ${MAX_BATCH_COMBINATIONS} combinations per batch (currently ${totalCombinations}).`}
+          />
+        ) : null}
+
         {errorMessage ? (
           <AlertBanner variant="error" message={errorMessage} />
         ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {orderedLevels.map((lvl) => {
-              const existing = optionsByKey.get(lvl.key)?.values ?? [];
-              const options: ComboboxOption[] = existing.map((v) => ({
-                value: v,
-                label: v,
-              }));
-              return (
-                <Combobox
-                  key={lvl.key}
-                  id={`create-group-tier-${lvl.key}`}
-                  label={
-                    lvl.is_required ? lvl.label : `${lvl.label} (optional)`
-                  }
-                  value={tierValues[lvl.key] ?? ""}
-                  options={options}
-                  required={lvl.is_required}
-                  allowCustomValue={true}
-                  placeholder={lvl.is_required ? "Required" : "Optional"}
-                  onChange={(val) =>
-                    setTierValues((prev) => ({
-                      ...prev,
-                      [lvl.key]: val === NONE_TIER_VALUE ? "" : val,
-                    }))
-                  }
-                />
-              );
-            })}
-          </div>
+          {mode === "single" ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {orderedLevels.map((lvl) => {
+                const existing = optionsByKey.get(lvl.key)?.values ?? [];
+                const options: ComboboxOption[] = existing.map((v) => ({
+                  value: v,
+                  label: v,
+                }));
+                const currentVal = tierValues[lvl.key] ?? "";
+                const pinnedNone =
+                  !lvl.is_required &&
+                  selectedTiers[lvl.key] === NONE_TIER_VALUE &&
+                  currentVal === "";
+                return (
+                  <Combobox
+                    key={lvl.key}
+                    id={`create-group-tier-${lvl.key}`}
+                    label={
+                      lvl.is_required ? lvl.label : `${lvl.label} (optional)`
+                    }
+                    value={currentVal}
+                    options={options}
+                    required={lvl.is_required}
+                    allowCustomValue={true}
+                    placeholder={
+                      lvl.is_required
+                        ? "Required"
+                        : pinnedNone
+                          ? "(None)"
+                          : "Optional"
+                    }
+                    helperText={
+                      pinnedNone
+                        ? "Pinned to (None) from active prefix"
+                        : undefined
+                    }
+                    onChange={(val) =>
+                      setTierValues((prev) => ({
+                        ...prev,
+                        [lvl.key]: val === NONE_TIER_VALUE ? "" : val,
+                      }))
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {orderedLevels.map((lvl) => {
+                const tierMode = tierModes[lvl.key] ?? "fixed";
+                const existing = optionsByKey.get(lvl.key)?.values ?? [];
+                const options: ComboboxOption[] = existing.map((v) => ({
+                  value: v,
+                  label: v,
+                }));
+                const currentVal = tierValues[lvl.key] ?? "";
+                const pinnedNone =
+                  !lvl.is_required &&
+                  selectedTiers[lvl.key] === NONE_TIER_VALUE &&
+                  currentVal === "";
+                const parsedValues = parseVaryingValues(
+                  varyingTexts[lvl.key] ?? "",
+                );
+                return (
+                  <div
+                    key={lvl.key}
+                    className="space-y-2 rounded-sm border border-border-hairline bg-canvas p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-ink-strong">
+                        {lvl.is_required
+                          ? lvl.label
+                          : `${lvl.label} (optional)`}
+                      </span>
+                      <div className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5">
+                        <button
+                          type="button"
+                          aria-label={`${lvl.label} fixed`}
+                          aria-pressed={tierMode === "fixed"}
+                          onClick={() =>
+                            setTierModes((prev) => ({
+                              ...prev,
+                              [lvl.key]: "fixed",
+                            }))
+                          }
+                          className={`rounded-xs px-2 py-0.5 text-xs font-medium ${
+                            tierMode === "fixed"
+                              ? "bg-surface text-ink-strong shadow-control"
+                              : "text-ink-muted hover:text-ink-strong"
+                          }`}
+                        >
+                          Fixed
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${lvl.label} varying`}
+                          aria-pressed={tierMode === "varying"}
+                          onClick={() =>
+                            setTierModes((prev) => ({
+                              ...prev,
+                              [lvl.key]: "varying",
+                            }))
+                          }
+                          className={`rounded-xs px-2 py-0.5 text-xs font-medium ${
+                            tierMode === "varying"
+                              ? "bg-surface text-ink-strong shadow-control"
+                              : "text-ink-muted hover:text-ink-strong"
+                          }`}
+                        >
+                          Varying
+                        </button>
+                      </div>
+                    </div>
+
+                    {tierMode === "fixed" ? (
+                      <Combobox
+                        id={`matrix-fixed-${lvl.key}`}
+                        label={lvl.label}
+                        value={currentVal}
+                        options={options}
+                        required={lvl.is_required}
+                        allowCustomValue={true}
+                        placeholder={
+                          lvl.is_required
+                            ? "Required"
+                            : pinnedNone
+                              ? "(None)"
+                              : "Optional"
+                        }
+                        helperText={
+                          pinnedNone
+                            ? "Pinned to (None) from active prefix"
+                            : undefined
+                        }
+                        onChange={(val) =>
+                          setTierValues((prev) => ({
+                            ...prev,
+                            [lvl.key]: val === NONE_TIER_VALUE ? "" : val,
+                          }))
+                        }
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <label
+                          htmlFor={`matrix-varying-${lvl.key}`}
+                          className="block text-xs font-medium text-ink-strong"
+                        >
+                          {lvl.label} values (comma or newline separated)
+                        </label>
+                        <textarea
+                          id={`matrix-varying-${lvl.key}`}
+                          rows={2}
+                          value={varyingTexts[lvl.key] ?? ""}
+                          placeholder="e.g. CSE, ECE, ME"
+                          onChange={(event) =>
+                            setVaryingTexts((prev) => ({
+                              ...prev,
+                              [lvl.key]: event.target.value,
+                            }))
+                          }
+                          className="w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted"
+                        />
+                        {parsedValues.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {parsedValues.map((val) => (
+                              <span
+                                key={val}
+                                className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs font-medium text-ink-strong"
+                              >
+                                <span>{val}</span>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${val} from ${lvl.label}`}
+                                  onClick={() =>
+                                    removeVaryingChip(lvl.key, val)
+                                  }
+                                  className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                                >
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-surface-tint px-3 py-2 text-xs text-ink-strong">
+                <span>Combination preview</span>
+                <span className="font-semibold tabular-nums">
+                  {varyingDimensions.length === 0
+                    ? "Set at least one tier to Varying"
+                    : varyingDimensions.some((d) => d.values.length === 0)
+                      ? "Enter values for all Varying tiers"
+                      : varyingDimensions.length > 1
+                        ? `${varyingDimensions.map((d) => d.values.length).join(" × ")} = ${totalCombinations} ${totalCombinations === 1 ? "cohort" : "cohorts"} to generate`
+                        : `${totalCombinations} ${totalCombinations === 1 ? "cohort" : "cohorts"} to generate`}
+                </span>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -615,10 +1205,14 @@ function CreateGroupDialog({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+              disabled={submitting || isOverBatchLimit}
+              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface tabular-nums hover:bg-primary-hover disabled:opacity-60"
             >
-              Save group
+              {mode === "single"
+                ? "Save group"
+                : totalCombinations > 0
+                  ? `Generate ${totalCombinations} ${totalCombinations === 1 ? "group" : "groups"}`
+                  : "Generate groups"}
             </button>
           </div>
         </form>
@@ -1243,6 +1837,7 @@ export function GroupsPage() {
         <CreateGroupDialog
           levels={hierarchyQuery.data.levels}
           tierOptions={tierOptionsQuery.data ?? []}
+          selectedTiers={selectedTiers}
           onClose={() => setCreateGroupOpen(false)}
           onSuccess={invalidateAcademicQueries}
         />
