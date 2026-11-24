@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
+  type AcademicHierarchyResponse,
   ApiRequestError,
   apiClient,
   type SessionGroupType,
@@ -12,12 +13,17 @@ import {
   type SpecialGroup,
   type Subject,
   type TeachingSessionSummary,
+  type TierLevelOptions,
   toApiRequestError,
 } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { canStartSession, type canViewSessionContent } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import {
+  PrefixFilterBar,
+  type TierSelectionMap,
+} from "../components/PrefixFilterBar";
 import {
   formatStartedAt,
   SessionStatusBadge,
@@ -70,16 +76,72 @@ function StartSessionDialog({
     initialGroupId ? [initialGroupId] : [],
   );
   const [groupPickerValue, setGroupPickerValue] = useState("");
+  const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
   const [subjectId, setSubjectId] = useState(initialSubjectId);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const tierParams = useMemo(
+    () =>
+      Object.entries(selectedTiers)
+        .filter(([, value]) => value !== "")
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => `${key}:${value}`),
+    [selectedTiers],
+  );
+
+  const hierarchyQuery = useQuery({
+    queryKey: ["academic-hierarchy"],
+    enabled: groupType === "ACADEMIC",
+    queryFn: async (): Promise<AcademicHierarchyResponse> => {
+      const res = await apiClient.GET("/api/v1/academic-hierarchy");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load academic hierarchy.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const tierOptionsQuery = useQuery({
+    queryKey: ["academic-groups", "tier-options", "start-session", tierParams],
+    enabled: groupType === "ACADEMIC" && Boolean(hierarchyQuery.data),
+    queryFn: async (): Promise<TierLevelOptions[]> => {
+      const res = await apiClient.GET("/api/v1/academic-groups/tier-options", {
+        params: {
+          query: {
+            tier: tierParams.length > 0 ? tierParams : undefined,
+            lifecycle: "OPEN",
+          },
+        },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load tier options.",
+        );
+      }
+      return res.data.levels;
+    },
+    retry: false,
+  });
+
   const openAcademicGroupsQuery = useQuery({
-    queryKey: ["academic-groups", "open-for-start-session"],
+    queryKey: ["academic-groups", "open-for-start-session", tierParams],
     enabled: groupType === "ACADEMIC",
     queryFn: async (): Promise<AcademicGroup[]> => {
       const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: { query: { lifecycle: "OPEN" } },
+        params: {
+          query: {
+            tier: tierParams.length > 0 ? tierParams : undefined,
+            lifecycle: "OPEN",
+          },
+        },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -198,6 +260,7 @@ function StartSessionDialog({
     setGroupType(nextType);
     setSelectedGroupIds([]);
     setGroupPickerValue("");
+    setSelectedTiers({});
     setSubjectId("");
     setErrorMessage(null);
   };
@@ -333,6 +396,28 @@ function StartSessionDialog({
               className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
             />
           </div>
+
+          {groupType === "ACADEMIC" &&
+          hierarchyQuery.data &&
+          hierarchyQuery.data.levels.length > 0 ? (
+            <PrefixFilterBar
+              levels={hierarchyQuery.data.levels}
+              tierOptions={tierOptionsQuery.data ?? []}
+              selectedTiers={selectedTiers}
+              onTierChange={(next) => setSelectedTiers(next)}
+              lifecycle="OPEN"
+              onLifecycleChange={() => {}}
+              searchQuery=""
+              onSearchQueryChange={() => {}}
+              totalResults={
+                openAcademicGroupsQuery.isPending
+                  ? undefined
+                  : availableGroups.length
+              }
+              isLoading={openAcademicGroupsQuery.isPending}
+              compact={true}
+            />
+          ) : null}
 
           <div className="space-y-2">
             <Combobox

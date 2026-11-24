@@ -149,6 +149,31 @@ function FilterBarHarness() {
   );
 }
 
+function FiveLevelHarness({
+  levels,
+  tierOptions,
+}: {
+  levels: AcademicHierarchyLevel[];
+  tierOptions: TierLevelOptions[];
+}) {
+  const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
+  const [lifecycle, setLifecycle] = useState<GroupLifecycleFilter>("OPEN");
+  const [searchQuery, setSearchQuery] = useState("");
+  return (
+    <PrefixFilterBar
+      levels={levels}
+      tierOptions={tierOptions}
+      selectedTiers={selectedTiers}
+      onTierChange={(next) => setSelectedTiers(next)}
+      lifecycle={lifecycle}
+      onLifecycleChange={setLifecycle}
+      searchQuery={searchQuery}
+      onSearchQueryChange={setSearchQuery}
+      totalResults={2}
+    />
+  );
+}
+
 describe("PrefixFilterBar & Combobox", () => {
   it("supports keyboard ArrowDown/Enter selection, optional (None) vs Any, and dismissible filter chips", () => {
     render(<FilterBarHarness />);
@@ -246,8 +271,31 @@ describe("PrefixFilterBar & Combobox", () => {
     expect(onSearchQueryChange).toHaveBeenCalledWith("");
   });
 
-  it("renders top 3 tiers inline and places level >= 4 tiers in All tiers (N) dialog with Clear filters and Escape dismissal", () => {
-    render(<FilterBarHarness />);
+  it("renders top 4 tiers inline on desktop and places level >= 5 tiers in All tiers (N) dialog with Clear filters and Escape dismissal", () => {
+    const fiveLevels: AcademicHierarchyLevel[] = [
+      ...LEVELS,
+      {
+        id: "lvl-5",
+        position: 5,
+        key: "division",
+        label: "Division",
+        is_required: false,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+    const fiveOptions: TierLevelOptions[] = [
+      ...OPTIONS_ENGINEERING,
+      {
+        key: "division",
+        label: "Division",
+        position: 5,
+        is_required: false,
+        has_none: true,
+        values: ["A", "B"],
+      },
+    ];
+
+    render(<FiveLevelHarness levels={fiveLevels} tierOptions={fiveOptions} />);
 
     expect(
       screen.getByRole("combobox", { name: "College" }),
@@ -258,32 +306,188 @@ describe("PrefixFilterBar & Combobox", () => {
     expect(
       screen.getByRole("combobox", { name: "Specialization" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Batch" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("combobox", { name: "Batch" }),
+      screen.queryByRole("combobox", { name: "Division" }),
     ).not.toBeInTheDocument();
 
+    expect(
+      screen.getByRole("button", { name: /Filters \(/i }),
+    ).toBeInTheDocument();
+
     const allTiersBtn = screen.getByRole("button", {
-      name: /All tiers \(4\)/i,
+      name: /All tiers \(5\)/i,
     });
     fireEvent.click(allTiersBtn);
 
     const dialog = screen.getByRole("dialog", { name: /All tiers/i });
-    const batchCombo = within(dialog).getByRole("combobox", { name: "Batch" });
-    fireEvent.click(batchCombo);
-    fireEvent.click(within(dialog).getByRole("option", { name: "2024" }));
+    const divisionCombo = within(dialog).getByRole("combobox", {
+      name: "Division",
+    });
+    fireEvent.click(divisionCombo);
+    fireEvent.click(within(dialog).getByRole("option", { name: "A" }));
 
-    expect(screen.getByText("Batch: 2024")).toBeInTheDocument();
+    expect(screen.getByText("Division: A")).toBeInTheDocument();
     expect(allTiersBtn).toHaveTextContent("1");
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Clear filters" }),
     );
-    expect(screen.queryByText("Batch: 2024")).not.toBeInTheDocument();
+    expect(screen.queryByText("Division: A")).not.toBeInTheDocument();
 
     fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
     expect(
       screen.queryByRole("dialog", { name: /All tiers/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders live facet counts in ComboboxOption.hint and auto-collapses empty optional tiers in ragged slices", () => {
+    const raggedOptions: TierLevelOptions[] = [
+      {
+        key: "college",
+        label: "College",
+        position: 1,
+        is_required: true,
+        has_none: false,
+        none_count: 0,
+        values: ["BCA"],
+        value_counts: { BCA: 6 },
+      },
+      {
+        key: "branch",
+        label: "Branch",
+        position: 2,
+        is_required: true,
+        has_none: false,
+        none_count: 0,
+        values: ["CS"],
+        value_counts: { CS: 6 },
+      },
+      {
+        key: "specialization",
+        label: "Specialization",
+        position: 3,
+        is_required: false,
+        has_none: false,
+        none_count: 0,
+        values: [],
+        value_counts: {},
+      },
+      {
+        key: "batch",
+        label: "Batch",
+        position: 4,
+        is_required: true,
+        has_none: false,
+        none_count: 0,
+        values: ["2025"],
+        value_counts: { "2025": 6 },
+      },
+    ];
+
+    render(
+      <PrefixFilterBar
+        levels={LEVELS}
+        tierOptions={raggedOptions}
+        selectedTiers={{ college: "BCA" }}
+        onTierChange={vi.fn()}
+        lifecycle="OPEN"
+        onLifecycleChange={vi.fn()}
+        searchQuery=""
+        onSearchQueryChange={vi.fn()}
+        totalResults={6}
+      />,
+    );
+
+    const collegeInput = screen.getByRole("combobox", { name: "College" });
+    fireEvent.click(collegeInput);
+    const bcaOption = screen.getByRole("option", { name: "BCA" });
+    expect(bcaOption).toHaveTextContent("6");
+
+    expect(
+      screen.queryByRole("combobox", { name: "Specialization" }),
+    ).not.toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", {
+      name: /Unused for this selection \(1\)/i,
+    });
+    fireEvent.click(toggleBtn);
+    expect(
+      screen.getByRole("combobox", { name: "Specialization" }),
+    ).toBeInTheDocument();
+  });
+
+  it("collapses combobox grid for read-only roles with <= 8 unfiltered cohorts, never for management, and supports compact + action slot", () => {
+    const { rerender } = render(
+      <PrefixFilterBar
+        levels={LEVELS}
+        tierOptions={OPTIONS_ENGINEERING}
+        selectedTiers={{}}
+        onTierChange={vi.fn()}
+        lifecycle="OPEN"
+        onLifecycleChange={vi.fn()}
+        searchQuery=""
+        onSearchQueryChange={vi.fn()}
+        totalResults={5}
+        canManage={false}
+        roleAdaptive={true}
+        unfilteredTotalCount={5}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("combobox", { name: "College" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <PrefixFilterBar
+        levels={LEVELS}
+        tierOptions={OPTIONS_ENGINEERING}
+        selectedTiers={{ college: "Engineering" }}
+        onTierChange={vi.fn()}
+        lifecycle="OPEN"
+        onLifecycleChange={vi.fn()}
+        searchQuery=""
+        onSearchQueryChange={vi.fn()}
+        totalResults={2}
+        canManage={true}
+        roleAdaptive={true}
+        unfilteredTotalCount={2}
+        actions={<button type="button">Import into this prefix</button>}
+      />,
+    );
+
+    expect(
+      screen.getByRole("combobox", { name: "College" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Import into this prefix" }),
+    ).toBeEnabled();
+
+    rerender(
+      <PrefixFilterBar
+        levels={LEVELS}
+        tierOptions={OPTIONS_ENGINEERING}
+        selectedTiers={{}}
+        onTierChange={vi.fn()}
+        lifecycle="OPEN"
+        onLifecycleChange={vi.fn()}
+        searchQuery=""
+        onSearchQueryChange={vi.fn()}
+        totalResults={2}
+        compact={true}
+        actions={<button type="button">Import into this prefix</button>}
+      />,
+    );
+
+    expect(
+      screen.getByRole("combobox", { name: "College" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Import into this prefix" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Lifecycle" }),
     ).not.toBeInTheDocument();
   });
 });

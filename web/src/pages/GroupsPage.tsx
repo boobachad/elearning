@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
@@ -1274,22 +1274,111 @@ function GroupBasketCell({
   );
 }
 
+function parseLifecycleParam(raw: string | null): GroupLifecycleFilter {
+  if (
+    raw === "ALL" ||
+    raw === "OPEN" ||
+    raw === "NOT_STARTED" ||
+    raw === "CLOSED"
+  ) {
+    return raw;
+  }
+  return "OPEN";
+}
+
+function parseTiersFromSearchParams(params: URLSearchParams): TierSelectionMap {
+  const result: TierSelectionMap = {};
+  for (const entry of params.getAll("tier")) {
+    const colonIdx = entry.indexOf(":");
+    if (colonIdx <= 0) {
+      continue;
+    }
+    const key = entry.slice(0, colonIdx).trim();
+    const val = entry.slice(colonIdx + 1).trim();
+    if (key && val) {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
 /** Academic groups directory with faceted prefix comboboxes and persistent Selection Basket. */
 export function GroupsPage() {
   const { person } = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
-  const [lifecycle, setLifecycle] = useState<GroupLifecycleFilter>("ALL");
-  const [searchQuery, setSearchQuery] = useState("");
+  const selectedTiers = useMemo(
+    () => parseTiersFromSearchParams(searchParams),
+    [searchParams],
+  );
+  const lifecycle = useMemo(
+    () => parseLifecycleParam(searchParams.get("lifecycle")),
+    [searchParams],
+  );
+  const searchQuery = searchParams.get("q") ?? "";
   const deferredSearch = useDeferredValue(searchQuery);
   const [density, setDensity] = useState<"comfortable" | "compact">(
     "comfortable",
   );
   const [compatNotice, setCompatNotice] = useState<string | null>(null);
+  const [pendingReconcile, setPendingReconcile] = useState<{
+    position: number;
+    expectedTierParamsKey: string;
+  } | null>(null);
+  const [unfilteredTotalCount, setUnfilteredTotalCount] = useState<
+    number | undefined
+  >(undefined);
   const { store: basketStore, items: basketItems } = useSelectionBasketStore();
   const [hierarchyModalOpen, setHierarchyModalOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+
+  const updateUrlFilters = useCallback(
+    (patch: {
+      tiers?: TierSelectionMap;
+      lifecycle?: GroupLifecycleFilter;
+      q?: string;
+    }) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (patch.tiers !== undefined) {
+            next.delete("tier");
+            for (const pair of toTierParams(patch.tiers)) {
+              next.append("tier", pair);
+            }
+          }
+          if (patch.lifecycle !== undefined) {
+            next.set("lifecycle", patch.lifecycle);
+          }
+          if (patch.q !== undefined) {
+            if (patch.q === "") {
+              next.delete("q");
+            } else {
+              next.set("q", patch.q);
+            }
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const setLifecycle = useCallback(
+    (nextLifecycle: GroupLifecycleFilter) => {
+      updateUrlFilters({ lifecycle: nextLifecycle });
+    },
+    [updateUrlFilters],
+  );
+
+  const setSearchQuery = useCallback(
+    (nextQuery: string) => {
+      updateUrlFilters({ q: nextQuery });
+    },
+    [updateUrlFilters],
+  );
 
   const canManage = person ? canManageAcademic(person.active_role) : false;
   const pageTitle =
@@ -1299,6 +1388,7 @@ export function GroupsPage() {
     () => toTierParams(selectedTiers),
     [selectedTiers],
   );
+  const tierParamsKey = useMemo(() => tierParams.join("&"), [tierParams]);
   const trimmedSearch = deferredSearch.trim();
 
   const hierarchyQuery = useQuery({
@@ -1318,8 +1408,11 @@ export function GroupsPage() {
   });
 
   const tierOptionsQuery = useQuery({
-    queryKey: ["academic-groups", "tier-options", tierParams, lifecycle],
-    queryFn: async (): Promise<TierLevelOptions[]> => {
+    queryKey: ["academic-groups", "tier-options", tierParamsKey, lifecycle],
+    queryFn: async (): Promise<{
+      levels: TierLevelOptions[];
+      tierParamsKey: string;
+    }> => {
       const res = await apiClient.GET("/api/v1/academic-groups/tier-options", {
         params: {
           query: {
@@ -1335,14 +1428,18 @@ export function GroupsPage() {
           "Unable to load tier options.",
         );
       }
-      return res.data.levels;
+      return { levels: res.data.levels, tierParamsKey };
     },
+    placeholderData: keepPreviousData,
     retry: false,
   });
 
   const groupsQuery = useQuery({
     queryKey: ["academic-groups", "list", tierParams, lifecycle, trimmedSearch],
-    queryFn: async (): Promise<AcademicGroup[]> => {
+    queryFn: async (): Promise<{
+      items: AcademicGroup[];
+      totalCount: number;
+    }> => {
       const res = await apiClient.GET("/api/v1/academic-groups", {
         params: {
           query: {
@@ -1359,68 +1456,87 @@ export function GroupsPage() {
           "Unable to load academic groups.",
         );
       }
-      return res.data.items;
+      return {
+        items: res.data.items,
+        totalCount: res.data.total_count ?? res.data.items.length,
+      };
     },
     placeholderData: keepPreviousData,
     retry: false,
   });
 
-  const handleTierChange = async (
-    nextTiers: TierSelectionMap,
-    changedKey?: string,
-  ) => {
-    setSelectedTiers(nextTiers);
-    setCompatNotice(null);
-
-    const levels = hierarchyQuery.data?.levels ?? [];
-    if (!changedKey || levels.length === 0) {
-      return;
+  useEffect(() => {
+    if (
+      tierParams.length === 0 &&
+      trimmedSearch === "" &&
+      groupsQuery.data !== undefined
+    ) {
+      setUnfilteredTotalCount(groupsQuery.data.totalCount);
     }
-    const changedLevel = levels.find((l) => l.key === changedKey);
-    if (!changedLevel) {
-      return;
-    }
+  }, [groupsQuery.data, tierParams.length, trimmedSearch]);
 
-    const hasLowerSelection = levels.some(
-      (l) => l.position > changedLevel.position && Boolean(nextTiers[l.key]),
-    );
-    if (!hasLowerSelection) {
-      return;
-    }
+  const handleTierChange = useCallback(
+    (nextTiers: TierSelectionMap, changedKey?: string) => {
+      updateUrlFilters({ tiers: nextTiers });
+      setCompatNotice(null);
 
-    const prefixTiers: TierSelectionMap = {};
-    for (const lvl of levels) {
-      if (lvl.position <= changedLevel.position && nextTiers[lvl.key]) {
-        prefixTiers[lvl.key] = nextTiers[lvl.key];
+      const levels = hierarchyQuery.data?.levels ?? [];
+      if (!changedKey || levels.length === 0) {
+        setPendingReconcile(null);
+        return;
       }
-    }
+      const changedLevel = levels.find((l) => l.key === changedKey);
+      if (!changedLevel) {
+        setPendingReconcile(null);
+        return;
+      }
+      const hasLowerSelection = levels.some(
+        (l) => l.position > changedLevel.position && Boolean(nextTiers[l.key]),
+      );
+      setPendingReconcile(
+        hasLowerSelection
+          ? {
+              position: changedLevel.position,
+              expectedTierParamsKey: toTierParams(nextTiers).join("&"),
+            }
+          : null,
+      );
+    },
+    [hierarchyQuery.data?.levels, updateUrlFilters],
+  );
 
-    const prefixParams = toTierParams(prefixTiers);
-    const res = await apiClient.GET("/api/v1/academic-groups/tier-options", {
-      params: {
-        query: {
-          tier: prefixParams.length > 0 ? prefixParams : undefined,
-          lifecycle: lifecycle === "ALL" ? undefined : lifecycle,
-        },
-      },
-    });
-    if (res.error || !res.data) {
+  useEffect(() => {
+    if (
+      !pendingReconcile ||
+      tierParamsKey !== pendingReconcile.expectedTierParamsKey ||
+      !tierOptionsQuery.data ||
+      tierOptionsQuery.data.tierParamsKey !==
+        pendingReconcile.expectedTierParamsKey ||
+      !hierarchyQuery.data
+    ) {
       return;
     }
-
     const { nextTiers: reconciled, clearedLabels } = reconcileCompatibleTiers(
-      levels,
-      res.data.levels,
-      nextTiers,
-      changedLevel.position,
+      hierarchyQuery.data.levels,
+      tierOptionsQuery.data.levels,
+      selectedTiers,
+      pendingReconcile.position,
     );
+    setPendingReconcile(null);
     if (clearedLabels.length > 0) {
-      setSelectedTiers(reconciled);
+      updateUrlFilters({ tiers: reconciled });
       setCompatNotice(
         `Cleared incompatible filter: ${clearedLabels.join(", ")}.`,
       );
     }
-  };
+  }, [
+    hierarchyQuery.data,
+    pendingReconcile,
+    selectedTiers,
+    tierOptionsQuery.data,
+    tierParamsKey,
+    updateUrlFilters,
+  ]);
 
   const removeFromBasket = useCallback(
     (groupId: string) => {
@@ -1429,16 +1545,40 @@ export function GroupsPage() {
     [basketStore],
   );
 
+  const groups = groupsQuery.data?.items ?? EMPTY_GROUPS;
+
+  const basketIdSet = useMemo(
+    () => new Set(basketItems.map((item) => item.id)),
+    [basketItems],
+  );
+  const alreadyInBasketCount = useMemo(
+    () => groups.filter((g) => basketIdSet.has(g.id)).length,
+    [basketIdSet, groups],
+  );
+  const remainingGroups = useMemo(
+    () => groups.filter((g) => !basketIdSet.has(g.id)),
+    [basketIdSet, groups],
+  );
+  const remainingCount = remainingGroups.length;
+
   const addAllMatching = () => {
-    basketStore.addAll(groupsQuery.data ?? EMPTY_GROUPS);
+    basketStore.addAll(groups);
   };
 
   const handleResetFilters = () => {
-    setSelectedTiers({});
-    setLifecycle("ALL");
-    setSearchQuery("");
+    updateUrlFilters({ tiers: {}, lifecycle: "ALL", q: "" });
     setCompatNotice(null);
+    setPendingReconcile(null);
   };
+
+  const importPrefixHref = useMemo(() => {
+    const params = new URLSearchParams();
+    for (const pair of tierParams) {
+      params.append("tier", pair);
+    }
+    const qs = params.toString();
+    return qs ? `/imports?${qs}` : "/imports";
+  }, [tierParams]);
 
   const hasActiveFilters =
     Object.keys(selectedTiers).length > 0 ||
@@ -1466,16 +1606,15 @@ export function GroupsPage() {
     ]);
   };
 
-  const groups = groupsQuery.data ?? EMPTY_GROUPS;
   const orderedGroupsRef = useRef<AcademicGroup[]>(groups);
   orderedGroupsRef.current = groups;
   const getOrderedRows = useCallback(() => orderedGroupsRef.current, []);
 
   useEffect(() => {
-    if (groupsQuery.data && groupsQuery.data.length > 0) {
-      basketStore.syncFresh(groupsQuery.data);
+    if (groups.length > 0) {
+      basketStore.syncFresh(groups);
     }
-  }, [basketStore, groupsQuery.data]);
+  }, [basketStore, groups]);
 
   const columns = useMemo(() => {
     const baseCols = [
@@ -1641,11 +1780,9 @@ export function GroupsPage() {
             {hierarchyQuery.data ? (
               <PrefixFilterBar
                 levels={hierarchyQuery.data.levels}
-                tierOptions={tierOptionsQuery.data ?? []}
+                tierOptions={tierOptionsQuery.data?.levels ?? []}
                 selectedTiers={selectedTiers}
-                onTierChange={(next, changedKey) => {
-                  void handleTierChange(next, changedKey);
-                }}
+                onTierChange={handleTierChange}
                 lifecycle={lifecycle}
                 onLifecycleChange={setLifecycle}
                 searchQuery={searchQuery}
@@ -1654,6 +1791,29 @@ export function GroupsPage() {
                 isLoading={groupsQuery.isPending}
                 noticeMessage={compatNotice}
                 onDismissNotice={() => setCompatNotice(null)}
+                canManage={canManage}
+                roleAdaptive={true}
+                unfilteredTotalCount={unfilteredTotalCount}
+                actions={
+                  canManage ? (
+                    <>
+                      <Link
+                        to={importPrefixHref}
+                        className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        Import into this prefix
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={!hierarchyQuery.data}
+                        onClick={() => setCreateGroupOpen(true)}
+                        className="inline-flex h-9 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                      >
+                        Create in this prefix
+                      </button>
+                    </>
+                  ) : undefined
+                }
               />
             ) : null}
 
@@ -1663,9 +1823,22 @@ export function GroupsPage() {
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
                 <p className="text-sm font-medium tabular-nums text-ink-strong">
-                  {groupsQuery.isPending
-                    ? "Loading academic groups..."
-                    : `${groups.length} ${groups.length === 1 ? "group" : "groups"}`}
+                  {groupsQuery.isPending ? (
+                    "Loading academic groups..."
+                  ) : (
+                    <>
+                      <span>
+                        {groups.length}{" "}
+                        {groups.length === 1 ? "group" : "groups"}
+                      </span>
+                      {canManage ? (
+                        <span className="ml-2 text-xs font-normal text-ink-muted">
+                          {groups.length} matching ({alreadyInBasketCount}{" "}
+                          already in basket)
+                        </span>
+                      ) : null}
+                    </>
+                  )}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1701,13 +1874,38 @@ export function GroupsPage() {
                   </fieldset>
 
                   {canManage && groups.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={addAllMatching}
-                      className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
-                    >
-                      Add all matching
-                    </button>
+                    <>
+                      {alreadyInBasketCount === 0 ? (
+                        <button
+                          type="button"
+                          onClick={addAllMatching}
+                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                        >
+                          Add all matching
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={remainingCount === 0}
+                          onClick={() => basketStore.addAll(remainingGroups)}
+                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
+                        >
+                          Add remaining {remainingCount} to basket
+                        </button>
+                      )}
+                      {alreadyInBasketCount > 0 || basketItems.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            basketStore.clear();
+                            basketStore.addAll(groups);
+                          }}
+                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                        >
+                          Replace basket with {groups.length}
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
               </div>
@@ -1836,7 +2034,7 @@ export function GroupsPage() {
       {createGroupOpen && hierarchyQuery.data ? (
         <CreateGroupDialog
           levels={hierarchyQuery.data.levels}
-          tierOptions={tierOptionsQuery.data ?? []}
+          tierOptions={tierOptionsQuery.data?.levels ?? []}
           selectedTiers={selectedTiers}
           onClose={() => setCreateGroupOpen(false)}
           onSuccess={invalidateAcademicQueries}

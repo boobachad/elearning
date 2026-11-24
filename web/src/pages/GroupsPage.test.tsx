@@ -563,6 +563,11 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     await waitFor(() => {
       expect(screen.getByText("CS101")).toBeInTheDocument();
     });
+    const subjectRow = screen.getByText("CS101").closest("tr");
+    expect(subjectRow).not.toBeNull();
+    expect(
+      within(subjectRow as HTMLElement).getByText("1"),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Create subject" }));
     fireEvent.change(screen.getByLabelText("Subject code"), {
@@ -979,6 +984,11 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     await waitFor(() => {
       expect(screen.getByText("CS101")).toBeInTheDocument();
     });
+    const subjectRow = screen.getByText("CS101").closest("tr");
+    expect(subjectRow).not.toBeNull();
+    expect(
+      within(subjectRow as HTMLElement).getByText("1"),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Create subject" }),
     ).not.toBeInTheDocument();
@@ -1288,10 +1298,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       expect(
         screen.getByText("Cleared incompatible filter: Specialization, Batch."),
       ).toBeInTheDocument();
+      expect(specCombo).toHaveValue("");
+      expect(batchCombo).toHaveValue("");
     });
-
-    expect(specCombo).toHaveValue("");
-    expect(batchCombo).toHaveValue("");
     await waitFor(() => {
       expect(
         recordedGroupTierQueries.some(
@@ -1899,21 +1908,11 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     fireEvent.click(specCombo);
     fireEvent.click(await screen.findByRole("option", { name: "(None)" }));
 
-    // Open All tiers popover to pick Batch 2026-2030
-    fireEvent.click(screen.getByRole("button", { name: /All tiers/i }));
-    const allTiersDialog = await screen.findByRole("dialog", {
-      name: /All tiers/i,
-    });
-    const batchCombo = within(allTiersDialog).getByRole("combobox", {
+    const batchCombo = screen.getByRole("combobox", {
       name: "Batch",
     });
     fireEvent.click(batchCombo);
-    fireEvent.click(
-      await within(allTiersDialog).findByRole("option", { name: "2026-2030" }),
-    );
-    fireEvent.click(
-      within(allTiersDialog).getByRole("button", { name: "Done" }),
-    );
+    fireEvent.click(await screen.findByRole("option", { name: "2026-2030" }));
 
     // Open Create group dialog and verify pre-fill (__none__ -> empty/null, never "__none__")
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
@@ -2051,6 +2050,403 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       },
       effective_from: "2026-07-01",
       effective_to: null,
+    });
+  });
+
+  it("syncs PrefixFilterBar to URL search params with OPEN default, supports Add remaining / Replace basket, and keeps Import/Create enabled at 0 matches", async () => {
+    const group3: AcademicGroup = {
+      ...GROUP_2,
+      id: "grp-3",
+      anchor_id: "ag-3",
+      slug: "arts-2025-ag-3",
+      label: "Arts / 2025",
+      canonical_key: "arts|2025",
+      tiers: { college: "Arts", batch: "2025" },
+    };
+    const allGroups = [GROUP_1, GROUP_2, group3];
+    const requestedLifecycles: Array<string | null> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              none_count: 0,
+              values: ["Engineering", "Arts"],
+              value_counts: { Engineering: 2, Arts: 1 },
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 2,
+              is_required: true,
+              has_none: false,
+              none_count: 0,
+              values: ["2024", "2025", "2099"],
+              value_counts: { "2024": 1, "2025": 2, "2099": 0 },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        requestedLifecycles.push(url.searchParams.get("lifecycle"));
+        const tierParams = url.searchParams.getAll("tier");
+        const collegeFilter = tierParams
+          .find((t) => t.startsWith("college:"))
+          ?.split(":")[1];
+        const batchFilter = tierParams
+          .find((t) => t.startsWith("batch:"))
+          ?.split(":")[1];
+        const filtered = allGroups.filter((g) => {
+          if (collegeFilter && g.tiers.college !== collegeFilter) return false;
+          if (batchFilter && g.tiers.batch !== batchFilter) return false;
+          return true;
+        });
+        return jsonResponse({ items: filtered, total_count: filtered.length });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Engineering / 2024" }),
+      ).toBeInTheDocument();
+    });
+
+    // Default lifecycle is OPEN
+    expect(requestedLifecycles).toContain("OPEN");
+    expect(screen.getByRole("button", { name: "OPEN" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Stage GROUP_1 via row checkbox, then check "3 matching (1 already in basket)"
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Select Engineering / 2024" }),
+    );
+    expect(
+      screen.getByText("3 matching (1 already in basket)"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add remaining 2 to basket" }),
+    );
+    const basket = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    expect(basket).toHaveTextContent("Engineering / 2025");
+    expect(basket).toHaveTextContent("Arts / 2025");
+
+    // Filter to College=Engineering -> Replace basket with 2
+    const collegeCombo = screen.getByRole("combobox", { name: "College" });
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("2 matching (2 already in basket)"),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Replace basket with 2" }),
+    );
+    expect(basket).not.toHaveTextContent("Arts / 2025");
+
+    // Import into this prefix builds /imports?tier=college%3AEngineering and stays enabled at 0 results
+    const batchCombo = screen.getByRole("combobox", { name: "Batch" });
+    fireEvent.click(batchCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "2099" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("No academic groups match the current filters."),
+      ).toBeInTheDocument();
+    });
+
+    const importLink = screen.getByRole("link", {
+      name: "Import into this prefix",
+    });
+    expect(importLink).toHaveAttribute(
+      "href",
+      "/imports?tier=batch%3A2099&tier=college%3AEngineering",
+    );
+    expect(
+      screen.getByRole("button", { name: "Create in this prefix" }),
+    ).toBeEnabled();
+  });
+
+  it("causes 0 stale async overwrites during rapid 5-click tier changes via reactive React Query reconciliation", async () => {
+    const slowResolver: { current: ((res: Response) => void) | null } = {
+      current: null,
+    };
+    let tierOptionsCallCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        tierOptionsCallCount += 1;
+        const tiers = url.searchParams.getAll("tier");
+        // Delay the second call (first click: Engineering) so it resolves AFTER later clicks
+        if (tierOptionsCallCount === 2 && !slowResolver.current) {
+          return new Promise<Response>((resolve) => {
+            slowResolver.current = resolve;
+          });
+        }
+        const isArts = tiers.some((t) => t === "college:Arts");
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering", "Arts"],
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 2,
+              is_required: true,
+              has_none: false,
+              values: isArts ? ["2025"] : ["2024", "2025"],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [GROUP_1, GROUP_2], total_count: 2 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const collegeCombo = await screen.findByRole("combobox", {
+      name: "College",
+    });
+    const batchCombo = screen.getByRole("combobox", { name: "Batch" });
+
+    // Rapid 5-click sequence: select Batch=2024, then rapidly toggle College 4 times ending on Arts
+    fireEvent.click(batchCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "2024" }));
+
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Arts" }));
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+    fireEvent.click(collegeCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Arts" }));
+
+    // Resolve the slow earlier response (Engineering) AFTER the 5th click (Arts)
+    if (slowResolver.current) {
+      slowResolver.current(
+        jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering", "Arts"],
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 2,
+              is_required: true,
+              has_none: false,
+              values: ["2024", "2025"],
+            },
+          ],
+        }),
+      );
+    }
+
+    await waitFor(() => {
+      expect(collegeCombo).toHaveValue("Arts");
+      expect(batchCombo).toHaveValue("");
+    });
+  });
+
+  it("collapses combobox grid for STUDENT with <= 8 unfiltered cohorts", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(
+          makeAdmin({
+            id: "stu-1",
+            name: "Maya Student",
+            roles: ["STUDENT"],
+            active_role: "STUDENT",
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering"],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [GROUP_1, GROUP_2], total_count: 2 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Engineering / 2024" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole("combobox", { name: "College" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("embeds PrefixFilterBar in compact mode inside SessionsPage StartSessionDialog for FACULTY", async () => {
+    const academicGroupQueries: Array<{
+      tier: string[];
+      lifecycle: string | null;
+    }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(
+          makeAdmin({
+            id: "fac-1",
+            name: "Prof. Nair",
+            roles: ["FACULTY"],
+            active_role: "FACULTY",
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering", "Arts"],
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 2,
+              is_required: true,
+              has_none: false,
+              values: ["2024", "2025"],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        academicGroupQueries.push({
+          tier: url.searchParams.getAll("tier"),
+          lifecycle: url.searchParams.get("lifecycle"),
+        });
+        return jsonResponse({ items: [GROUP_1, GROUP_2], total_count: 2 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions?start=1"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Start session",
+    });
+
+    const collegeCombo = await within(dialog).findByRole("combobox", {
+      name: "College",
+    });
+    expect(collegeCombo).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("combobox", { name: "Batch" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("group", { name: "Lifecycle" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(collegeCombo);
+    fireEvent.click(
+      within(dialog).getByRole("option", { name: "Engineering" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        academicGroupQueries.some(
+          (q) =>
+            q.lifecycle === "OPEN" && q.tier.includes("college:Engineering"),
+        ),
+      ).toBe(true);
     });
   });
 });

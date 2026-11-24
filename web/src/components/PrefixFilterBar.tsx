@@ -1,5 +1,5 @@
 import { Search, SlidersHorizontal, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import {
   type AcademicHierarchyLevel,
   type GroupLifecycleFilter,
@@ -24,6 +24,11 @@ export interface PrefixFilterBarProps {
   isLoading?: boolean;
   noticeMessage?: string | null;
   onDismissNotice?: () => void;
+  canManage?: boolean;
+  roleAdaptive?: boolean;
+  unfilteredTotalCount?: number;
+  compact?: boolean;
+  actions?: ReactNode;
 }
 
 const LIFECYCLE_OPTIONS: ReadonlyArray<{
@@ -114,33 +119,83 @@ export function PrefixFilterBar({
   isLoading = false,
   noticeMessage,
   onDismissNotice,
+  canManage = true,
+  roleAdaptive = false,
+  unfilteredTotalCount,
+  compact = false,
+  actions,
 }: PrefixFilterBarProps) {
   const [allTiersOpen, setAllTiersOpen] = useState(false);
+  const [showUnusedTiers, setShowUnusedTiers] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const orderedLevels = useMemo(
     () => [...levels].sort((a, b) => a.position - b.position),
     [levels],
   );
 
+  const optionsByKey = useMemo(
+    () => new Map(tierOptions.map((opt) => [opt.key, opt])),
+    [tierOptions],
+  );
+
+  const shouldCollapseComboboxGrid = Boolean(
+    roleAdaptive &&
+      !canManage &&
+      unfilteredTotalCount !== undefined &&
+      unfilteredTotalCount <= 8,
+  );
+
+  const unusedOptionalLevels = useMemo(() => {
+    if (shouldCollapseComboboxGrid) {
+      return [];
+    }
+    return orderedLevels.filter((lvl) => {
+      if (lvl.is_required || selectedTiers[lvl.key]) {
+        return false;
+      }
+      const opts = optionsByKey.get(lvl.key);
+      if (!opts) {
+        return false;
+      }
+      return opts.values.length === 0 && (opts.none_count ?? 0) === 0;
+    });
+  }, [optionsByKey, orderedLevels, selectedTiers, shouldCollapseComboboxGrid]);
+
+  const unusedKeySet = useMemo(
+    () => new Set(unusedOptionalLevels.map((lvl) => lvl.key)),
+    [unusedOptionalLevels],
+  );
+
+  const visibleLevels = useMemo(() => {
+    if (shouldCollapseComboboxGrid) {
+      return [];
+    }
+    if (showUnusedTiers || unusedKeySet.size === 0) {
+      return orderedLevels;
+    }
+    return orderedLevels.filter((lvl) => !unusedKeySet.has(lvl.key));
+  }, [
+    orderedLevels,
+    shouldCollapseComboboxGrid,
+    showUnusedTiers,
+    unusedKeySet,
+  ]);
+
   const inlineLevels = useMemo(
     () =>
-      orderedLevels.length > 3 ? orderedLevels.slice(0, 3) : orderedLevels,
-    [orderedLevels],
+      visibleLevels.length > 4 ? visibleLevels.slice(0, 4) : visibleLevels,
+    [visibleLevels],
   );
 
   const extraLevels = useMemo(
-    () => (orderedLevels.length > 3 ? orderedLevels.slice(3) : []),
-    [orderedLevels],
+    () => (visibleLevels.length > 4 ? visibleLevels.slice(4) : []),
+    [visibleLevels],
   );
 
   const extraActiveCount = useMemo(
     () => extraLevels.filter((lvl) => Boolean(selectedTiers[lvl.key])).length,
     [extraLevels, selectedTiers],
-  );
-
-  const optionsByKey = useMemo(
-    () => new Map(tierOptions.map((opt) => [opt.key, opt])),
-    [tierOptions],
   );
 
   const activeTierEntries = useMemo(
@@ -196,15 +251,22 @@ export function PrefixFilterBar({
 
     const comboboxOptions: ComboboxOption[] = [{ value: "", label: "Any" }];
     if (!level.is_required) {
+      const noneCount = levelOpts?.none_count;
       comboboxOptions.push({
         value: NONE_TIER_VALUE,
         label: "(None)",
+        hint: noneCount !== undefined ? String(noneCount) : undefined,
       });
     }
 
     const distinctValues = levelOpts?.values ?? [];
     for (const val of distinctValues) {
-      comboboxOptions.push({ value: val, label: val });
+      const count = levelOpts?.value_counts?.[val];
+      comboboxOptions.push({
+        value: val,
+        label: val,
+        hint: count !== undefined ? String(count) : undefined,
+      });
     }
 
     if (
@@ -233,101 +295,160 @@ export function PrefixFilterBar({
     );
   };
 
+  const activeFilterCount =
+    activeTierEntries.length +
+    (lifecycle !== "ALL" ? 1 : 0) +
+    (searchQuery.trim() !== "" ? 1 : 0);
+
   return (
     <section
       aria-label="Filter academic groups"
-      className="space-y-4 rounded-md border border-border-hairline bg-surface p-4"
+      className={
+        compact
+          ? "space-y-3 rounded-md border border-border-hairline bg-surface p-3"
+          : "space-y-4 rounded-md border border-border-hairline bg-surface p-4"
+      }
     >
-      {inlineLevels.length > 0 ? (
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {inlineLevels.map((level) =>
-              renderTierCombobox(level, "tier-filter"),
-            )}
-          </div>
-
-          {extraLevels.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setAllTiersOpen(true)}
-              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <SlidersHorizontal
-                className="h-4 w-4 text-ink-muted"
-                aria-hidden="true"
-              />
-              <span>All tiers ({orderedLevels.length})</span>
-              {extraActiveCount > 0 ? (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-primary px-1.5 text-xs font-semibold tabular-nums text-surface">
-                  {extraActiveCount}
-                </span>
-              ) : null}
-            </button>
-          ) : null}
+      {!compact ? (
+        <div className="flex items-center justify-between gap-2 md:hidden">
+          <button
+            type="button"
+            aria-expanded={mobileFiltersOpen}
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            className="inline-flex h-9 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <SlidersHorizontal
+              className="h-4 w-4 text-ink-muted"
+              aria-hidden="true"
+            />
+            <span>Filters ({activeFilterCount})</span>
+          </button>
         </div>
       ) : null}
 
       <div
-        className={`flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between ${
-          orderedLevels.length > 0 ? "border-t border-border-hairline pt-4" : ""
-        }`.trim()}
+        className={
+          compact || mobileFiltersOpen
+            ? "space-y-4"
+            : "hidden space-y-4 md:block"
+        }
       >
-        <div className="shrink-0 space-y-1.5">
-          <span className="block text-sm font-medium text-ink-strong">
-            Lifecycle
-          </span>
-          <fieldset
-            aria-label="Lifecycle"
-            className="inline-flex flex-wrap rounded-sm border border-border-control bg-surface-muted p-0.5"
-          >
-            <legend className="sr-only">Lifecycle</legend>
-            {LIFECYCLE_OPTIONS.map((option) => {
-              const active = lifecycle === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onLifecycleChange(option.value)}
-                  className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
-                    active
-                      ? "bg-primary text-surface"
-                      : "text-ink-strong hover:bg-surface"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </fieldset>
-        </div>
+        {inlineLevels.length > 0 ? (
+          <div className="flex flex-wrap items-end gap-4">
+            <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {inlineLevels.map((level) =>
+                renderTierCombobox(level, "tier-filter"),
+              )}
+            </div>
 
-        <div className="w-full min-w-0 space-y-1.5 lg:max-w-xs">
-          <label
-            htmlFor="groups-search"
-            className="block text-sm font-medium text-ink-strong"
-          >
-            Search groups
-          </label>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
-              aria-hidden="true"
-            />
-            <input
-              id="groups-search"
-              type="search"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={searchQuery}
-              onChange={(event) => onSearchQueryChange(event.target.value)}
-              placeholder="Search tier path or ID"
-              className="h-10 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            />
+            {extraLevels.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setAllTiersOpen(true)}
+                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                <SlidersHorizontal
+                  className="h-4 w-4 text-ink-muted"
+                  aria-hidden="true"
+                />
+                <span>All tiers ({visibleLevels.length})</span>
+                {extraActiveCount > 0 ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-primary px-1.5 text-xs font-semibold tabular-nums text-surface">
+                    {extraActiveCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
           </div>
-        </div>
+        ) : null}
+
+        {unusedOptionalLevels.length > 0 ? (
+          <div>
+            <button
+              type="button"
+              aria-expanded={showUnusedTiers}
+              onClick={() => setShowUnusedTiers((prev) => !prev)}
+              className="text-xs font-medium text-ink-muted hover:text-ink-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              {showUnusedTiers
+                ? `Hide unused tiers (${unusedOptionalLevels.length})`
+                : `Unused for this selection (${unusedOptionalLevels.length})`}
+            </button>
+          </div>
+        ) : null}
+
+        {!compact ? (
+          <div
+            className={`flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between ${
+              visibleLevels.length > 0
+                ? "border-t border-border-hairline pt-4"
+                : ""
+            }`.trim()}
+          >
+            <div className="shrink-0 space-y-1.5">
+              <span className="block text-sm font-medium text-ink-strong">
+                Lifecycle
+              </span>
+              <fieldset
+                aria-label="Lifecycle"
+                className="inline-flex flex-wrap rounded-sm border border-border-control bg-surface-muted p-0.5"
+              >
+                <legend className="sr-only">Lifecycle</legend>
+                {LIFECYCLE_OPTIONS.map((option) => {
+                  const active = lifecycle === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onLifecycleChange(option.value)}
+                      className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                        active
+                          ? "bg-primary text-surface"
+                          : "text-ink-strong hover:bg-surface"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </fieldset>
+            </div>
+
+            <div className="w-full min-w-0 space-y-1.5 lg:max-w-xs">
+              <label
+                htmlFor="groups-search"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Search groups
+              </label>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                  aria-hidden="true"
+                />
+                <input
+                  id="groups-search"
+                  type="search"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={searchQuery}
+                  onChange={(event) => onSearchQueryChange(event.target.value)}
+                  placeholder="Search tier path or ID"
+                  className="h-10 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      {!compact && actions ? (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3">
+          {actions}
+        </div>
+      ) : null}
 
       {hasAnyActiveFilter ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3">
@@ -410,7 +531,7 @@ export function PrefixFilterBar({
       {allTiersOpen && extraLevels.length > 0 ? (
         <dialog
           ref={filterDialogRef}
-          aria-label={`All tiers (${orderedLevels.length})`}
+          aria-label={`All tiers (${visibleLevels.length})`}
           onCancel={(event) => {
             event.preventDefault();
             setAllTiersOpen(false);
@@ -420,7 +541,7 @@ export function PrefixFilterBar({
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-border-hairline pb-3">
               <h2 className="text-lg font-semibold text-ink-strong">
-                All hierarchy tiers ({orderedLevels.length})
+                All hierarchy tiers ({visibleLevels.length})
               </h2>
               <button
                 type="button"
@@ -433,7 +554,7 @@ export function PrefixFilterBar({
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {orderedLevels.map((level) =>
+              {visibleLevels.map((level) =>
                 renderTierCombobox(level, "all-tiers-filter"),
               )}
             </div>

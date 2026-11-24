@@ -310,7 +310,7 @@ export function Combobox({
                     {opt.hint ? (
                       <span
                         aria-hidden="true"
-                        className="ml-2 shrink-0 text-xs text-ink-muted"
+                        className="ml-2 shrink-0 text-xs tabular-nums text-ink-muted"
                       >
                         {opt.hint}
                       </span>
