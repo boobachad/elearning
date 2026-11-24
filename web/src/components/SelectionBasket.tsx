@@ -1,7 +1,18 @@
 import { ShoppingBasket, X } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import type { AcademicGroup, GroupLifecycleState } from "../api/client";
+import {
+  type AcademicGroup,
+  apiClient,
+  type GroupLifecycleState,
+} from "../api/client";
 import {
   type BulkActionMode,
   type BulkCompletionDetails,
@@ -10,7 +21,91 @@ import {
 
 export const SELECTION_BASKET_STORAGE_KEY = "newelearn_selection_basket";
 
-/** Reads persisted Selection Basket AcademicGroups from sessionStorage. */
+function toMinimalStubGroup(id: string): AcademicGroup {
+  return {
+    id,
+    anchor_id: "",
+    slug: id,
+    label: id,
+    canonical_key: id,
+    tiers: {},
+    effective_from: "",
+    effective_to: null,
+    lifecycle_state: "OPEN",
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+function isLegacyGroupObject(item: unknown): item is AcademicGroup {
+  return (
+    typeof item === "object" &&
+    item !== null &&
+    typeof (item as AcademicGroup).id === "string" &&
+    typeof (item as AcademicGroup).label === "string"
+  );
+}
+
+/** Reads staged AcademicGroup IDs from sessionStorage, migrating legacy full-object entries to IDs. */
+export function readStagedBasketIds(): string[] {
+  if (typeof window === "undefined" || !window.sessionStorage) {
+    return [];
+  }
+  try {
+    const raw = window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    let hadLegacyObjects = false;
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          ids.push(item);
+        }
+      } else if (isLegacyGroupObject(item)) {
+        hadLegacyObjects = true;
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          ids.push(item.id);
+        }
+      }
+    }
+    if (hadLegacyObjects) {
+      writeStagedBasketIds(ids);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+/** Persists staged Selection Basket IDs only into sessionStorage. */
+export function writeStagedBasketIds(ids: readonly string[]): void {
+  if (typeof window === "undefined" || !window.sessionStorage) {
+    return;
+  }
+  try {
+    if (ids.length === 0) {
+      window.sessionStorage.removeItem(SELECTION_BASKET_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      SELECTION_BASKET_STORAGE_KEY,
+      JSON.stringify(ids),
+    );
+  } catch {
+    // Ignore storage quota errors in restricted browser contexts.
+  }
+}
+
+/** Reads persisted Selection Basket AcademicGroups from sessionStorage (migrating legacy entries). */
 export function readStagedBasketGroups(): AcademicGroup[] {
   if (typeof window === "undefined" || !window.sessionStorage) {
     return [];
@@ -24,35 +119,37 @@ export function readStagedBasketGroups(): AcademicGroup[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return parsed.filter(
-      (item): item is AcademicGroup =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as AcademicGroup).id === "string" &&
-        typeof (item as AcademicGroup).label === "string",
-    );
+    const seen = new Set<string>();
+    const groups: AcademicGroup[] = [];
+    let hadLegacyObjects = false;
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          groups.push(toMinimalStubGroup(item));
+        }
+      } else if (isLegacyGroupObject(item)) {
+        hadLegacyObjects = true;
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          groups.push(item);
+        }
+      }
+    }
+    if (hadLegacyObjects) {
+      writeStagedBasketIds(groups.map((g) => g.id));
+    }
+    return groups;
   } catch {
     return [];
   }
 }
 
-/** Persists staged Selection Basket AcademicGroups into sessionStorage. */
-export function writeStagedBasketGroups(groups: AcademicGroup[]): void {
-  if (typeof window === "undefined" || !window.sessionStorage) {
-    return;
-  }
-  try {
-    if (groups.length === 0) {
-      window.sessionStorage.removeItem(SELECTION_BASKET_STORAGE_KEY);
-      return;
-    }
-    window.sessionStorage.setItem(
-      SELECTION_BASKET_STORAGE_KEY,
-      JSON.stringify(groups),
-    );
-  } catch {
-    // Ignore storage quota errors in restricted browser contexts.
-  }
+/** Persists staged Selection Basket AcademicGroup IDs into sessionStorage. */
+export function writeStagedBasketGroups(
+  groups: readonly AcademicGroup[],
+): void {
+  writeStagedBasketIds(groups.map((g) => g.id));
 }
 
 export interface SelectionBasketStore {
@@ -69,6 +166,7 @@ export interface SelectionBasketStore {
   addAll: (groups: readonly AcademicGroup[]) => void;
   clear: () => void;
   syncFresh: (groups: readonly AcademicGroup[]) => void;
+  syncResolved: (groups: readonly AcademicGroup[]) => void;
   applyBulkClose: (
     closedIds: readonly string[],
     effectiveTo: string,
@@ -201,6 +299,18 @@ export function createSelectionBasketStore(
         commit();
       }
     },
+    syncResolved(groups) {
+      itemsMap.clear();
+      selectedIds.clear();
+      for (const group of groups) {
+        itemsMap.set(group.id, group);
+        selectedIds.add(group.id);
+      }
+      if (lastAnchorId && !selectedIds.has(lastAnchorId)) {
+        lastAnchorId = null;
+      }
+      commit();
+    },
     applyBulkClose(closedIds, effectiveTo, deriveLifecycle) {
       if (closedIds.length === 0) {
         return;
@@ -224,7 +334,7 @@ export function createSelectionBasketStore(
   };
 }
 
-/** Instantiates a persistent SelectionBasketStore backed by sessionStorage. */
+/** Instantiates a persistent SelectionBasketStore backed by ID-only sessionStorage and /resolve hydration. */
 export function useSelectionBasketStore(): {
   store: SelectionBasketStore;
   items: AcademicGroup[];
@@ -239,6 +349,31 @@ export function useSelectionBasketStore(): {
     store.getItems,
     store.getItems,
   );
+
+  useEffect(() => {
+    const ids = readStagedBasketIds();
+    if (ids.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void apiClient
+      .POST("/api/v1/academic-groups/resolve", {
+        body: { academic_group_ids: ids },
+      })
+      .then((res) => {
+        if (cancelled || res.error || !res.data) {
+          return;
+        }
+        store.syncResolved(res.data.items);
+      })
+      .catch(() => {
+        // Keep current staged items when resolve endpoint is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
   return { store, items };
 }
 
@@ -257,6 +392,7 @@ export function useIsGroupSelected(
 
 export interface SelectionBasketProps {
   items: AcademicGroup[];
+  intakeTierKey?: string;
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
   onBulkComplete: (details?: BulkCompletionDetails) => Promise<void>;
@@ -270,14 +406,111 @@ const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
     "border-status-slate-border bg-status-slate-soft text-status-slate-text",
 };
 
+interface FormattedBasketLabel {
+  leafLabel: string;
+  upperPrefix: string;
+  intakeValue: string | null;
+}
+
+function formatBasketGroupLabel(
+  group: AcademicGroup,
+  intakeTierKey?: string,
+): FormattedBasketLabel {
+  const segments = group.label
+    .split(" / ")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let leafLabel = group.label;
+  let upperPrefix = "";
+  if (segments.length >= 3) {
+    leafLabel = segments.slice(-2).join(" / ");
+    upperPrefix = segments.slice(0, -2).join(" / ");
+  } else if (segments.length === 2) {
+    leafLabel = segments[1];
+    upperPrefix = segments[0];
+  }
+
+  const tiers = group.tiers ?? {};
+  const rawIntake = intakeTierKey
+    ? tiers[intakeTierKey]
+    : (tiers.intake ??
+      tiers.batch ??
+      tiers.intake_year ??
+      tiers.admission_year ??
+      null);
+  const intakeValue =
+    typeof rawIntake === "string" && rawIntake.trim().length > 0
+      ? rawIntake.trim()
+      : null;
+
+  return { leafLabel, upperPrefix, intakeValue };
+}
+
+function BasketItemRow({
+  group,
+  intakeTierKey,
+  onRemoveItem,
+}: {
+  group: AcademicGroup;
+  intakeTierKey?: string;
+  onRemoveItem: (groupId: string) => void;
+}) {
+  const { leafLabel, upperPrefix, intakeValue } = formatBasketGroupLabel(
+    group,
+    intakeTierKey,
+  );
+  return (
+    <li className="flex items-start justify-between gap-2 rounded-sm border border-border-hairline bg-canvas p-2.5">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-sm font-medium text-ink-strong break-words">
+            {leafLabel}
+          </span>
+          {intakeValue ? (
+            <span className="inline-flex shrink-0 items-center rounded-xs border border-border-hairline bg-surface-muted px-1.5 py-0.5 text-xs font-medium text-ink-body">
+              {intakeValue}
+            </span>
+          ) : null}
+        </div>
+        {upperPrefix ? (
+          <p className="text-xs text-ink-muted break-words">{upperPrefix}</p>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[group.lifecycle_state]}`}
+          >
+            {group.lifecycle_state}
+          </span>
+          {group.anchor_id ? (
+            <span className="font-mono text-xs text-ink-muted">
+              {group.anchor_id}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onRemoveItem(group.id)}
+        aria-label={`Remove ${group.label} from basket`}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </li>
+  );
+}
+
 function BasketContents({
   items,
+  intakeTierKey,
   onRemoveItem,
   onClearBasket,
   onOpenAction,
   onNavigateCsv,
 }: {
   items: AcademicGroup[];
+  intakeTierKey?: string;
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
   onOpenAction: (mode: BulkActionMode) => void;
@@ -285,8 +518,65 @@ function BasketContents({
 }) {
   const inRouter = useInRouterContext();
   const csvTarget = "/imports?operation=SUBJECT_CONTEXT_ASSIGNMENT";
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const lifecycleCounts = useMemo(() => {
+    let open = 0;
+    let notStarted = 0;
+    let closed = 0;
+    for (const item of items) {
+      if (item.lifecycle_state === "OPEN") {
+        open += 1;
+      } else if (item.lifecycle_state === "NOT_STARTED") {
+        notStarted += 1;
+      } else {
+        closed += 1;
+      }
+    }
+    return { open, notStarted, closed };
+  }, [items]);
+
+  const showSearch = items.length > 10;
+  const showPrefixGroups = items.length > 8;
+
+  const filteredItems = useMemo(() => {
+    if (!showSearch) {
+      return items;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return items;
+    }
+    return items.filter(
+      (group) =>
+        group.label.toLowerCase().includes(q) ||
+        group.anchor_id.toLowerCase().includes(q) ||
+        Object.values(group.tiers ?? {}).some(
+          (v) => typeof v === "string" && v.toLowerCase().includes(q),
+        ),
+    );
+  }, [items, searchQuery, showSearch]);
+
+  const groupedByPrefix = useMemo(() => {
+    if (!showPrefixGroups) {
+      return null;
+    }
+    const groups = new Map<string, AcademicGroup[]>();
+    for (const item of filteredItems) {
+      const { upperPrefix } = formatBasketGroupLabel(item, intakeTierKey);
+      const key = upperPrefix || "Other";
+      const existing = groups.get(key);
+      if (existing) {
+        existing.push(item);
+      } else {
+        groups.set(key, [item]);
+      }
+    }
+    return [...groups.entries()];
+  }, [filteredItems, intakeTierKey, showPrefixGroups]);
+
   return (
-    <div className="flex h-full flex-col gap-4">
+    <div className="flex h-full flex-col gap-3">
       <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-3">
         <div className="flex items-center gap-2">
           <ShoppingBasket className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -309,97 +599,148 @@ function BasketContents({
         ) : null}
       </div>
 
+      {items.length > 0 ? (
+        <section
+          aria-label="Lifecycle summary"
+          className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums"
+        >
+          <span
+            className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 font-medium ${LIFECYCLE_BADGE_CLASSES.OPEN}`}
+          >
+            {lifecycleCounts.open} OPEN
+          </span>
+          <span
+            className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 font-medium ${LIFECYCLE_BADGE_CLASSES.NOT_STARTED}`}
+          >
+            {lifecycleCounts.notStarted} NOT_STARTED
+          </span>
+          <span
+            className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 font-medium ${LIFECYCLE_BADGE_CLASSES.CLOSED}`}
+          >
+            {lifecycleCounts.closed} CLOSED
+          </span>
+        </section>
+      ) : null}
+
+      {showSearch ? (
+        <input
+          type="search"
+          aria-label="Filter staged cohorts"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Filter staged cohorts..."
+          className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        />
+      ) : null}
+
       {items.length === 0 ? (
         <p className="text-sm text-ink-muted">
           Stage cohorts from filtered results to close terms, map subjects, or
           assign guest instructors across queries.
         </p>
+      ) : filteredItems.length === 0 ? (
+        <p className="text-sm text-ink-muted">
+          No staged cohorts match your filter.
+        </p>
+      ) : groupedByPrefix ? (
+        <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
+          {groupedByPrefix.map(([prefix, groupItems]) => (
+            <div key={prefix} className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-xs font-semibold text-ink-muted">
+                  {prefix}
+                </span>
+                <span className="text-xs font-medium tabular-nums text-ink-muted">
+                  {groupItems.length}
+                </span>
+              </div>
+              <ul className="space-y-2">
+                {groupItems.map((group) => (
+                  <BasketItemRow
+                    key={group.id}
+                    group={group}
+                    intakeTierKey={intakeTierKey}
+                    onRemoveItem={onRemoveItem}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
       ) : (
         <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
-          {items.map((group) => (
-            <li
+          {filteredItems.map((group) => (
+            <BasketItemRow
               key={group.id}
-              className="flex items-start justify-between gap-2 rounded-sm border border-border-hairline bg-canvas p-2.5"
-            >
-              <div className="min-w-0 space-y-1">
-                <p className="truncate text-sm font-medium text-ink-strong">
-                  {group.label}
-                </p>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[group.lifecycle_state]}`}
-                  >
-                    {group.lifecycle_state}
-                  </span>
-                  <span className="font-mono text-xs text-ink-muted">
-                    {group.anchor_id}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onRemoveItem(group.id)}
-                aria-label={`Remove ${group.label} from basket`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </li>
+              group={group}
+              intakeTierKey={intakeTierKey}
+              onRemoveItem={onRemoveItem}
+            />
           ))}
         </ul>
       )}
 
-      <div className="mt-auto space-y-2 border-t border-border-hairline pt-3">
-        <button
-          type="button"
-          disabled={items.length === 0}
-          onClick={() => onOpenAction("map-subjects")}
-          className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
-        >
-          Map subjects
-        </button>
-        {items.length === 0 ? (
+      <div className="mt-auto space-y-3 border-t border-border-hairline pt-3">
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-muted">
+            Curriculum & Staffing
+          </p>
           <button
             type="button"
-            disabled
-            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong opacity-50"
+            disabled={items.length === 0}
+            onClick={() => onOpenAction("map-subjects")}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
           >
-            Subject CSV assignment
+            Map subjects
           </button>
-        ) : inRouter ? (
-          <Link
-            to={csvTarget}
-            onClick={onNavigateCsv}
-            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          {items.length === 0 ? (
+            <button
+              type="button"
+              disabled
+              className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong opacity-50"
+            >
+              Subject CSV assignment
+            </button>
+          ) : inRouter ? (
+            <Link
+              to={csvTarget}
+              onClick={onNavigateCsv}
+              className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              Subject CSV assignment
+            </Link>
+          ) : (
+            <a
+              href={csvTarget}
+              onClick={onNavigateCsv}
+              className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              Subject CSV assignment
+            </a>
+          )}
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => onOpenAction("assign-instructors")}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
           >
-            Subject CSV assignment
-          </Link>
-        ) : (
-          <a
-            href={csvTarget}
-            onClick={onNavigateCsv}
-            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            Assign guest instructors
+          </button>
+        </div>
+
+        <div className="space-y-2 border-t border-border-hairline pt-2.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-muted">
+            Term Lifecycle
+          </p>
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => onOpenAction("close-terms")}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
           >
-            Subject CSV assignment
-          </a>
-        )}
-        <button
-          type="button"
-          disabled={items.length === 0}
-          onClick={() => onOpenAction("assign-instructors")}
-          className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-        >
-          Assign guest instructors
-        </button>
-        <button
-          type="button"
-          disabled={items.length === 0}
-          onClick={() => onOpenAction("close-terms")}
-          className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
-        >
-          Close terms
-        </button>
+            Close terms
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -408,11 +749,15 @@ function BasketContents({
 /** Persistent multi-query selection basket (340px desktop rail + collapsible mobile summary sheet). */
 export function SelectionBasket({
   items,
+  intakeTierKey,
   onRemoveItem,
   onClearBasket,
   onBulkComplete,
 }: SelectionBasketProps) {
   const [activeGate, setActiveGate] = useState<BulkActionMode | null>(null);
+  const [resolvedGateItems, setResolvedGateItems] = useState<
+    AcademicGroup[] | null
+  >(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const mobileSheetRef = useCallback((dialog: HTMLDialogElement | null) => {
@@ -439,8 +784,36 @@ export function SelectionBasket({
 
   const openAction = (mode: BulkActionMode) => {
     setMobileOpen(false);
+    setResolvedGateItems(null);
     setActiveGate(mode);
   };
+
+  useEffect(() => {
+    if (!activeGate || items.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    const ids = items.map((g) => g.id);
+    void apiClient
+      .POST("/api/v1/academic-groups/resolve", {
+        body: { academic_group_ids: ids },
+      })
+      .then((res) => {
+        if (cancelled || res.error || !res.data) {
+          return;
+        }
+        for (const missingId of res.data.missing_ids) {
+          onRemoveItem(missingId);
+        }
+        setResolvedGateItems(res.data.items);
+      })
+      .catch(() => {
+        // Fall back to current items prop if resolve endpoint is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGate, items, onRemoveItem]);
 
   return (
     <>
@@ -450,6 +823,7 @@ export function SelectionBasket({
       >
         <BasketContents
           items={items}
+          intakeTierKey={intakeTierKey}
           onRemoveItem={onRemoveItem}
           onClearBasket={onClearBasket}
           onOpenAction={openAction}
@@ -495,6 +869,7 @@ export function SelectionBasket({
             </div>
             <BasketContents
               items={items}
+              intakeTierKey={intakeTierKey}
               onRemoveItem={onRemoveItem}
               onClearBasket={onClearBasket}
               onOpenAction={openAction}
@@ -507,8 +882,11 @@ export function SelectionBasket({
       {activeGate ? (
         <SummaryGateModal
           mode={activeGate}
-          items={items}
-          onClose={() => setActiveGate(null)}
+          items={resolvedGateItems ?? items}
+          onClose={() => {
+            setActiveGate(null);
+            setResolvedGateItems(null);
+          }}
           onSuccess={onBulkComplete}
         />
       ) : null}

@@ -11,7 +11,6 @@ import {
   toApiRequestError,
 } from "../api/client";
 import { AlertBanner } from "./AlertBanner";
-import { Combobox, type ComboboxOption } from "./Combobox";
 
 export type BulkActionMode =
   | "close-terms"
@@ -69,7 +68,8 @@ export function SummaryGateModal({
   onSuccess,
 }: SummaryGateModalProps) {
   const [effectiveTo, setEffectiveTo] = useState(todayDateString);
-  const [selectedSubjectId, setSelectedSubjectId] = useState("");
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
+  const [subjectSearch, setSubjectSearch] = useState("");
   const [selectedInstructorIds, setSelectedInstructorIds] = useState<string[]>(
     [],
   );
@@ -99,7 +99,7 @@ export function SummaryGateModal({
     enabled: mode === "assign-instructors",
     queryFn: async (): Promise<PersonSummary[]> => {
       const res = await apiClient.GET("/api/v1/people", {
-        params: { query: { status: "ACTIVE" } },
+        params: { query: { status: "ACTIVE", role: "GUEST_INSTRUCTOR" } },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -108,7 +108,7 @@ export function SummaryGateModal({
           "Unable to load guest instructors.",
         );
       }
-      return res.data.items.filter((p) => p.roles.includes("GUEST_INSTRUCTOR"));
+      return res.data.items;
     },
     retry: false,
   });
@@ -126,20 +126,29 @@ export function SummaryGateModal({
     [items],
   );
 
-  const subjectOptions = useMemo<ComboboxOption[]>(() => {
-    const list = subjectsQuery.data ?? [];
-    return list.map((s) => ({
-      value: s.id,
-      label: `${s.subject_code} — ${s.name}`,
-    }));
-  }, [subjectsQuery.data]);
+  const selectedSubjects = useMemo(() => {
+    const selectedSet = new Set(selectedSubjectIds);
+    return (subjectsQuery.data ?? []).filter((s) => selectedSet.has(s.id));
+  }, [selectedSubjectIds, subjectsQuery.data]);
 
-  const selectedSubject = useMemo(
-    () =>
-      (subjectsQuery.data ?? []).find((s) => s.id === selectedSubjectId) ??
-      null,
-    [selectedSubjectId, subjectsQuery.data],
-  );
+  const filteredSubjects = useMemo(() => {
+    const list = subjectsQuery.data ?? [];
+    const q = subjectSearch.trim().toLowerCase();
+    if (!q) {
+      return list;
+    }
+    return list.filter(
+      (s) =>
+        s.subject_code.toLowerCase().includes(q) ||
+        s.name.toLowerCase().includes(q),
+    );
+  }, [subjectSearch, subjectsQuery.data]);
+
+  const toggleSubject = (id: string) => {
+    setSelectedSubjectIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const filteredInstructors = useMemo(() => {
     const list = instructorsQuery.data ?? [];
@@ -179,10 +188,15 @@ export function SummaryGateModal({
       return parts.join(" ");
     }
     if (mode === "map-subjects") {
-      if (selectedSubject) {
-        return `Map ${selectedSubject.subject_code} (${selectedSubject.name}) to ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}. Existing mappings are kept idempotently.`;
+      if (selectedSubjects.length === 1) {
+        const subject = selectedSubjects[0];
+        return `Map ${subject.subject_code} (${subject.name}) to ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}. Existing mappings are kept idempotently.`;
       }
-      return `Select a subject to map onto ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}.`;
+      if (selectedSubjects.length > 1) {
+        const codes = selectedSubjects.map((s) => s.subject_code).join(", ");
+        return `Map ${formatCountNoun(selectedSubjects.length, "subject", "subjects")} (${codes}) to ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}. Existing mappings are kept idempotently.`;
+      }
+      return `Select one or more subjects to map onto ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}.`;
     }
     if (selectedInstructorIds.length > 0) {
       return `Assign ${formatCountNoun(selectedInstructorIds.length, "guest instructor", "guest instructors")} to ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}.`;
@@ -196,14 +210,14 @@ export function SummaryGateModal({
     notStartedCount,
     openGroups.length,
     selectedInstructorIds.length,
-    selectedSubject,
+    selectedSubjects,
   ]);
 
   const title =
     mode === "close-terms"
       ? "Close selected terms"
       : mode === "map-subjects"
-        ? "Map subject to selected groups"
+        ? "Map subjects to selected groups"
         : "Assign guest instructors";
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -256,24 +270,28 @@ export function SummaryGateModal({
           `Closed ${formatCountNoun(res.data.updated_count, "group", "groups")}.`,
         );
       } else if (mode === "map-subjects") {
-        if (!selectedSubjectId) {
-          setErrorMessage("Select a subject to map.");
+        if (selectedSubjectIds.length === 0) {
+          setErrorMessage("Select at least one subject to map.");
           setSubmitting(false);
           return;
         }
-        const res = await apiClient.POST("/api/v1/subjects/{id}/map-groups", {
-          params: { path: { id: selectedSubjectId } },
-          body: { academic_group_ids: groupIds },
-        });
-        if (res.error || !res.data) {
-          throw toApiRequestError(
-            res.response.status,
-            res.error,
-            "Unable to map subject to selected groups.",
-          );
+        let totalNewMappings = 0;
+        for (const subjectId of selectedSubjectIds) {
+          const res = await apiClient.POST("/api/v1/subjects/{id}/map-groups", {
+            params: { path: { id: subjectId } },
+            body: { academic_group_ids: groupIds },
+          });
+          if (res.error || !res.data) {
+            throw toApiRequestError(
+              res.response.status,
+              res.error,
+              "Unable to map subject to selected groups.",
+            );
+          }
+          totalNewMappings += res.data.mapped_count;
         }
         toast.success(
-          `Mapped subject (${res.data.mapped_count} new ${res.data.mapped_count === 1 ? "mapping" : "mappings"}).`,
+          `Mapped ${formatCountNoun(selectedSubjectIds.length, "subject", "subjects")} (${totalNewMappings} new ${totalNewMappings === 1 ? "mapping" : "mappings"}).`,
         );
       } else {
         if (selectedInstructorIds.length === 0) {
@@ -397,28 +415,87 @@ export function SummaryGateModal({
           ) : null}
 
           {mode === "map-subjects" ? (
-            subjectsQuery.isPending ? (
-              <p className="text-sm text-ink-muted">Loading subjects...</p>
-            ) : subjectsQuery.error ? (
-              <AlertBanner
-                variant="error"
-                message={
-                  subjectsQuery.error instanceof ApiRequestError
-                    ? subjectsQuery.error.message
-                    : "Unable to load subjects."
-                }
-              />
-            ) : (
-              <Combobox
-                id="gate-subject-select"
-                label="Subject"
-                value={selectedSubjectId}
-                options={subjectOptions}
-                onChange={setSelectedSubjectId}
-                placeholder="Search subject code or title"
-                clearable={true}
-              />
-            )
+            <div className="space-y-3">
+              {selectedSubjects.length > 0 ? (
+                <ul
+                  className="flex flex-wrap gap-1.5"
+                  aria-label="Selected subjects"
+                >
+                  {selectedSubjects.map((sub) => (
+                    <li
+                      key={sub.id}
+                      className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs font-medium text-ink-strong"
+                    >
+                      <span>{sub.subject_code}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleSubject(sub.id)}
+                        aria-label={`Remove ${sub.subject_code}`}
+                        className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="gate-subject-search"
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  Filter subjects
+                </label>
+                <input
+                  id="gate-subject-search"
+                  type="search"
+                  value={subjectSearch}
+                  onChange={(event) => setSubjectSearch(event.target.value)}
+                  placeholder="Search subject code or title"
+                  className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                />
+              </div>
+
+              {subjectsQuery.isPending ? (
+                <p className="text-sm text-ink-muted">Loading subjects...</p>
+              ) : subjectsQuery.error ? (
+                <AlertBanner
+                  variant="error"
+                  message={
+                    subjectsQuery.error instanceof ApiRequestError
+                      ? subjectsQuery.error.message
+                      : "Unable to load subjects."
+                  }
+                />
+              ) : filteredSubjects.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                  No matching subjects found.
+                </p>
+              ) : (
+                <fieldset className="max-h-48 space-y-1.5 overflow-y-auto rounded-sm border border-border-hairline p-2">
+                  <legend className="px-1 text-xs font-medium text-ink-muted">
+                    Subjects
+                  </legend>
+                  {filteredSubjects.map((sub) => (
+                    <label
+                      key={sub.id}
+                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-ink-strong hover:bg-surface-muted"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedSubjectIds.includes(sub.id)}
+                        onChange={() => toggleSubject(sub.id)}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <span className="truncate">
+                        {sub.subject_code} — {sub.name}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+            </div>
           ) : null}
 
           {mode === "assign-instructors" ? (
@@ -496,6 +573,7 @@ export function SummaryGateModal({
               type="submit"
               disabled={
                 submitting ||
+                items.length === 0 ||
                 (mode === "close-terms" && openGroups.length === 0)
               }
               className={`inline-flex h-10 items-center justify-center rounded-sm px-4 text-sm font-medium text-surface disabled:opacity-60 ${
@@ -507,7 +585,9 @@ export function SummaryGateModal({
               {mode === "close-terms"
                 ? `Close ${formatCountNoun(openGroups.length, "open group", "open groups")}`
                 : mode === "map-subjects"
-                  ? `Map subject to ${formatCountNoun(items.length, "group", "groups")}`
+                  ? selectedSubjectIds.length > 0
+                    ? `Map ${formatCountNoun(selectedSubjectIds.length, "subject", "subjects")} to ${formatCountNoun(items.length, "group", "groups")}`
+                    : `Map subjects to ${formatCountNoun(items.length, "group", "groups")}`
                   : `Assign to ${formatCountNoun(items.length, "group", "groups")}`}
             </button>
           </div>

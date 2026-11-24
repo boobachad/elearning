@@ -227,9 +227,11 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
         screen.getByRole("link", { name: "Engineering / 2025" }),
       ).toBeInTheDocument();
     });
-    expect(
-      screen.getByRole("complementary", { name: "Selection basket" }),
-    ).toHaveTextContent("Engineering / 2024");
+    const basketRail = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    expect(basketRail).toHaveTextContent("2024");
+    expect(basketRail).toHaveTextContent("Engineering");
 
     // Closing terms updates College/Batch 2024 in the basket from OPEN to CLOSED even while viewing 2025
     fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
@@ -242,7 +244,8 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       const basket = screen.getByRole("complementary", {
         name: "Selection basket",
       });
-      expect(basket).toHaveTextContent("Engineering / 2024");
+      expect(basket).toHaveTextContent("2024");
+      expect(basket).toHaveTextContent("Engineering");
       expect(basket).toHaveTextContent("CLOSED");
     });
   });
@@ -1385,9 +1388,10 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     const basket = screen.getByRole("complementary", {
       name: "Selection basket",
     });
-    expect(basket).toHaveTextContent("Engineering / Batch 0");
-    expect(basket).toHaveTextContent("Engineering / Batch 1");
-    expect(basket).toHaveTextContent("Engineering / Batch 2");
+    expect(basket).toHaveTextContent("Batch 0");
+    expect(basket).toHaveTextContent("Batch 1");
+    expect(basket).toHaveTextContent("Batch 2");
+    expect(basket).toHaveTextContent("Engineering");
 
     // Zero-result search offers one-click Reset filters
     const searchInput = screen.getByLabelText("Search groups");
@@ -2153,8 +2157,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     const basket = screen.getByRole("complementary", {
       name: "Selection basket",
     });
-    expect(basket).toHaveTextContent("Engineering / 2025");
-    expect(basket).toHaveTextContent("Arts / 2025");
+    expect(basket).toHaveTextContent("2025");
+    expect(basket).toHaveTextContent("Engineering");
+    expect(basket).toHaveTextContent("Arts");
 
     // Filter to College=Engineering -> Replace basket with 2
     const collegeCombo = screen.getByRole("combobox", { name: "College" });

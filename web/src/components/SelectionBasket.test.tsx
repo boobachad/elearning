@@ -15,7 +15,9 @@ import {
   createSelectionBasketStore,
   SELECTION_BASKET_STORAGE_KEY,
   SelectionBasket,
+  useSelectionBasketStore,
 } from "./SelectionBasket";
+import { SummaryGateModal } from "./SummaryGateModal";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -92,6 +94,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function StoreHarness() {
+  const { store, items } = useSelectionBasketStore();
+  return (
+    <SelectionBasket
+      items={items}
+      onRemoveItem={(id) => store.remove(id)}
+      onClearBasket={() => store.clear()}
+      onBulkComplete={async () => {}}
+    />
+  );
+}
+
 function BasketPersistenceHarness() {
   const allGroups = [COLLEGE_A_OPEN, COLLEGE_B_OPEN];
   const [collegeFilter, setCollegeFilter] = useState<"Engineering" | "Arts">(
@@ -161,20 +175,26 @@ describe("SelectionBasket & SummaryGateModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add ag-a1" }));
     expect(screen.getByText("In basket")).toBeInTheDocument();
 
-    // Switch query to College B: College A stays in basket!
+    // Switch query to College B: College A stays in basket with leaf-first two-line label!
     fireEvent.click(screen.getByRole("button", { name: "Filter College B" }));
     expect(screen.getByText("Arts / History / 2025")).toBeInTheDocument();
-    expect(
-      screen.getByRole("complementary", { name: "Selection basket" }),
-    ).toHaveTextContent("Engineering / CSE / 2024");
+    const railAfterSwitch = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    expect(railAfterSwitch).toHaveTextContent("CSE / 2024");
+    expect(railAfterSwitch).toHaveTextContent("Engineering");
+    expect(railAfterSwitch).toHaveTextContent("2024");
 
     // Add College B too
     fireEvent.click(screen.getByRole("button", { name: "Add ag-b1" }));
     const rail = screen.getByRole("complementary", {
       name: "Selection basket",
     });
-    expect(rail).toHaveTextContent("Engineering / CSE / 2024");
-    expect(rail).toHaveTextContent("Arts / History / 2025");
+    expect(rail).toHaveTextContent("CSE / 2024");
+    expect(rail).toHaveTextContent("Engineering");
+    expect(rail).toHaveTextContent("History / 2025");
+    expect(rail).toHaveTextContent("Arts");
+    expect(rail).toHaveTextContent("2025");
   });
 
   it("renders Summary Box gate with exact OPEN vs skipped counts and supports cancel vs confirm for bulk close", async () => {
@@ -272,12 +292,22 @@ describe("SelectionBasket & SummaryGateModal", () => {
         created_at: "2026-01-01T00:00:00Z",
         updated_at: "2026-01-01T00:00:00Z",
       },
+      {
+        id: "sub-2",
+        subject_code: "CS302",
+        name: "Computer Networks",
+        mapped_group_count: 0,
+        academic_group_ids: [],
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
     ];
 
-    let mapBody: Record<string, unknown> | null = null;
+    const mapBodies: Record<string, Record<string, unknown>> = {};
     let mapCsrf: string | null = null;
     let assignBody: Record<string, unknown> | null = null;
     let assignCsrf: string | null = null;
+    let capturedPeopleRole: string | null = null;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
@@ -286,21 +316,22 @@ describe("SelectionBasket & SummaryGateModal", () => {
         return jsonResponse({ items: subjects });
       }
       if (
-        url.pathname === "/api/v1/subjects/sub-1/map-groups" &&
+        (url.pathname === "/api/v1/subjects/sub-1/map-groups" ||
+          url.pathname === "/api/v1/subjects/sub-2/map-groups") &&
         req.method === "POST"
       ) {
         mapCsrf = req.headers.get("X-CSRF-Token");
-        mapBody = JSON.parse(await req.clone().text()) as Record<
-          string,
-          unknown
-        >;
+        mapBodies[url.pathname] = JSON.parse(
+          await req.clone().text(),
+        ) as Record<string, unknown>;
         return jsonResponse({
-          subject_id: "sub-1",
+          subject_id: url.pathname.includes("sub-1") ? "sub-1" : "sub-2",
           mapped_count: 2,
           total_group_count: 2,
         });
       }
       if (url.pathname === "/api/v1/people" && req.method === "GET") {
+        capturedPeopleRole = url.searchParams.get("role");
         return jsonResponse({
           items: [
             {
@@ -342,36 +373,35 @@ describe("SelectionBasket & SummaryGateModal", () => {
       />,
     );
 
-    // Map subjects gate
+    // Map subjects gate (multi-select)
     fireEvent.click(screen.getByRole("button", { name: "Map subjects" }));
-    const subjectCombobox = await screen.findByRole("combobox", {
-      name: "Subject",
-    });
-    fireEvent.click(subjectCombobox);
-    fireEvent.click(
-      screen.getByRole("option", { name: "CS301 — Operating Systems" }),
-    );
+    fireEvent.click(await screen.findByLabelText("CS301 — Operating Systems"));
+    fireEvent.click(screen.getByLabelText("CS302 — Computer Networks"));
     expect(
       screen.getByText(
-        "Map CS301 (Operating Systems) to 2 selected academic groups. Existing mappings are kept idempotently.",
+        "Map 2 subjects (CS301, CS302) to 2 selected academic groups. Existing mappings are kept idempotently.",
       ),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "Map subject to 2 groups" }),
+      screen.getByRole("button", { name: "Map 2 subjects to 2 groups" }),
     );
 
     await waitFor(() => {
-      expect(mapBody).toEqual({
+      expect(mapBodies["/api/v1/subjects/sub-1/map-groups"]).toEqual({
+        academic_group_ids: [COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id],
+      });
+      expect(mapBodies["/api/v1/subjects/sub-2/map-groups"]).toEqual({
         academic_group_ids: [COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id],
       });
     });
     expect(mapCsrf).toBe("csrf-basket-2");
 
-    // Assign guest instructors gate
+    // Assign guest instructors gate (verifies ?role=GUEST_INSTRUCTOR pushdown)
     fireEvent.click(
       screen.getByRole("button", { name: "Assign guest instructors" }),
     );
     const guestCheckbox = await screen.findByLabelText(/Dr\. Guest Patel/i);
+    expect(capturedPeopleRole).toBe("GUEST_INSTRUCTOR");
     fireEvent.click(guestCheckbox);
     expect(
       screen.getByText(
@@ -533,24 +563,21 @@ describe("SelectionBasket & SummaryGateModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Map subjects" }));
     let dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAttribute("open");
-    await within(dialog).findByRole("combobox", { name: "Subject" });
+    await within(dialog).findByLabelText("CS301 — Operating Systems");
 
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Map subject to 2 groups" }),
+      within(dialog).getByRole("button", { name: "Map subjects to 2 groups" }),
     );
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "Select a subject to map.",
+      "Select at least one subject to map.",
     );
     expect(dialog).toHaveAttribute("open");
 
-    fireEvent.click(within(dialog).getByRole("combobox", { name: "Subject" }));
+    fireEvent.click(within(dialog).getByLabelText("CS301 — Operating Systems"));
     fireEvent.click(
-      within(dialog).getByRole("option", {
-        name: "CS301 — Operating Systems",
+      within(dialog).getByRole("button", {
+        name: "Map 1 subject to 2 groups",
       }),
-    );
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Map subject to 2 groups" }),
     );
 
     await waitFor(() => {
@@ -642,15 +669,195 @@ describe("SelectionBasket & SummaryGateModal", () => {
     expect(store.isSelected(rows[2].id)).toBe(true);
     expect(store.isSelected(rows[3].id)).toBe(false);
 
-    // Persisted under newelearn_selection_basket
+    // Persisted under newelearn_selection_basket as IDs only
     const raw = window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY);
     expect(raw).toBeTruthy();
-    expect(JSON.parse(raw ?? "[]")).toHaveLength(3);
+    expect(JSON.parse(raw ?? "[]")).toEqual([
+      rows[0].id,
+      rows[1].id,
+      rows[2].id,
+    ]);
 
     // Filter changes so previous anchor (rows[2]) is no longer in visible rows -> Shift+Click degrades cleanly to single-row toggle
     const filteredRows = [COLLEGE_B_OPEN];
     store.toggleRow(COLLEGE_B_OPEN, filteredRows, true);
     expect(store.isSelected(COLLEGE_B_OPEN.id)).toBe(true);
     expect(store.getItems()).toHaveLength(4);
+  });
+
+  it("renders lifecycle summary strip, prefix grouping (> 8 items), and in-basket search (> 10 items)", () => {
+    const manyItems: AcademicGroup[] = [
+      ...Array.from({ length: 6 }, (_, idx) => ({
+        ...COLLEGE_A_OPEN,
+        id: `eng-open-${idx}`,
+        anchor_id: `ag-e${idx}`,
+        label: `Engineering / CSE / Sem ${idx + 1}`,
+        lifecycle_state: (idx === 0
+          ? "CLOSED"
+          : "OPEN") as AcademicGroup["lifecycle_state"],
+      })),
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        ...COLLEGE_B_OPEN,
+        id: `arts-open-${idx}`,
+        anchor_id: `ag-a${idx}`,
+        label: `Arts / History / Sem ${idx + 1}`,
+        lifecycle_state: (idx === 0
+          ? "NOT_STARTED"
+          : "OPEN") as AcademicGroup["lifecycle_state"],
+      })),
+    ];
+
+    renderWithQuery(
+      <SelectionBasket
+        items={manyItems}
+        onRemoveItem={() => {}}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+      />,
+    );
+
+    const rail = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+
+    // Lifecycle summary strip
+    const summaryStrip = within(rail).getByLabelText("Lifecycle summary");
+    expect(summaryStrip).toHaveTextContent("9 OPEN");
+    expect(summaryStrip).toHaveTextContent("1 NOT_STARTED");
+    expect(summaryStrip).toHaveTextContent("1 CLOSED");
+
+    // Prefix grouping (> 8 items): 1 group header + 6 item upper prefixes = 7; Arts = 1 + 5 = 6
+    expect(within(rail).getAllByText("Engineering")).toHaveLength(7);
+    expect(within(rail).getAllByText("Arts")).toHaveLength(6);
+
+    // In-basket search (> 10 items)
+    const searchInput = within(rail).getByRole("searchbox", {
+      name: "Filter staged cohorts",
+    });
+    fireEvent.change(searchInput, { target: { value: "ag-a2" } });
+    expect(within(rail).getByText("History / Sem 3")).toBeInTheDocument();
+    expect(within(rail).queryByText("CSE / Sem 1")).not.toBeInTheDocument();
+  });
+
+  it("migrates legacy full-object sessionStorage to IDs and hydrates fresh groups via /academic-groups/resolve", async () => {
+    window.sessionStorage.setItem(
+      SELECTION_BASKET_STORAGE_KEY,
+      JSON.stringify([COLLEGE_A_OPEN, COLLEGE_B_OPEN]),
+    );
+
+    let resolveCalledWith: string[] | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-groups/resolve" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as {
+          academic_group_ids: string[];
+        };
+        resolveCalledWith = body.academic_group_ids;
+        return jsonResponse({
+          items: [
+            {
+              ...COLLEGE_A_OPEN,
+              lifecycle_state: "CLOSED",
+              effective_to: "2026-01-01",
+            },
+          ],
+          missing_ids: [COLLEGE_B_OPEN.id],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(<StoreHarness />);
+
+    await waitFor(() => {
+      expect(resolveCalledWith).toEqual([COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id]);
+    });
+
+    // Migrated sessionStorage to IDs only and pruned missing_ids
+    await waitFor(() => {
+      expect(
+        JSON.parse(
+          window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY) ?? "[]",
+        ),
+      ).toEqual([COLLEGE_A_OPEN.id]);
+    });
+
+    const rail = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    await waitFor(() => {
+      expect(within(rail).getByText("CLOSED")).toBeInTheDocument();
+    });
+    expect(within(rail).queryByText("History / 2025")).not.toBeInTheDocument();
+  });
+
+  it("refreshes stale lifecycle state and prunes missing_ids before SummaryGateModal executes, and blocks empty submission", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-groups/resolve" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          items: [
+            {
+              ...COLLEGE_A_OPEN,
+              lifecycle_state: "CLOSED",
+              effective_to: "2026-02-01",
+            },
+          ],
+          missing_ids: [COLLEGE_B_OPEN.id],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const onRemoveItem = vi.fn();
+
+    renderWithQuery(
+      <SelectionBasket
+        items={[COLLEGE_A_OPEN, COLLEGE_B_OPEN]}
+        onRemoveItem={onRemoveItem}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
+    const dialog = screen.getByRole("dialog");
+
+    await waitFor(() => {
+      expect(onRemoveItem).toHaveBeenCalledWith(COLLEGE_B_OPEN.id);
+    });
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText(/0 OPEN groups will close/i),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(dialog).getByRole("button", { name: "Close 0 open groups" }),
+    ).toBeDisabled();
+
+    // Empty basket blocks SummaryGateModal submission directly
+    cleanup();
+    renderWithQuery(
+      <SummaryGateModal
+        mode="map-subjects"
+        items={[]}
+        onClose={() => {}}
+        onSuccess={async () => {}}
+      />,
+    );
+    const emptyDialog = screen.getByRole("dialog");
+    expect(
+      within(emptyDialog).getByRole("button", {
+        name: "Map subjects to 0 groups",
+      }),
+    ).toBeDisabled();
   });
 });
