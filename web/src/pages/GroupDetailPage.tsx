@@ -19,7 +19,37 @@ import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
+import { writeStagedBasketGroups } from "../components/SelectionBasket";
 import { SessionTimeline } from "../components/SessionTimeline";
+import { SummaryGateModal } from "../components/SummaryGateModal";
+
+function triggerCsvDownload(filename: string, blob: Blob): void {
+  if (typeof URL.createObjectURL !== "function") {
+    return;
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  if (typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function parseDownloadFilename(
+  headerValue: string | null,
+  fallback: string,
+): string {
+  if (!headerValue) {
+    return fallback;
+  }
+  const match = /filename="?([^";]+)"?/i.exec(headerValue);
+  return match?.[1] ? match[1] : fallback;
+}
 
 type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
 type PlacementModalState =
@@ -109,7 +139,7 @@ function PlacementDialog({
     enabled: needsStudentPicker,
     queryFn: async (): Promise<PersonSummary[]> => {
       const res = await apiClient.GET("/api/v1/people", {
-        params: { query: { status: "ACTIVE" } },
+        params: { query: { status: "ACTIVE", role: "STUDENT" } },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -426,7 +456,7 @@ function AssignGuestInstructorDialog({
     queryKey: ["people", "guest-instructors-for-group", group.id],
     queryFn: async (): Promise<PersonSummary[]> => {
       const res = await apiClient.GET("/api/v1/people", {
-        params: { query: { status: "ACTIVE" } },
+        params: { query: { status: "ACTIVE", role: "GUEST_INSTRUCTOR" } },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -566,6 +596,8 @@ export function GroupDetailPage() {
   const [placementModal, setPlacementModal] =
     useState<PlacementModalState | null>(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [promoteModalOpen, setPromoteModalOpen] = useState(false);
+  const [exportingRosterCsv, setExportingRosterCsv] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
@@ -652,6 +684,45 @@ export function GroupDetailPage() {
       toast.success("Canonical link copied.");
     } catch {
       toast.error("Unable to copy link.");
+    }
+  };
+
+  const handleExportActiveRosterCsv = async (groupSlug: string) => {
+    setActionError(null);
+    setExportingRosterCsv(true);
+    try {
+      const res = await apiClient.GET(
+        "/api/v1/academic-groups/{slug}/roster.csv",
+        {
+          params: { path: { slug: groupSlug } },
+          parseAs: "blob",
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to export active roster CSV.",
+        );
+      }
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([String(res.data)], { type: "text/csv;charset=utf-8" });
+      const filename = parseDownloadFilename(
+        res.response.headers.get("Content-Disposition"),
+        `${groupSlug}-roster.csv`,
+      );
+      triggerCsvDownload(filename, blob);
+      toast.success("Active roster CSV downloaded.");
+    } catch (err) {
+      setActionError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to export active roster CSV.",
+      );
+    } finally {
+      setExportingRosterCsv(false);
     }
   };
 
@@ -754,16 +825,41 @@ export function GroupDetailPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              void handleCopyCanonicalLink(group.slug);
-            }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
-          >
-            <Copy className="h-4 w-4" aria-hidden="true" />
-            <span>Copy link</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canManage ? (
+              <>
+                <button
+                  type="button"
+                  disabled={exportingRosterCsv}
+                  onClick={() => {
+                    void handleExportActiveRosterCsv(group.slug);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                >
+                  {exportingRosterCsv
+                    ? "Exporting CSV..."
+                    : "Export active roster CSV"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPromoteModalOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+                >
+                  Promote this cohort
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopyCanonicalLink(group.slug);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+            >
+              <Copy className="h-4 w-4" aria-hidden="true" />
+              <span>Copy link</span>
+            </button>
+          </div>
         </div>
 
         <div
@@ -1203,6 +1299,21 @@ export function GroupDetailPage() {
           existingIds={allocatedIds}
           onClose={() => setAssignModalOpen(false)}
           onSuccess={refreshGroup}
+        />
+      ) : null}
+
+      {promoteModalOpen ? (
+        <SummaryGateModal
+          mode="promote-cohorts"
+          items={[group]}
+          onClose={() => setPromoteModalOpen(false)}
+          onSuccess={refreshGroup}
+          onStageTargetGroups={(targetGroups) => {
+            writeStagedBasketGroups(targetGroups);
+            toast.success(
+              `Staged ${targetGroups.length} target ${targetGroups.length === 1 ? "cohort" : "cohorts"} in basket.`,
+            );
+          }}
         />
       ) : null}
     </div>

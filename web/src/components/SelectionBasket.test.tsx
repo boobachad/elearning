@@ -303,7 +303,7 @@ describe("SelectionBasket & SummaryGateModal", () => {
       },
     ];
 
-    const mapBodies: Record<string, Record<string, unknown>> = {};
+    let mapBody: Record<string, unknown> | null = null;
     let mapCsrf: string | null = null;
     let assignBody: Record<string, unknown> | null = null;
     let assignCsrf: string | null = null;
@@ -316,18 +316,17 @@ describe("SelectionBasket & SummaryGateModal", () => {
         return jsonResponse({ items: subjects });
       }
       if (
-        (url.pathname === "/api/v1/subjects/sub-1/map-groups" ||
-          url.pathname === "/api/v1/subjects/sub-2/map-groups") &&
+        url.pathname === "/api/v1/academic-groups/bulk-map-subjects" &&
         req.method === "POST"
       ) {
         mapCsrf = req.headers.get("X-CSRF-Token");
-        mapBodies[url.pathname] = JSON.parse(
-          await req.clone().text(),
-        ) as Record<string, unknown>;
+        mapBody = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
         return jsonResponse({
-          subject_id: url.pathname.includes("sub-1") ? "sub-1" : "sub-2",
-          mapped_count: 2,
-          total_group_count: 2,
+          newly_mapped_count: 4,
+          total_pairs: 4,
         });
       }
       if (url.pathname === "/api/v1/people" && req.method === "GET") {
@@ -387,10 +386,8 @@ describe("SelectionBasket & SummaryGateModal", () => {
     );
 
     await waitFor(() => {
-      expect(mapBodies["/api/v1/subjects/sub-1/map-groups"]).toEqual({
-        academic_group_ids: [COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id],
-      });
-      expect(mapBodies["/api/v1/subjects/sub-2/map-groups"]).toEqual({
+      expect(mapBody).toEqual({
+        subject_ids: ["sub-1", "sub-2"],
         academic_group_ids: [COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id],
       });
     });
@@ -490,7 +487,7 @@ describe("SelectionBasket & SummaryGateModal", () => {
         return jsonResponse({ items: subjects });
       }
       if (
-        url.pathname === "/api/v1/subjects/sub-1/map-groups" &&
+        url.pathname === "/api/v1/academic-groups/bulk-map-subjects" &&
         req.method === "POST"
       ) {
         csrfByPath[url.pathname] = req.headers.get("X-CSRF-Token");
@@ -586,7 +583,7 @@ describe("SelectionBasket & SummaryGateModal", () => {
       );
     });
     expect(dialog).toHaveAttribute("open");
-    expect(csrfByPath["/api/v1/subjects/sub-1/map-groups"]).toBe(
+    expect(csrfByPath["/api/v1/academic-groups/bulk-map-subjects"]).toBe(
       "csrf-basket-err",
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -859,5 +856,699 @@ describe("SelectionBasket & SummaryGateModal", () => {
         name: "Map subjects to 0 groups",
       }),
     ).toBeDisabled();
+  });
+
+  it("supports promote-cohorts with auto-suggested TERM map, auto-create gate, lazy roster exclusion, and Stage new target cohorts CTA", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-promote-1",
+    );
+
+    const sourceCohort: AcademicGroup = {
+      id: "11111111-1111-1111-1111-111111111111",
+      anchor_id: "ag-s1",
+      slug: "eng-cse-2026-s1-ag-s1",
+      label: "Engineering / CSE / 2026 / S1",
+      canonical_key: "batch:2026|branch:cse|college:engineering|semester:s1",
+      tiers: {
+        college: "Engineering",
+        branch: "CSE",
+        batch: "2026",
+        semester: "S1",
+      },
+      effective_from: "2026-07-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2026-07-01T00:00:00Z",
+      updated_at: "2026-07-01T00:00:00Z",
+    };
+
+    const targetCohort: AcademicGroup = {
+      id: "22222222-2222-2222-2222-222222222222",
+      anchor_id: "ag-s2",
+      slug: "eng-cse-2026-s2-ag-s2",
+      label: "Engineering / CSE / 2026 / S2",
+      canonical_key: "batch:2026|branch:cse|college:engineering|semester:s2",
+      tiers: {
+        college: "Engineering",
+        branch: "CSE",
+        batch: "2026",
+        semester: "S2",
+      },
+      effective_from: "2027-01-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2027-01-01T00:00:00Z",
+      updated_at: "2027-01-01T00:00:00Z",
+    };
+
+    const previewBodies: Array<Record<string, unknown>> = [];
+    let executeBody: Record<string, unknown> | null = null;
+    let studentSearchQuery: string | null = null;
+    let studentSearchRole: string | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-hierarchy" &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          locked: false,
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              tier_role: "STRUCTURAL",
+              in_use_count: 1,
+            },
+            {
+              key: "branch",
+              label: "Branch",
+              position: 2,
+              is_required: false,
+              tier_role: "STRUCTURAL",
+              in_use_count: 1,
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 3,
+              is_required: true,
+              tier_role: "INTAKE",
+              in_use_count: 1,
+            },
+            {
+              key: "semester",
+              label: "Semester",
+              position: 4,
+              is_required: false,
+              tier_role: "TERM",
+              in_use_count: 1,
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname ===
+          `/api/v1/academic-groups/${sourceCohort.slug}/roster` &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          academic_group: sourceCohort,
+          members: [
+            {
+              membership_id: "mem-1",
+              student_id: "stu-1",
+              name: "Asha Rao",
+              email: "asha@inst.edu",
+              enrollment_number: "ENR-001",
+              started_at: "2026-07-01T00:00:00Z",
+              ended_at: null,
+              is_active: true,
+            },
+            {
+              membership_id: "mem-2",
+              student_id: "stu-2",
+              name: "Vikram Sen",
+              email: "vikram@inst.edu",
+              enrollment_number: "ENR-002",
+              started_at: "2026-07-01T00:00:00Z",
+              ended_at: null,
+              is_active: true,
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/people" && req.method === "GET") {
+        studentSearchQuery = url.searchParams.get("q");
+        studentSearchRole = url.searchParams.get("role");
+        return jsonResponse({
+          items: [
+            {
+              id: "stu-3",
+              name: "Detained Student",
+              email: "detained@inst.edu",
+              phone: null,
+              account_status: "ACTIVE",
+              roles: ["STUDENT"],
+              enrollment_number: "ENR-003",
+              employee_id: null,
+              created_at: "2026-07-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote/preview" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        previewBodies.push(body);
+        const excluded =
+          (body.excluded_student_ids as string[] | undefined) ?? [];
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: sourceCohort,
+              target_canonical_key: targetCohort.canonical_key,
+              target_label: targetCohort.label,
+              target_status: "WILL_CREATE",
+              active_student_count: 2,
+              eligible_count: Math.max(0, 2 - excluded.length),
+              excluded_count: excluded.length,
+              error_code: null,
+            },
+          ],
+          auto_create_groups: [
+            {
+              canonical_key: targetCohort.canonical_key,
+              label: targetCohort.label,
+              tiers: targetCohort.tiers,
+              effective_from: "2027-01-01",
+              effective_to: null,
+              row_count: 2,
+            },
+          ],
+          ineligible_students: [],
+          totals: {
+            cohorts: 1,
+            eligible: Math.max(0, 2 - excluded.length),
+            excluded: excluded.length,
+            ineligible: 0,
+          },
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote" &&
+        req.method === "POST"
+      ) {
+        executeBody = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        return jsonResponse({
+          promoted_count: 1,
+          excluded_count: 2,
+          failed_count: 0,
+          closed_source_count: 1,
+          created_groups: [targetCohort],
+          target_groups: [targetCohort],
+          failures: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const onStageTargetGroups = vi.fn();
+
+    renderWithQuery(
+      <SelectionBasket
+        items={[sourceCohort]}
+        onRemoveItem={() => {}}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+        onStageTargetGroups={onStageTargetGroups}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Promote cohorts" }));
+    const dialog = screen.getByRole("dialog");
+
+    // Auto-suggested S1 -> S2 mapping in tier_value_map
+    const s1TargetInput = await within(dialog).findByLabelText(
+      "Target value for S1",
+    );
+    expect(s1TargetInput).toHaveValue("S2");
+
+    // Preview loads with WILL_CREATE and blocks execute until confirm_auto_create_groups is checked
+    await waitFor(() => {
+      expect(within(dialog).getByText("WILL_CREATE")).toBeInTheDocument();
+    });
+    const executeBtn = within(dialog).getByRole("button", {
+      name: /Promote/i,
+    });
+    expect(executeBtn).toBeDisabled();
+
+    // Lazy cohort roster expand and exclude Asha Rao
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: /Expand roster/i }),
+    );
+    const ashaCheckbox = await within(dialog).findByLabelText(/Asha Rao/i);
+    fireEvent.click(ashaCheckbox);
+
+    // Search ?role=STUDENT&q=detained to exclude another student
+    const studentSearch = within(dialog).getByLabelText(
+      "Search students to exclude",
+    );
+    fireEvent.change(studentSearch, { target: { value: "detained" } });
+    const detainedBtn = await within(dialog).findByRole("button", {
+      name: /Exclude Detained Student/i,
+    });
+    expect(studentSearchRole).toBe("STUDENT");
+    expect(studentSearchQuery).toBe("detained");
+    fireEvent.click(detainedBtn);
+
+    // Check close_source_groups and confirm_auto_create_groups
+    fireEvent.click(
+      within(dialog).getByLabelText(/Close source cohorts after promotion/i),
+    );
+    fireEvent.click(
+      within(dialog).getByLabelText(
+        /Confirm auto-creating 1 missing target group/i,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(executeBtn).toBeEnabled();
+    });
+
+    fireEvent.click(executeBtn);
+
+    await waitFor(() => {
+      expect(executeBody).not.toBeNull();
+    });
+    expect(executeBody).toMatchObject({
+      source_group_ids: [sourceCohort.id],
+      tier_value_map: { tier_key: "semester", mapping: { S1: "S2" } },
+      excluded_student_ids: ["stu-1", "stu-3"],
+      close_source_groups: true,
+      confirm_auto_create_groups: true,
+    });
+
+    const stageBtn = await within(dialog).findByRole("button", {
+      name: "Stage new target cohorts in basket",
+    });
+    fireEvent.click(stageBtn);
+    expect(onStageTargetGroups).toHaveBeenCalledWith([targetCohort]);
+  });
+
+  it("blocks promote-cohorts execute on TARGET_MAPPING_MISSING or INVALID_DATE_RANGE", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-hierarchy" &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          locked: false,
+          levels: [
+            {
+              key: "semester",
+              label: "Semester",
+              position: 1,
+              is_required: true,
+              tier_role: "TERM",
+              in_use_count: 1,
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote/preview" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: COLLEGE_A_OPEN,
+              target_canonical_key: COLLEGE_A_OPEN.canonical_key,
+              target_label: COLLEGE_A_OPEN.label,
+              target_status: "INVALID",
+              active_student_count: 10,
+              eligible_count: 0,
+              excluded_count: 0,
+              error_code: "TARGET_MAPPING_MISSING",
+            },
+          ],
+          auto_create_groups: [],
+          ineligible_students: [],
+          totals: { cohorts: 1, eligible: 0, excluded: 0, ineligible: 0 },
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(
+      <SummaryGateModal
+        mode="promote-cohorts"
+        items={[COLLEGE_A_OPEN]}
+        onClose={() => {}}
+        onSuccess={async () => {}}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText("TARGET_MAPPING_MISSING"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(dialog).getByRole("button", { name: /Promote/i }),
+    ).toBeDisabled();
+  });
+
+  it("supports conclude-cohorts flow with partial failure rendering and preserves excluded students", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-conclude-1",
+    );
+
+    let concludeBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname ===
+          `/api/v1/academic-groups/${COLLEGE_A_OPEN.slug}/roster` &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          academic_group: COLLEGE_A_OPEN,
+          members: [
+            {
+              membership_id: "mem-1",
+              student_id: "stu-1",
+              name: "Detained One",
+              email: "d1@inst.edu",
+              enrollment_number: "ENR-101",
+              started_at: "2024-07-01T00:00:00Z",
+              ended_at: null,
+              is_active: true,
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-conclude/preview" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        const excluded =
+          (body.excluded_student_ids as string[] | undefined) ?? [];
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: COLLEGE_A_OPEN,
+              active_student_count: 5,
+              eligible_count: 5 - excluded.length,
+              excluded_count: excluded.length,
+              error_code: null,
+            },
+          ],
+          ineligible_students: [],
+          totals: {
+            cohorts: 1,
+            eligible: 5 - excluded.length,
+            excluded: excluded.length,
+            ineligible: 0,
+          },
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-conclude" &&
+        req.method === "POST"
+      ) {
+        concludeBody = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        return jsonResponse({
+          concluded_count: 3,
+          excluded_count: 1,
+          failed_count: 1,
+          closed_source_count: 0,
+          failures: [
+            {
+              student_id: "stu-9",
+              enrollment_number: "ENR-999",
+              error_code: "INVALID_DATE_RANGE",
+              error_message: "effective_at precedes started_at",
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(
+      <SelectionBasket
+        items={[COLLEGE_A_OPEN]}
+        onRemoveItem={() => {}}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Conclude cohorts" }));
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: /Expand roster/i }),
+    );
+    const detainedCheckbox =
+      await within(dialog).findByLabelText(/Detained One/i);
+    fireEvent.click(detainedCheckbox);
+
+    const executeBtn = within(dialog).getByRole("button", {
+      name: /Conclude/i,
+    });
+    await waitFor(() => {
+      expect(executeBtn).toBeEnabled();
+    });
+    fireEvent.click(executeBtn);
+
+    await waitFor(() => {
+      expect(concludeBody).toMatchObject({
+        source_group_ids: [COLLEGE_A_OPEN.id],
+        excluded_student_ids: ["stu-1"],
+      });
+    });
+
+    expect(await within(dialog).findByText("ENR-999")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/effective_at precedes started_at/),
+    ).toBeInTheDocument();
+    // Excluded student chip remains preserved
+    expect(within(dialog).getByText(/Detained One/i)).toBeInTheDocument();
+  });
+
+  it("exports combined roster CSV from SelectionBasket", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-export-1",
+    );
+
+    let exportBody: Record<string, unknown> | null = null;
+    const createObjectUrlMock = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:combined-roster");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-groups/roster-export.csv" &&
+        req.method === "POST"
+      ) {
+        exportBody = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        return new Response("enrollment_number,email,name\nENR-1,a@b.edu,A", {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="combined_roster.csv"',
+          },
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(
+      <SelectionBasket
+        items={[COLLEGE_A_OPEN, COLLEGE_B_OPEN]}
+        onRemoveItem={() => {}}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Export combined roster CSV" }),
+    );
+
+    await waitFor(() => {
+      expect(exportBody).toEqual({
+        academic_group_ids: [COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id],
+      });
+    });
+    expect(createObjectUrlMock).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("syncs useSelectionBasketStore live when Stage new target cohorts in basket is clicked without onStageTargetGroups", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-sync-1",
+    );
+
+    const sourceCohort: AcademicGroup = {
+      id: "33333333-3333-3333-3333-333333333333",
+      anchor_id: "ag-old",
+      slug: "eng-cse-2026-s1-ag-old",
+      label: "Engineering / CSE / 2026 / S1",
+      canonical_key: "batch:2026|branch:cse|college:engineering|semester:s1",
+      tiers: {
+        college: "Engineering",
+        branch: "CSE",
+        batch: "2026",
+        semester: "S1",
+      },
+      effective_from: "2026-07-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2026-07-01T00:00:00Z",
+      updated_at: "2026-07-01T00:00:00Z",
+    };
+
+    const targetCohort: AcademicGroup = {
+      id: "44444444-4444-4444-4444-444444444444",
+      anchor_id: "ag-new",
+      slug: "eng-cse-2026-s2-ag-new",
+      label: "Engineering / CSE / 2026 / S2",
+      canonical_key: "batch:2026|branch:cse|college:engineering|semester:s2",
+      tiers: {
+        college: "Engineering",
+        branch: "CSE",
+        batch: "2026",
+        semester: "S2",
+      },
+      effective_from: "2027-01-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2027-01-01T00:00:00Z",
+      updated_at: "2027-01-01T00:00:00Z",
+    };
+
+    window.sessionStorage.setItem(
+      SELECTION_BASKET_STORAGE_KEY,
+      JSON.stringify([sourceCohort.id]),
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (
+        url.pathname === "/api/v1/academic-groups/resolve" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          items: [sourceCohort],
+          missing_ids: [],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-hierarchy" &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          locked: false,
+          levels: [
+            {
+              key: "semester",
+              label: "Semester",
+              position: 1,
+              is_required: false,
+              tier_role: "TERM",
+              in_use_count: 1,
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote/preview" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: sourceCohort,
+              target_canonical_key: targetCohort.canonical_key,
+              target_label: targetCohort.label,
+              target_status: "EXISTING",
+              active_student_count: 5,
+              eligible_count: 5,
+              excluded_count: 0,
+              error_code: null,
+            },
+          ],
+          auto_create_groups: [],
+          ineligible_students: [],
+          totals: { cohorts: 1, eligible: 5, excluded: 0, ineligible: 0 },
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          promoted_count: 5,
+          excluded_count: 0,
+          failed_count: 0,
+          closed_source_count: 0,
+          created_groups: [],
+          target_groups: [targetCohort],
+          failures: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(<StoreHarness />);
+
+    const rail = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    await waitFor(() => {
+      expect(rail).toHaveTextContent("2026 / S1");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Promote cohorts" }));
+    const dialog = screen.getByRole("dialog");
+
+    const executeBtn = await within(dialog).findByRole("button", {
+      name: "Promote 1 cohort",
+    });
+    await waitFor(() => {
+      expect(executeBtn).toBeEnabled();
+    });
+    fireEvent.click(executeBtn);
+
+    const stageBtn = await within(dialog).findByRole("button", {
+      name: "Stage new target cohorts in basket",
+    });
+    fireEvent.click(stageBtn);
+
+    await waitFor(() => {
+      expect(rail).toHaveTextContent("2026 / S2");
+    });
+    expect(rail).not.toHaveTextContent("2026 / S1");
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY) ?? "[]",
+      ),
+    ).toEqual([targetCohort.id]);
   });
 });

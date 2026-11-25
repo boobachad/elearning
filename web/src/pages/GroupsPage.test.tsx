@@ -2454,4 +2454,145 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       ).toBe(true);
     });
   });
+
+  it("supports Export active roster CSV, Promote this cohort, and ?role=STUDENT / ?role=GUEST_INSTRUCTOR on GroupDetailPage", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-detail-1",
+    );
+
+    const detail: AcademicGroupDetail = {
+      ...GROUP_1,
+      instructors: [],
+      subjects: [],
+    };
+
+    const peopleRolesRequested: Array<string | null> = [];
+    let csvExported = false;
+    const createObjectUrlMock = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:active-roster");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === `/api/v1/academic-groups/${GROUP_1.slug}`) {
+        return jsonResponse(detail);
+      }
+      if (url.pathname === `/api/v1/academic-groups/${GROUP_1.slug}/roster`) {
+        return jsonResponse({ academic_group: GROUP_1, members: [] });
+      }
+      if (
+        url.pathname === `/api/v1/academic-groups/${GROUP_1.slug}/roster.csv` &&
+        req.method === "GET"
+      ) {
+        csvExported = true;
+        return new Response("enrollment_number,email,name\n", {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="roster.csv"',
+          },
+        });
+      }
+      if (url.pathname === "/api/v1/people" && req.method === "GET") {
+        peopleRolesRequested.push(url.searchParams.get("role"));
+        return jsonResponse({ items: [] });
+      }
+      if (
+        url.pathname === "/api/v1/academic-hierarchy" &&
+        req.method === "GET"
+      ) {
+        return jsonResponse({
+          locked: false,
+          levels: [
+            {
+              key: "batch",
+              label: "Batch",
+              position: 1,
+              is_required: true,
+              tier_role: "INTAKE",
+              in_use_count: 1,
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-promote/preview" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: GROUP_1,
+              target_canonical_key: GROUP_1.canonical_key,
+              target_label: GROUP_1.label,
+              target_status: "INVALID",
+              active_student_count: 0,
+              eligible_count: 0,
+              excluded_count: 0,
+              error_code: "ALREADY_IN_TARGET_GROUP",
+            },
+          ],
+          auto_create_groups: [],
+          ineligible_students: [],
+          totals: { cohorts: 1, eligible: 0, excluded: 0, ineligible: 0 },
+        });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/groups/${GROUP_1.slug}`]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const exportBtn = await screen.findByRole("button", {
+      name: "Export active roster CSV",
+    });
+    fireEvent.click(exportBtn);
+    await waitFor(() => {
+      expect(csvExported).toBe(true);
+    });
+    expect(createObjectUrlMock).toHaveBeenCalled();
+
+    // Open Roster -> Place student to verify ?role=STUDENT
+    fireEvent.click(screen.getByRole("tab", { name: /Roster/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Place student" }),
+    );
+    await waitFor(() => {
+      expect(peopleRolesRequested).toContain("STUDENT");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Open Instructors -> Assign guest instructor to verify ?role=GUEST_INSTRUCTOR
+    fireEvent.click(screen.getByRole("tab", { name: /Instructors/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Assign guest instructor" }),
+    );
+    await waitFor(() => {
+      expect(peopleRolesRequested).toContain("GUEST_INSTRUCTOR");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Click Promote this cohort to open SummaryGateModal in promote-cohorts mode
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promote this cohort" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Promote cohorts" }),
+    ).toBeInTheDocument();
+
+    vi.unstubAllGlobals();
+  });
 });

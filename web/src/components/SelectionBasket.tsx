@@ -8,10 +8,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
+import { toast } from "sonner";
 import {
   type AcademicGroup,
+  ApiRequestError,
   apiClient,
   type GroupLifecycleState,
+  toApiRequestError,
 } from "../api/client";
 import {
   type BulkActionMode,
@@ -19,7 +22,36 @@ import {
   SummaryGateModal,
 } from "./SummaryGateModal";
 
+function triggerCsvDownload(filename: string, blob: Blob): void {
+  if (typeof URL.createObjectURL !== "function") {
+    return;
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  if (typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function parseDownloadFilename(
+  headerValue: string | null,
+  fallback: string,
+): string {
+  if (!headerValue) {
+    return fallback;
+  }
+  const match = /filename="?([^";]+)"?/i.exec(headerValue);
+  return match?.[1] ? match[1] : fallback;
+}
+
 export const SELECTION_BASKET_STORAGE_KEY = "newelearn_selection_basket";
+const BASKET_SYNC_EVENT = "newelearn:basket-sync";
 
 function toMinimalStubGroup(id: string): AcademicGroup {
   return {
@@ -166,7 +198,7 @@ export interface SelectionBasketStore {
   addAll: (groups: readonly AcademicGroup[]) => void;
   clear: () => void;
   syncFresh: (groups: readonly AcademicGroup[]) => void;
-  syncResolved: (groups: readonly AcademicGroup[]) => void;
+  syncResolved: (groups: readonly AcademicGroup[], persist?: boolean) => void;
   applyBulkClose: (
     closedIds: readonly string[],
     effectiveTo: string,
@@ -299,7 +331,7 @@ export function createSelectionBasketStore(
         commit();
       }
     },
-    syncResolved(groups) {
+    syncResolved(groups, persist = true) {
       itemsMap.clear();
       selectedIds.clear();
       for (const group of groups) {
@@ -309,7 +341,7 @@ export function createSelectionBasketStore(
       if (lastAnchorId && !selectedIds.has(lastAnchorId)) {
         lastAnchorId = null;
       }
-      commit();
+      commit(persist);
     },
     applyBulkClose(closedIds, effectiveTo, deriveLifecycle) {
       if (closedIds.length === 0) {
@@ -349,6 +381,22 @@ export function useSelectionBasketStore(): {
     store.getItems,
     store.getItems,
   );
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handleSync = (event: Event) => {
+      const customEvent = event as CustomEvent<AcademicGroup[]>;
+      if (Array.isArray(customEvent.detail)) {
+        store.syncResolved(customEvent.detail, false);
+      }
+    };
+    window.addEventListener(BASKET_SYNC_EVENT, handleSync);
+    return () => {
+      window.removeEventListener(BASKET_SYNC_EVENT, handleSync);
+    };
+  }, [store]);
 
   useEffect(() => {
     const ids = readStagedBasketIds();
@@ -396,6 +444,7 @@ export interface SelectionBasketProps {
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
   onBulkComplete: (details?: BulkCompletionDetails) => Promise<void>;
+  onStageTargetGroups?: (groups: AcademicGroup[]) => void;
 }
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
@@ -507,6 +556,8 @@ function BasketContents({
   onRemoveItem,
   onClearBasket,
   onOpenAction,
+  onExportRosterCsv,
+  exportingCsv,
   onNavigateCsv,
 }: {
   items: AcademicGroup[];
@@ -514,6 +565,8 @@ function BasketContents({
   onRemoveItem: (groupId: string) => void;
   onClearBasket: () => void;
   onOpenAction: (mode: BulkActionMode) => void;
+  onExportRosterCsv: () => void;
+  exportingCsv: boolean;
   onNavigateCsv?: () => void;
 }) {
   const inRouter = useInRouterContext();
@@ -735,10 +788,34 @@ function BasketContents({
           <button
             type="button"
             disabled={items.length === 0}
+            onClick={() => onOpenAction("promote-cohorts")}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+          >
+            Promote cohorts
+          </button>
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => onOpenAction("conclude-cohorts")}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+          >
+            Conclude cohorts
+          </button>
+          <button
+            type="button"
+            disabled={items.length === 0}
             onClick={() => onOpenAction("close-terms")}
             className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
           >
             Close terms
+          </button>
+          <button
+            type="button"
+            disabled={items.length === 0 || exportingCsv}
+            onClick={onExportRosterCsv}
+            className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+          >
+            {exportingCsv ? "Exporting CSV..." : "Export combined roster CSV"}
           </button>
         </div>
       </div>
@@ -753,12 +830,14 @@ export function SelectionBasket({
   onRemoveItem,
   onClearBasket,
   onBulkComplete,
+  onStageTargetGroups,
 }: SelectionBasketProps) {
   const [activeGate, setActiveGate] = useState<BulkActionMode | null>(null);
   const [resolvedGateItems, setResolvedGateItems] = useState<
     AcademicGroup[] | null
   >(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const mobileSheetRef = useCallback((dialog: HTMLDialogElement | null) => {
     if (!dialog) {
@@ -786,6 +865,47 @@ export function SelectionBasket({
     setMobileOpen(false);
     setResolvedGateItems(null);
     setActiveGate(mode);
+  };
+
+  const handleExportCombinedRosterCsv = async () => {
+    if (items.length === 0) {
+      return;
+    }
+    setExportingCsv(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/academic-groups/roster-export.csv",
+        {
+          body: { academic_group_ids: items.map((g) => g.id) },
+          parseAs: "blob",
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to export combined roster CSV.",
+        );
+      }
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([String(res.data)], { type: "text/csv;charset=utf-8" });
+      const filename = parseDownloadFilename(
+        res.response.headers.get("Content-Disposition"),
+        "combined_roster.csv",
+      );
+      triggerCsvDownload(filename, blob);
+      toast.success("Combined roster CSV downloaded.");
+    } catch (err) {
+      toast.error(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to export combined roster CSV.",
+      );
+    } finally {
+      setExportingCsv(false);
+    }
   };
 
   useEffect(() => {
@@ -827,6 +947,10 @@ export function SelectionBasket({
           onRemoveItem={onRemoveItem}
           onClearBasket={onClearBasket}
           onOpenAction={openAction}
+          onExportRosterCsv={() => {
+            void handleExportCombinedRosterCsv();
+          }}
+          exportingCsv={exportingCsv}
         />
       </aside>
 
@@ -873,6 +997,10 @@ export function SelectionBasket({
               onRemoveItem={onRemoveItem}
               onClearBasket={onClearBasket}
               onOpenAction={openAction}
+              onExportRosterCsv={() => {
+                void handleExportCombinedRosterCsv();
+              }}
+              exportingCsv={exportingCsv}
               onNavigateCsv={() => setMobileOpen(false)}
             />
           </div>
@@ -888,6 +1016,20 @@ export function SelectionBasket({
             setResolvedGateItems(null);
           }}
           onSuccess={onBulkComplete}
+          onStageTargetGroups={(targetGroups) => {
+            if (onStageTargetGroups) {
+              onStageTargetGroups(targetGroups);
+            } else {
+              writeStagedBasketGroups(targetGroups);
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent<AcademicGroup[]>(BASKET_SYNC_EVENT, {
+                    detail: targetGroups,
+                  }),
+                );
+              }
+            }
+          }}
         />
       ) : null}
     </>
