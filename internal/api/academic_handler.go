@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -1327,6 +1328,457 @@ func toAPIUUIDSlice(in []uuid.UUID) []openapi_types.UUID {
 	out := make([]openapi_types.UUID, 0, len(in))
 	for _, id := range in {
 		out = append(out, openapi_types.UUID(id))
+	}
+	return out
+}
+
+type rosterCSVDownloadResponse struct {
+	filename string
+	content  string
+}
+
+func (r rosterCSVDownloadResponse) writeCSV(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", r.filename))
+	w.Header().Set("Content-Length", fmt.Sprint(len(r.content)))
+	w.WriteHeader(http.StatusOK)
+	_, err := io.WriteString(w, r.content)
+	return err
+}
+
+func (r rosterCSVDownloadResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+	return r.writeCSV(w)
+}
+
+func (r rosterCSVDownloadResponse) VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error {
+	return r.writeCSV(w)
+}
+
+func toBulkPromoteInput(body *BulkPromoteCohortsRequest) academic.BulkPromoteInput {
+	var tierOverrides map[string]*string
+	if body.TierOverrides != nil {
+		tierOverrides = *body.TierOverrides
+	}
+	var tierValueMap *academic.TierValueMapRule
+	if body.TierValueMap != nil {
+		tierValueMap = &academic.TierValueMapRule{
+			TierKey: body.TierValueMap.TierKey,
+			Mapping: body.TierValueMap.Mapping,
+		}
+	}
+	var targetEffFrom *time.Time
+	if body.TargetEffectiveFrom != nil {
+		t := body.TargetEffectiveFrom.Time
+		targetEffFrom = &t
+	}
+	var targetEffTo *time.Time
+	if body.TargetEffectiveTo != nil {
+		t := body.TargetEffectiveTo.Time
+		targetEffTo = &t
+	}
+	var excluded []uuid.UUID
+	if body.ExcludedStudentIds != nil {
+		excluded = toUUIDSlice(*body.ExcludedStudentIds)
+	}
+	closeSources := false
+	if body.CloseSourceGroups != nil {
+		closeSources = *body.CloseSourceGroups
+	}
+	var sourceCloseDate *time.Time
+	if body.SourceCloseDate != nil {
+		t := body.SourceCloseDate.Time
+		sourceCloseDate = &t
+	}
+	confirmAutoCreate := false
+	if body.ConfirmAutoCreateGroups != nil {
+		confirmAutoCreate = *body.ConfirmAutoCreateGroups
+	}
+
+	return academic.BulkPromoteInput{
+		SourceGroupIDs:          toUUIDSlice(body.SourceGroupIds),
+		TierOverrides:           tierOverrides,
+		TierValueMap:            tierValueMap,
+		EffectiveAt:             body.EffectiveAt,
+		TargetEffectiveFrom:     targetEffFrom,
+		TargetEffectiveTo:       targetEffTo,
+		ExcludedStudentIDs:      excluded,
+		CloseSourceGroups:       closeSources,
+		SourceCloseDate:         sourceCloseDate,
+		ConfirmAutoCreateGroups: confirmAutoCreate,
+	}
+}
+
+func (s *Server) PreviewBulkPromoteCohorts(ctx context.Context, request PreviewBulkPromoteCohortsRequestObject) (PreviewBulkPromoteCohortsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return PreviewBulkPromoteCohorts401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return PreviewBulkPromoteCohorts400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.PreviewBulkPromote(ctx, session, toBulkPromoteInput(request.Body))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return PreviewBulkPromoteCohorts400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return PreviewBulkPromoteCohorts403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return PreviewBulkPromoteCohorts404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	cohorts := make([]BulkPromoteCohortPreview, 0, len(res.Cohorts))
+	for _, c := range res.Cohorts {
+		cohorts = append(cohorts, BulkPromoteCohortPreview{
+			SourceGroup:        toAPIAcademicGroup(c.SourceGroup),
+			TargetCanonicalKey: c.TargetCanonicalKey,
+			TargetLabel:        c.TargetLabel,
+			TargetStatus:       BulkPromoteTargetStatus(c.TargetStatus),
+			ActiveStudentCount: c.ActiveStudentCount,
+			EligibleCount:      c.EligibleCount,
+			ExcludedCount:      c.ExcludedCount,
+			ErrorCode:          c.ErrorCode,
+		})
+	}
+
+	autoCreate := make([]AutoCreateGroupPreview, 0, len(res.AutoCreateGroups))
+	for _, ac := range res.AutoCreateGroups {
+		var effTo *openapi_types.Date
+		if ac.EffectiveTo != nil {
+			d := openapi_types.Date{Time: *ac.EffectiveTo}
+			effTo = &d
+		}
+		autoCreate = append(autoCreate, AutoCreateGroupPreview{
+			CanonicalKey:  ac.CanonicalKey,
+			Label:         ac.Label,
+			Tiers:         ac.Tiers,
+			EffectiveFrom: openapi_types.Date{Time: ac.EffectiveFrom},
+			EffectiveTo:   effTo,
+		})
+	}
+
+	return PreviewBulkPromoteCohorts200JSONResponse{
+		Cohorts:            cohorts,
+		AutoCreateGroups:   autoCreate,
+		IneligibleStudents: toAPIBulkIneligibleStudents(res.IneligibleStudents),
+		Totals: BulkOperationPreviewTotals{
+			Cohorts:    res.Totals.Cohorts,
+			Eligible:   res.Totals.Eligible,
+			Excluded:   res.Totals.Excluded,
+			Ineligible: res.Totals.Ineligible,
+		},
+	}, nil
+}
+
+func (s *Server) BulkPromoteCohorts(ctx context.Context, request BulkPromoteCohortsRequestObject) (BulkPromoteCohortsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return BulkPromoteCohorts401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BulkPromoteCohorts400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.BulkPromoteCohorts(ctx, session, toBulkPromoteInput(request.Body))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BulkPromoteCohorts400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BulkPromoteCohorts403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return BulkPromoteCohorts404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return BulkPromoteCohorts409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "academic_group.bulk_promote", "academic_group", "bulk", audit.OutcomeSuccess, map[string]any{
+		"source_group_ids":    apiUUIDStrings(request.Body.SourceGroupIds),
+		"promoted_count":      res.PromotedCount,
+		"excluded_count":      res.ExcludedCount,
+		"failed_count":        res.FailedCount,
+		"closed_source_count": res.ClosedSourceCount,
+		"created_group_count": len(res.CreatedGroups),
+	})
+
+	created := make([]AcademicGroup, 0, len(res.CreatedGroups))
+	for _, g := range res.CreatedGroups {
+		created = append(created, toAPIAcademicGroup(g))
+	}
+	targets := make([]AcademicGroup, 0, len(res.TargetGroups))
+	for _, g := range res.TargetGroups {
+		targets = append(targets, toAPIAcademicGroup(g))
+	}
+
+	return BulkPromoteCohorts200JSONResponse{
+		PromotedCount:     res.PromotedCount,
+		ExcludedCount:     res.ExcludedCount,
+		FailedCount:       res.FailedCount,
+		ClosedSourceCount: res.ClosedSourceCount,
+		CreatedGroups:     created,
+		TargetGroups:      targets,
+		Failures:          toAPIBulkPlacementFailures(res.Failures),
+	}, nil
+}
+
+func toBulkConcludeInput(body *BulkConcludeCohortsRequest) academic.BulkConcludeInput {
+	var excluded []uuid.UUID
+	if body.ExcludedStudentIds != nil {
+		excluded = toUUIDSlice(*body.ExcludedStudentIds)
+	}
+	closeSources := false
+	if body.CloseSourceGroups != nil {
+		closeSources = *body.CloseSourceGroups
+	}
+	var sourceCloseDate *time.Time
+	if body.SourceCloseDate != nil {
+		t := body.SourceCloseDate.Time
+		sourceCloseDate = &t
+	}
+
+	return academic.BulkConcludeInput{
+		SourceGroupIDs:     toUUIDSlice(body.SourceGroupIds),
+		EffectiveAt:        body.EffectiveAt,
+		ExcludedStudentIDs: excluded,
+		CloseSourceGroups:  closeSources,
+		SourceCloseDate:    sourceCloseDate,
+	}
+}
+
+func (s *Server) PreviewBulkConcludeCohorts(ctx context.Context, request PreviewBulkConcludeCohortsRequestObject) (PreviewBulkConcludeCohortsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return PreviewBulkConcludeCohorts401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return PreviewBulkConcludeCohorts400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.PreviewBulkConclude(ctx, session, toBulkConcludeInput(request.Body))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return PreviewBulkConcludeCohorts400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return PreviewBulkConcludeCohorts403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return PreviewBulkConcludeCohorts404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	cohorts := make([]BulkConcludeCohortPreview, 0, len(res.Cohorts))
+	for _, c := range res.Cohorts {
+		cohorts = append(cohorts, BulkConcludeCohortPreview{
+			SourceGroup:        toAPIAcademicGroup(c.SourceGroup),
+			ActiveStudentCount: c.ActiveStudentCount,
+			EligibleCount:      c.EligibleCount,
+			ExcludedCount:      c.ExcludedCount,
+			ErrorCode:          c.ErrorCode,
+		})
+	}
+
+	return PreviewBulkConcludeCohorts200JSONResponse{
+		Cohorts:            cohorts,
+		IneligibleStudents: toAPIBulkIneligibleStudents(res.IneligibleStudents),
+		Totals: BulkOperationPreviewTotals{
+			Cohorts:    res.Totals.Cohorts,
+			Eligible:   res.Totals.Eligible,
+			Excluded:   res.Totals.Excluded,
+			Ineligible: res.Totals.Ineligible,
+		},
+	}, nil
+}
+
+func (s *Server) BulkConcludeCohorts(ctx context.Context, request BulkConcludeCohortsRequestObject) (BulkConcludeCohortsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return BulkConcludeCohorts401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BulkConcludeCohorts400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.BulkConcludeCohorts(ctx, session, toBulkConcludeInput(request.Body))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BulkConcludeCohorts400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BulkConcludeCohorts403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return BulkConcludeCohorts404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "academic_group.bulk_conclude", "academic_group", "bulk", audit.OutcomeSuccess, map[string]any{
+		"source_group_ids":    apiUUIDStrings(request.Body.SourceGroupIds),
+		"concluded_count":     res.ConcludedCount,
+		"excluded_count":      res.ExcludedCount,
+		"failed_count":        res.FailedCount,
+		"closed_source_count": res.ClosedSourceCount,
+	})
+
+	return BulkConcludeCohorts200JSONResponse{
+		ConcludedCount:    res.ConcludedCount,
+		ExcludedCount:     res.ExcludedCount,
+		FailedCount:       res.FailedCount,
+		ClosedSourceCount: res.ClosedSourceCount,
+		Failures:          toAPIBulkPlacementFailures(res.Failures),
+	}, nil
+}
+
+func (s *Server) BulkMapSubjectsToGroups(ctx context.Context, request BulkMapSubjectsToGroupsRequestObject) (BulkMapSubjectsToGroupsResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return BulkMapSubjectsToGroups401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return BulkMapSubjectsToGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	res, err := s.academic.BulkMapSubjectsToGroups(ctx, toUUIDSlice(request.Body.SubjectIds), toUUIDSlice(request.Body.AcademicGroupIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return BulkMapSubjectsToGroups400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return BulkMapSubjectsToGroups403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return BulkMapSubjectsToGroups404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "subject.bulk_context_assignment.add", "subject", "bulk", audit.OutcomeSuccess, map[string]any{
+		"subject_ids":        apiUUIDStrings(request.Body.SubjectIds),
+		"academic_group_ids": apiUUIDStrings(request.Body.AcademicGroupIds),
+		"newly_mapped_count": res.NewlyMappedCount,
+		"total_pairs":        res.TotalPairs,
+	})
+
+	return BulkMapSubjectsToGroups200JSONResponse{
+		NewlyMappedCount: res.NewlyMappedCount,
+		TotalPairs:       res.TotalPairs,
+	}, nil
+}
+
+func (s *Server) ExportCombinedRostersCsv(ctx context.Context, request ExportCombinedRostersCsvRequestObject) (ExportCombinedRostersCsvResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ExportCombinedRostersCsv401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return ExportCombinedRostersCsv400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	csvBody, err := s.academic.ExportRostersCSV(ctx, session, toUUIDSlice(request.Body.AcademicGroupIds))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return ExportCombinedRostersCsv400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return ExportCombinedRostersCsv403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return ExportCombinedRostersCsv404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	return rosterCSVDownloadResponse{
+		filename: "combined-roster.csv",
+		content:  csvBody,
+	}, nil
+}
+
+func (s *Server) ExportAcademicGroupRosterCsv(ctx context.Context, request ExportAcademicGroupRosterCsvRequestObject) (ExportAcademicGroupRosterCsvResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ExportAcademicGroupRosterCsv401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	filename, csvBody, err := s.academic.ExportAcademicGroupRosterCSV(ctx, session, request.Slug)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusForbidden:
+			return ExportAcademicGroupRosterCsv403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return ExportAcademicGroupRosterCsv404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	return rosterCSVDownloadResponse{
+		filename: filename,
+		content:  csvBody,
+	}, nil
+}
+
+func toAPIBulkIneligibleStudents(in []academic.BulkIneligibleStudent) []BulkIneligibleStudent {
+	out := make([]BulkIneligibleStudent, 0, len(in))
+	for _, s := range in {
+		out = append(out, BulkIneligibleStudent{
+			StudentId:        openapi_types.UUID(s.StudentID),
+			Name:             s.Name,
+			EnrollmentNumber: s.EnrollmentNumber,
+			SourceGroupId:    openapi_types.UUID(s.SourceGroupID),
+			ErrorCode:        s.ErrorCode,
+			ErrorMessage:     s.ErrorMessage,
+		})
+	}
+	return out
+}
+
+func toAPIBulkPlacementFailures(in []academic.BulkPlacementFailure) []BulkPlacementFailure {
+	out := make([]BulkPlacementFailure, 0, len(in))
+	for _, f := range in {
+		out = append(out, BulkPlacementFailure{
+			StudentId:        openapi_types.UUID(f.StudentID),
+			EnrollmentNumber: f.EnrollmentNumber,
+			ErrorCode:        f.ErrorCode,
+			ErrorMessage:     f.ErrorMessage,
+		})
 	}
 	return out
 }

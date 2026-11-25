@@ -863,3 +863,85 @@ WHERE sg.effective_from <= CURRENT_DATE
     )
 )
 ORDER BY lower(sg.name) ASC;
+
+-- name: GetAcademicGroupsByCanonicalKeys :many
+SELECT
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM academic_groups
+WHERE canonical_key = ANY(sqlc.arg(canonical_keys)::text[]);
+
+-- name: ListActiveMembershipsByGroupIDs :many
+SELECT
+    agm.id AS membership_id,
+    agm.academic_group_id,
+    agm.student_id,
+    agm.started_at,
+    p.name AS student_name,
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+FROM academic_group_memberships agm
+JOIN persons p ON p.id = agm.student_id
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+WHERE agm.academic_group_id = ANY(sqlc.arg(group_ids)::uuid[])
+  AND agm.ended_at IS NULL
+ORDER BY agm.academic_group_id, agm.started_at ASC, lower(p.name) ASC;
+
+-- name: CloseStudentMembershipsBatch :many
+UPDATE academic_group_memberships agm
+SET ended_at = sqlc.arg(ended_at)::timestamptz
+FROM unnest(sqlc.arg(ids)::uuid[]) AS u(id)
+WHERE agm.id = u.id
+  AND agm.ended_at IS NULL
+RETURNING agm.id;
+
+-- name: CreateStudentMembershipsBatch :exec
+INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+SELECT a.id, b.id, sqlc.arg(started_at)::timestamptz, NULL
+FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS a(id, ord)
+JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS b(id, ord) USING (ord);
+
+-- name: CloseAcademicGroupsEffectiveToBatch :execrows
+UPDATE academic_groups
+SET effective_to = sqlc.arg(effective_to)::date,
+    updated_at = now()
+WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: ListExistingSubjectIDs :many
+SELECT id
+FROM subjects
+WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: BulkMapSubjectsToAcademicGroups :many
+INSERT INTO subject_academic_groups (subject_id, academic_group_id)
+SELECT s.id, g.id
+FROM unnest(sqlc.arg(subject_ids)::uuid[]) AS s(id)
+CROSS JOIN unnest(sqlc.arg(academic_group_ids)::uuid[]) AS g(id)
+ON CONFLICT (subject_id, academic_group_id) DO NOTHING
+RETURNING subject_id;
+
+-- name: ListActiveRosterExportRowsByGroupIDs :many
+SELECT
+    ag.id AS academic_group_id,
+    ag.tiers,
+    p.email,
+    p.name,
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+FROM academic_group_memberships agm
+JOIN academic_groups ag ON ag.id = agm.academic_group_id
+JOIN persons p ON p.id = agm.student_id
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+WHERE agm.academic_group_id = ANY(sqlc.arg(group_ids)::uuid[])
+  AND agm.ended_at IS NULL
+ORDER BY ag.search_text ASC, lower(p.name) ASC;

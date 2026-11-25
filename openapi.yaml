@@ -881,6 +881,268 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/academic-groups/bulk-promote/preview:
+    post:
+      operationId: previewBulkPromoteCohorts
+      summary: Preview bulk cohort promotion with target resolution and ineligible students
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkPromoteCohortsRequest"
+      responses:
+        "200":
+          description: Bulk promote preview summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkPromotePreviewResponse"
+        "400":
+          description: Invalid request or tier mapping
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more source academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-promote:
+    post:
+      operationId: bulkPromoteCohorts
+      summary: Execute bulk cohort promotion across selected academic groups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkPromoteCohortsRequest"
+      responses:
+        "200":
+          description: Bulk promote execution summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkPromoteResponse"
+        "400":
+          description: Invalid request, mapping, or date range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more source academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Confirmation required for auto-create groups or target conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-conclude/preview:
+    post:
+      operationId: previewBulkConcludeCohorts
+      summary: Preview bulk cohort conclusion across selected academic groups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkConcludeCohortsRequest"
+      responses:
+        "200":
+          description: Bulk conclude preview summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkConcludePreviewResponse"
+        "400":
+          description: Invalid request or date range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more source academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-conclude:
+    post:
+      operationId: bulkConcludeCohorts
+      summary: Execute bulk cohort conclusion across selected academic groups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkConcludeCohortsRequest"
+      responses:
+        "200":
+          description: Bulk conclude execution summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkConcludeResponse"
+        "400":
+          description: Invalid request or date range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more source academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/bulk-map-subjects:
+    post:
+      operationId: bulkMapSubjectsToGroups
+      summary: Map multiple subjects onto multiple academic groups idempotently
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkMapSubjectsRequest"
+      responses:
+        "200":
+          description: Bulk subject mapping summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkMapSubjectsResponse"
+        "400":
+          description: Empty subjects or academic groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more subjects or academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/roster-export.csv:
+    post:
+      operationId: exportCombinedRostersCsv
+      summary: Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for selected academic groups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RosterExportRequest"
+      responses:
+        "200":
+          description: BOM-prefixed PROGRESSION-ready CSV roster
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Empty academic group selection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: One or more academic groups not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/v1/academic-groups/bulk-assign-instructors:
     post:
       operationId: bulkAssignAcademicInstructors
@@ -1140,6 +1402,46 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
           description: Insufficient role visibility or missing allocation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/roster.csv:
+    get:
+      operationId: exportAcademicGroupRosterCsv
+      summary: Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: BOM-prefixed PROGRESSION-ready CSV roster
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
           content:
             application/json:
               schema:
@@ -5211,3 +5513,346 @@ components:
             $ref: "#/components/schemas/AuditLogEntry"
         total:
           type: integer
+
+    BulkPromoteTierValueMap:
+      type: object
+      additionalProperties: false
+      required:
+        - tier_key
+        - mapping
+      properties:
+        tier_key:
+          type: string
+        mapping:
+          type: object
+          additionalProperties:
+            type: string
+
+    BulkPromoteCohortsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - source_group_ids
+        - effective_at
+      properties:
+        source_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        tier_overrides:
+          $ref: "#/components/schemas/TierValueMap"
+        tier_value_map:
+          $ref: "#/components/schemas/BulkPromoteTierValueMap"
+        effective_at:
+          type: string
+          format: date-time
+        target_effective_from:
+          type: string
+          format: date
+        target_effective_to:
+          type: string
+          format: date
+          nullable: true
+        excluded_student_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        close_source_groups:
+          type: boolean
+        source_close_date:
+          type: string
+          format: date
+          nullable: true
+        confirm_auto_create_groups:
+          type: boolean
+
+    BulkPromoteTargetStatus:
+      type: string
+      enum:
+        - EXISTING
+        - WILL_CREATE
+        - INVALID
+
+    BulkPromoteCohortPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - source_group
+        - target_canonical_key
+        - target_label
+        - target_status
+        - active_student_count
+        - eligible_count
+        - excluded_count
+      properties:
+        source_group:
+          $ref: "#/components/schemas/AcademicGroup"
+        target_canonical_key:
+          type: string
+        target_label:
+          type: string
+        target_status:
+          $ref: "#/components/schemas/BulkPromoteTargetStatus"
+        active_student_count:
+          type: integer
+        eligible_count:
+          type: integer
+        excluded_count:
+          type: integer
+        error_code:
+          type: string
+          nullable: true
+
+    BulkIneligibleStudent:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - name
+        - enrollment_number
+        - source_group_id
+        - error_code
+        - error_message
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        enrollment_number:
+          type: string
+        source_group_id:
+          type: string
+          format: uuid
+        error_code:
+          type: string
+        error_message:
+          type: string
+
+    BulkOperationPreviewTotals:
+      type: object
+      additionalProperties: false
+      required:
+        - cohorts
+        - eligible
+        - excluded
+        - ineligible
+      properties:
+        cohorts:
+          type: integer
+        eligible:
+          type: integer
+        excluded:
+          type: integer
+        ineligible:
+          type: integer
+
+    BulkPromotePreviewResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - cohorts
+        - auto_create_groups
+        - ineligible_students
+        - totals
+      properties:
+        cohorts:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkPromoteCohortPreview"
+        auto_create_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AutoCreateGroupPreview"
+        ineligible_students:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkIneligibleStudent"
+        totals:
+          $ref: "#/components/schemas/BulkOperationPreviewTotals"
+
+    BulkPlacementFailure:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - enrollment_number
+        - error_code
+        - error_message
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        enrollment_number:
+          type: string
+        error_code:
+          type: string
+        error_message:
+          type: string
+
+    BulkPromoteResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - promoted_count
+        - excluded_count
+        - failed_count
+        - closed_source_count
+        - created_groups
+        - target_groups
+        - failures
+      properties:
+        promoted_count:
+          type: integer
+        excluded_count:
+          type: integer
+        failed_count:
+          type: integer
+        closed_source_count:
+          type: integer
+        created_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        target_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicGroup"
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkPlacementFailure"
+
+    BulkConcludeCohortsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - source_group_ids
+        - effective_at
+      properties:
+        source_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        effective_at:
+          type: string
+          format: date-time
+        excluded_student_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        close_source_groups:
+          type: boolean
+        source_close_date:
+          type: string
+          format: date
+          nullable: true
+
+    BulkConcludeCohortPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - source_group
+        - active_student_count
+        - eligible_count
+        - excluded_count
+      properties:
+        source_group:
+          $ref: "#/components/schemas/AcademicGroup"
+        active_student_count:
+          type: integer
+        eligible_count:
+          type: integer
+        excluded_count:
+          type: integer
+        error_code:
+          type: string
+          nullable: true
+
+    BulkConcludePreviewResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - cohorts
+        - ineligible_students
+        - totals
+      properties:
+        cohorts:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkConcludeCohortPreview"
+        ineligible_students:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkIneligibleStudent"
+        totals:
+          $ref: "#/components/schemas/BulkOperationPreviewTotals"
+
+    BulkConcludeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - concluded_count
+        - excluded_count
+        - failed_count
+        - closed_source_count
+        - failures
+      properties:
+        concluded_count:
+          type: integer
+        excluded_count:
+          type: integer
+        failed_count:
+          type: integer
+        closed_source_count:
+          type: integer
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkPlacementFailure"
+
+    BulkMapSubjectsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - subject_ids
+        - academic_group_ids
+      properties:
+        subject_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    BulkMapSubjectsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - newly_mapped_count
+        - total_pairs
+      properties:
+        newly_mapped_count:
+          type: integer
+        total_pairs:
+          type: integer
+
+    RosterExportRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_ids
+      properties:
+        academic_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid

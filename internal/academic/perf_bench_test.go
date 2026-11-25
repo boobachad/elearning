@@ -1822,3 +1822,86 @@ func BenchmarkGetTierOptions(b *testing.B) {
 		}
 	}
 }
+
+func TestThroughputTargets(t *testing.T) {
+	c := ensurePerfCluster(t)
+	pool := c.cloneDatabase(t, "throughput_targets")
+	ctx := context.Background()
+	svc := academic.NewService(pool)
+
+	rolloverCohorts, rolloverActive, err := buildRollover45Dataset(ctx, pool)
+	if err != nil {
+		t.Fatalf("buildRollover45Dataset: %v", err)
+	}
+	if len(rolloverCohorts) != 45 || rolloverActive != 3200 {
+		t.Fatalf("unexpected rollover_45 dataset: cohorts=%d active=%d", len(rolloverCohorts), rolloverActive)
+	}
+
+	sourceIDs := make([]uuid.UUID, 0, len(rolloverCohorts))
+	for _, rc := range rolloverCohorts {
+		sourceIDs = append(sourceIDs, rc.groupID)
+	}
+
+	viewer := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleAdmin}
+	promoteAt := time.Now().UTC().Add(-1 * time.Hour)
+	input := academic.BulkPromoteInput{
+		SourceGroupIDs: sourceIDs,
+		TierOverrides: map[string]*string{
+			"semester": strPtr("S9"),
+		},
+		EffectiveAt:             promoteAt,
+		ConfirmAutoCreateGroups: true,
+	}
+
+	prevStart := time.Now()
+	prev, err := svc.PreviewBulkPromote(ctx, viewer, input)
+	prevDur := time.Since(prevStart)
+	if err != nil {
+		t.Fatalf("PreviewBulkPromote: %v", err)
+	}
+	if len(prev.Cohorts) != 45 || prev.Totals.Eligible != 3200 {
+		t.Fatalf("unexpected preview counts: cohorts=%d eligible=%d", len(prev.Cohorts), prev.Totals.Eligible)
+	}
+	prevBytes, err := json.Marshal(prev)
+	if err != nil {
+		t.Fatalf("marshal preview: %v", err)
+	}
+	t.Logf("rollover_45 PreviewBulkPromote: duration=%s payload=%d bytes", prevDur, len(prevBytes))
+	if prevDur > 200*time.Millisecond {
+		t.Fatalf("PreviewBulkPromote exceeded 200ms target: %s", prevDur)
+	}
+	if len(prevBytes) > 100*1024 {
+		t.Fatalf("PreviewBulkPromote payload exceeded 100 KiB target: %d bytes", len(prevBytes))
+	}
+
+	execStart := time.Now()
+	execRes, err := svc.BulkPromoteCohorts(ctx, viewer, input)
+	execDur := time.Since(execStart)
+	if err != nil {
+		t.Fatalf("BulkPromoteCohorts: %v", err)
+	}
+	t.Logf("rollover_45 BulkPromoteCohorts: duration=%s promoted=%d failed=%d created_groups=%d",
+		execDur, execRes.PromotedCount, execRes.FailedCount, len(execRes.CreatedGroups))
+	if execRes.PromotedCount != 3200 || execRes.FailedCount != 0 {
+		t.Fatalf("unexpected BulkPromoteCohorts counts: %+v", execRes)
+	}
+	if execDur > 2000*time.Millisecond {
+		t.Fatalf("BulkPromoteCohorts exceeded 2,000ms target: %s", execDur)
+	}
+
+	var dupCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*)::int FROM (
+			SELECT student_id
+			FROM academic_group_memberships
+			WHERE ended_at IS NULL
+			GROUP BY student_id
+			HAVING COUNT(*) > 1
+		) dups
+	`).Scan(&dupCount); err != nil {
+		t.Fatalf("check duplicate active memberships: %v", err)
+	}
+	if dupCount != 0 {
+		t.Fatalf("expected 0 duplicate active memberships, got %d", dupCount)
+	}
+}

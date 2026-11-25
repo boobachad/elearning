@@ -414,6 +414,108 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/academic-groups/bulk-promote/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview bulk cohort promotion with target resolution and ineligible students */
+    post: operations["previewBulkPromoteCohorts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/bulk-promote": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Execute bulk cohort promotion across selected academic groups */
+    post: operations["bulkPromoteCohorts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/bulk-conclude/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview bulk cohort conclusion across selected academic groups */
+    post: operations["previewBulkConcludeCohorts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/bulk-conclude": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Execute bulk cohort conclusion across selected academic groups */
+    post: operations["bulkConcludeCohorts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/bulk-map-subjects": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Map multiple subjects onto multiple academic groups idempotently */
+    post: operations["bulkMapSubjectsToGroups"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/roster-export.csv": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for selected academic groups */
+    post: operations["exportCombinedRostersCsv"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/academic-groups/bulk-assign-instructors": {
     parameters: {
       query?: never;
@@ -508,6 +610,23 @@ export interface paths {
     };
     /** Get academic group detail by canonical slug or anchor_id */
     get: operations["getAcademicGroupBySlug"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/{slug}/roster.csv": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group */
+    get: operations["exportAcademicGroupRosterCsv"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1859,6 +1978,117 @@ export interface components {
       items: components["schemas"]["AuditLogEntry"][];
       total: number;
     };
+    BulkPromoteTierValueMap: {
+      tier_key: string;
+      mapping: {
+        [key: string]: string;
+      };
+    };
+    BulkPromoteCohortsRequest: {
+      source_group_ids: string[];
+      tier_overrides?: components["schemas"]["TierValueMap"];
+      tier_value_map?: components["schemas"]["BulkPromoteTierValueMap"];
+      /** Format: date-time */
+      effective_at: string;
+      /** Format: date */
+      target_effective_from?: string;
+      /** Format: date */
+      target_effective_to?: string | null;
+      excluded_student_ids?: string[];
+      close_source_groups?: boolean;
+      /** Format: date */
+      source_close_date?: string | null;
+      confirm_auto_create_groups?: boolean;
+    };
+    /** @enum {string} */
+    BulkPromoteTargetStatus: "EXISTING" | "WILL_CREATE" | "INVALID";
+    BulkPromoteCohortPreview: {
+      source_group: components["schemas"]["AcademicGroup"];
+      target_canonical_key: string;
+      target_label: string;
+      target_status: components["schemas"]["BulkPromoteTargetStatus"];
+      active_student_count: number;
+      eligible_count: number;
+      excluded_count: number;
+      error_code?: string | null;
+    };
+    BulkIneligibleStudent: {
+      /** Format: uuid */
+      student_id: string;
+      name: string;
+      enrollment_number: string;
+      /** Format: uuid */
+      source_group_id: string;
+      error_code: string;
+      error_message: string;
+    };
+    BulkOperationPreviewTotals: {
+      cohorts: number;
+      eligible: number;
+      excluded: number;
+      ineligible: number;
+    };
+    BulkPromotePreviewResponse: {
+      cohorts: components["schemas"]["BulkPromoteCohortPreview"][];
+      auto_create_groups: components["schemas"]["AutoCreateGroupPreview"][];
+      ineligible_students: components["schemas"]["BulkIneligibleStudent"][];
+      totals: components["schemas"]["BulkOperationPreviewTotals"];
+    };
+    BulkPlacementFailure: {
+      /** Format: uuid */
+      student_id: string;
+      enrollment_number: string;
+      error_code: string;
+      error_message: string;
+    };
+    BulkPromoteResponse: {
+      promoted_count: number;
+      excluded_count: number;
+      failed_count: number;
+      closed_source_count: number;
+      created_groups: components["schemas"]["AcademicGroup"][];
+      target_groups: components["schemas"]["AcademicGroup"][];
+      failures: components["schemas"]["BulkPlacementFailure"][];
+    };
+    BulkConcludeCohortsRequest: {
+      source_group_ids: string[];
+      /** Format: date-time */
+      effective_at: string;
+      excluded_student_ids?: string[];
+      close_source_groups?: boolean;
+      /** Format: date */
+      source_close_date?: string | null;
+    };
+    BulkConcludeCohortPreview: {
+      source_group: components["schemas"]["AcademicGroup"];
+      active_student_count: number;
+      eligible_count: number;
+      excluded_count: number;
+      error_code?: string | null;
+    };
+    BulkConcludePreviewResponse: {
+      cohorts: components["schemas"]["BulkConcludeCohortPreview"][];
+      ineligible_students: components["schemas"]["BulkIneligibleStudent"][];
+      totals: components["schemas"]["BulkOperationPreviewTotals"];
+    };
+    BulkConcludeResponse: {
+      concluded_count: number;
+      excluded_count: number;
+      failed_count: number;
+      closed_source_count: number;
+      failures: components["schemas"]["BulkPlacementFailure"][];
+    };
+    BulkMapSubjectsRequest: {
+      subject_ids: string[];
+      academic_group_ids: string[];
+    };
+    BulkMapSubjectsResponse: {
+      newly_mapped_count: number;
+      total_pairs: number;
+    };
+    RosterExportRequest: {
+      academic_group_ids: string[];
+    };
   };
   responses: never;
   parameters: never;
@@ -3051,6 +3281,376 @@ export interface operations {
       };
     };
   };
+  previewBulkPromoteCohorts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BulkPromoteCohortsRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk promote preview summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BulkPromotePreviewResponse"];
+        };
+      };
+      /** @description Invalid request or tier mapping */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more source academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  bulkPromoteCohorts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BulkPromoteCohortsRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk promote execution summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BulkPromoteResponse"];
+        };
+      };
+      /** @description Invalid request, mapping, or date range */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more source academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Confirmation required for auto-create groups or target conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  previewBulkConcludeCohorts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BulkConcludeCohortsRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk conclude preview summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BulkConcludePreviewResponse"];
+        };
+      };
+      /** @description Invalid request or date range */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more source academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  bulkConcludeCohorts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BulkConcludeCohortsRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk conclude execution summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BulkConcludeResponse"];
+        };
+      };
+      /** @description Invalid request or date range */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more source academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  bulkMapSubjectsToGroups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BulkMapSubjectsRequest"];
+      };
+    };
+    responses: {
+      /** @description Bulk subject mapping summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BulkMapSubjectsResponse"];
+        };
+      };
+      /** @description Empty subjects or academic groups */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more subjects or academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  exportCombinedRostersCsv: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RosterExportRequest"];
+      };
+    };
+    responses: {
+      /** @description BOM-prefixed PROGRESSION-ready CSV roster */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "text/csv": string;
+        };
+      };
+      /** @description Empty academic group selection */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description One or more academic groups not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   bulkAssignAcademicInstructors: {
     parameters: {
       query?: never;
@@ -3417,6 +4017,56 @@ export interface operations {
         };
       };
       /** @description Insufficient role visibility or missing allocation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  exportAcademicGroupRosterCsv: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description BOM-prefixed PROGRESSION-ready CSV roster */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "text/csv": string;
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
       403: {
         headers: {
           [name: string]: unknown;

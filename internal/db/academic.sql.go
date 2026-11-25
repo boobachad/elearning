@@ -27,6 +27,40 @@ func (q *Queries) AddSpecialGroupMember(ctx context.Context, arg AddSpecialGroup
 	return err
 }
 
+const bulkMapSubjectsToAcademicGroups = `-- name: BulkMapSubjectsToAcademicGroups :many
+INSERT INTO subject_academic_groups (subject_id, academic_group_id)
+SELECT s.id, g.id
+FROM unnest($1::uuid[]) AS s(id)
+CROSS JOIN unnest($2::uuid[]) AS g(id)
+ON CONFLICT (subject_id, academic_group_id) DO NOTHING
+RETURNING subject_id
+`
+
+type BulkMapSubjectsToAcademicGroupsParams struct {
+	SubjectIds       []pgtype.UUID `json:"subject_ids"`
+	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
+}
+
+func (q *Queries) BulkMapSubjectsToAcademicGroups(ctx context.Context, arg BulkMapSubjectsToAcademicGroupsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, bulkMapSubjectsToAcademicGroups, arg.SubjectIds, arg.AcademicGroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var subject_id pgtype.UUID
+		if err := rows.Scan(&subject_id); err != nil {
+			return nil, err
+		}
+		items = append(items, subject_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearAcademicHierarchyLevels = `-- name: ClearAcademicHierarchyLevels :exec
 DELETE FROM academic_hierarchy_levels
 `
@@ -34,6 +68,26 @@ DELETE FROM academic_hierarchy_levels
 func (q *Queries) ClearAcademicHierarchyLevels(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, clearAcademicHierarchyLevels)
 	return err
+}
+
+const closeAcademicGroupsEffectiveToBatch = `-- name: CloseAcademicGroupsEffectiveToBatch :execrows
+UPDATE academic_groups
+SET effective_to = $1::date,
+    updated_at = now()
+WHERE id = ANY($2::uuid[])
+`
+
+type CloseAcademicGroupsEffectiveToBatchParams struct {
+	EffectiveTo pgtype.Date   `json:"effective_to"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) CloseAcademicGroupsEffectiveToBatch(ctx context.Context, arg CloseAcademicGroupsEffectiveToBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeAcademicGroupsEffectiveToBatch, arg.EffectiveTo, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const closeSpecialGroup = `-- name: CloseSpecialGroup :one
@@ -116,6 +170,40 @@ func (q *Queries) CloseStudentMembership(ctx context.Context, arg CloseStudentMe
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const closeStudentMembershipsBatch = `-- name: CloseStudentMembershipsBatch :many
+UPDATE academic_group_memberships agm
+SET ended_at = $1::timestamptz
+FROM unnest($2::uuid[]) AS u(id)
+WHERE agm.id = u.id
+  AND agm.ended_at IS NULL
+RETURNING agm.id
+`
+
+type CloseStudentMembershipsBatchParams struct {
+	EndedAt pgtype.Timestamptz `json:"ended_at"`
+	Ids     []pgtype.UUID      `json:"ids"`
+}
+
+func (q *Queries) CloseStudentMembershipsBatch(ctx context.Context, arg CloseStudentMembershipsBatchParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, closeStudentMembershipsBatch, arg.EndedAt, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const correctStudentMembershipGroup = `-- name: CorrectStudentMembershipGroup :one
@@ -474,6 +562,24 @@ func (q *Queries) CreateStudentMembership(ctx context.Context, arg CreateStudent
 	return i, err
 }
 
+const createStudentMembershipsBatch = `-- name: CreateStudentMembershipsBatch :exec
+INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+SELECT a.id, b.id, $1::timestamptz, NULL
+FROM unnest($2::uuid[]) WITH ORDINALITY AS a(id, ord)
+JOIN unnest($3::uuid[]) WITH ORDINALITY AS b(id, ord) USING (ord)
+`
+
+type CreateStudentMembershipsBatchParams struct {
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	AcademicGroupIds []pgtype.UUID      `json:"academic_group_ids"`
+	StudentIds       []pgtype.UUID      `json:"student_ids"`
+}
+
+func (q *Queries) CreateStudentMembershipsBatch(ctx context.Context, arg CreateStudentMembershipsBatchParams) error {
+	_, err := q.db.Exec(ctx, createStudentMembershipsBatch, arg.StartedAt, arg.AcademicGroupIds, arg.StudentIds)
+	return err
+}
+
 const createSubject = `-- name: CreateSubject :one
 INSERT INTO subjects (subject_code, name)
 VALUES ($1, $2)
@@ -697,6 +803,70 @@ func (q *Queries) GetAcademicGroupRoster(ctx context.Context, academicGroupID pg
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getAcademicGroupsByCanonicalKeys = `-- name: GetAcademicGroupsByCanonicalKeys :many
+SELECT
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM academic_groups
+WHERE canonical_key = ANY($1::text[])
+`
+
+type GetAcademicGroupsByCanonicalKeysRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	CanonicalKey   string             `json:"canonical_key"`
+	Tiers          []byte             `json:"tiers"`
+	TiersLower     []byte             `json:"tiers_lower"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupsByCanonicalKeys(ctx context.Context, canonicalKeys []string) ([]GetAcademicGroupsByCanonicalKeysRow, error) {
+	rows, err := q.db.Query(ctx, getAcademicGroupsByCanonicalKeys, canonicalKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetAcademicGroupsByCanonicalKeysRow{}
+	for rows.Next() {
+		var i GetAcademicGroupsByCanonicalKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.CanonicalKey,
+			&i.Tiers,
+			&i.TiersLower,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1349,6 +1519,134 @@ func (q *Queries) ListAcademicHierarchyLevels(ctx context.Context) ([]ListAcadem
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveMembershipsByGroupIDs = `-- name: ListActiveMembershipsByGroupIDs :many
+SELECT
+    agm.id AS membership_id,
+    agm.academic_group_id,
+    agm.student_id,
+    agm.started_at,
+    p.name AS student_name,
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+FROM academic_group_memberships agm
+JOIN persons p ON p.id = agm.student_id
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+WHERE agm.academic_group_id = ANY($1::uuid[])
+  AND agm.ended_at IS NULL
+ORDER BY agm.academic_group_id, agm.started_at ASC, lower(p.name) ASC
+`
+
+type ListActiveMembershipsByGroupIDsRow struct {
+	MembershipID     pgtype.UUID        `json:"membership_id"`
+	AcademicGroupID  pgtype.UUID        `json:"academic_group_id"`
+	StudentID        pgtype.UUID        `json:"student_id"`
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	StudentName      string             `json:"student_name"`
+	EnrollmentNumber string             `json:"enrollment_number"`
+}
+
+func (q *Queries) ListActiveMembershipsByGroupIDs(ctx context.Context, groupIds []pgtype.UUID) ([]ListActiveMembershipsByGroupIDsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveMembershipsByGroupIDs, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveMembershipsByGroupIDsRow{}
+	for rows.Next() {
+		var i ListActiveMembershipsByGroupIDsRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.AcademicGroupID,
+			&i.StudentID,
+			&i.StartedAt,
+			&i.StudentName,
+			&i.EnrollmentNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveRosterExportRowsByGroupIDs = `-- name: ListActiveRosterExportRowsByGroupIDs :many
+SELECT
+    ag.id AS academic_group_id,
+    ag.tiers,
+    p.email,
+    p.name,
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+FROM academic_group_memberships agm
+JOIN academic_groups ag ON ag.id = agm.academic_group_id
+JOIN persons p ON p.id = agm.student_id
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+WHERE agm.academic_group_id = ANY($1::uuid[])
+  AND agm.ended_at IS NULL
+ORDER BY ag.search_text ASC, lower(p.name) ASC
+`
+
+type ListActiveRosterExportRowsByGroupIDsRow struct {
+	AcademicGroupID  pgtype.UUID `json:"academic_group_id"`
+	Tiers            []byte      `json:"tiers"`
+	Email            string      `json:"email"`
+	Name             string      `json:"name"`
+	EnrollmentNumber string      `json:"enrollment_number"`
+}
+
+func (q *Queries) ListActiveRosterExportRowsByGroupIDs(ctx context.Context, groupIds []pgtype.UUID) ([]ListActiveRosterExportRowsByGroupIDsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveRosterExportRowsByGroupIDs, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveRosterExportRowsByGroupIDsRow{}
+	for rows.Next() {
+		var i ListActiveRosterExportRowsByGroupIDsRow
+		if err := rows.Scan(
+			&i.AcademicGroupID,
+			&i.Tiers,
+			&i.Email,
+			&i.Name,
+			&i.EnrollmentNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExistingSubjectIDs = `-- name: ListExistingSubjectIDs :many
+SELECT id
+FROM subjects
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListExistingSubjectIDs(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listExistingSubjectIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

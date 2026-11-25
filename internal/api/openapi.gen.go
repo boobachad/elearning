@@ -95,6 +95,27 @@ func (e AuditOutcomeFilter) Valid() bool {
 	}
 }
 
+// Defines values for BulkPromoteTargetStatus.
+const (
+	BulkPromoteTargetStatusEXISTING   BulkPromoteTargetStatus = "EXISTING"
+	BulkPromoteTargetStatusINVALID    BulkPromoteTargetStatus = "INVALID"
+	BulkPromoteTargetStatusWILLCREATE BulkPromoteTargetStatus = "WILL_CREATE"
+)
+
+// Valid indicates whether the value is a known member of the BulkPromoteTargetStatus enum.
+func (e BulkPromoteTargetStatus) Valid() bool {
+	switch e {
+	case BulkPromoteTargetStatusEXISTING:
+		return true
+	case BulkPromoteTargetStatusINVALID:
+		return true
+	case BulkPromoteTargetStatusWILLCREATE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CsvOperation.
 const (
 	ACADEMICGROUPCREATE      CsvOperation = "ACADEMIC_GROUP_CREATE"
@@ -229,16 +250,16 @@ func (e ImportExecuteRowStatus) Valid() bool {
 
 // Defines values for ImportPreflightRowStatus.
 const (
-	INVALID ImportPreflightRowStatus = "INVALID"
-	VALID   ImportPreflightRowStatus = "VALID"
+	ImportPreflightRowStatusINVALID ImportPreflightRowStatus = "INVALID"
+	ImportPreflightRowStatusVALID   ImportPreflightRowStatus = "VALID"
 )
 
 // Valid indicates whether the value is a known member of the ImportPreflightRowStatus enum.
 func (e ImportPreflightRowStatus) Valid() bool {
 	switch e {
-	case INVALID:
+	case ImportPreflightRowStatusINVALID:
 		return true
-	case VALID:
+	case ImportPreflightRowStatusVALID:
 		return true
 	default:
 		return false
@@ -575,6 +596,132 @@ type BulkCloseAcademicGroupsRequest struct {
 type BulkCloseAcademicGroupsResponse struct {
 	SkippedIds   []openapi_types.UUID `json:"skipped_ids"`
 	UpdatedCount int                  `json:"updated_count"`
+}
+
+// BulkConcludeCohortPreview defines model for BulkConcludeCohortPreview.
+type BulkConcludeCohortPreview struct {
+	ActiveStudentCount int           `json:"active_student_count"`
+	EligibleCount      int           `json:"eligible_count"`
+	ErrorCode          *string       `json:"error_code"`
+	ExcludedCount      int           `json:"excluded_count"`
+	SourceGroup        AcademicGroup `json:"source_group"`
+}
+
+// BulkConcludeCohortsRequest defines model for BulkConcludeCohortsRequest.
+type BulkConcludeCohortsRequest struct {
+	CloseSourceGroups  *bool                 `json:"close_source_groups,omitempty"`
+	EffectiveAt        time.Time             `json:"effective_at"`
+	ExcludedStudentIds *[]openapi_types.UUID `json:"excluded_student_ids,omitempty"`
+	SourceCloseDate    *openapi_types.Date   `json:"source_close_date"`
+	SourceGroupIds     []openapi_types.UUID  `json:"source_group_ids"`
+}
+
+// BulkConcludePreviewResponse defines model for BulkConcludePreviewResponse.
+type BulkConcludePreviewResponse struct {
+	Cohorts            []BulkConcludeCohortPreview `json:"cohorts"`
+	IneligibleStudents []BulkIneligibleStudent     `json:"ineligible_students"`
+	Totals             BulkOperationPreviewTotals  `json:"totals"`
+}
+
+// BulkConcludeResponse defines model for BulkConcludeResponse.
+type BulkConcludeResponse struct {
+	ClosedSourceCount int                    `json:"closed_source_count"`
+	ConcludedCount    int                    `json:"concluded_count"`
+	ExcludedCount     int                    `json:"excluded_count"`
+	FailedCount       int                    `json:"failed_count"`
+	Failures          []BulkPlacementFailure `json:"failures"`
+}
+
+// BulkIneligibleStudent defines model for BulkIneligibleStudent.
+type BulkIneligibleStudent struct {
+	EnrollmentNumber string             `json:"enrollment_number"`
+	ErrorCode        string             `json:"error_code"`
+	ErrorMessage     string             `json:"error_message"`
+	Name             string             `json:"name"`
+	SourceGroupId    openapi_types.UUID `json:"source_group_id"`
+	StudentId        openapi_types.UUID `json:"student_id"`
+}
+
+// BulkMapSubjectsRequest defines model for BulkMapSubjectsRequest.
+type BulkMapSubjectsRequest struct {
+	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
+	SubjectIds       []openapi_types.UUID `json:"subject_ids"`
+}
+
+// BulkMapSubjectsResponse defines model for BulkMapSubjectsResponse.
+type BulkMapSubjectsResponse struct {
+	NewlyMappedCount int `json:"newly_mapped_count"`
+	TotalPairs       int `json:"total_pairs"`
+}
+
+// BulkOperationPreviewTotals defines model for BulkOperationPreviewTotals.
+type BulkOperationPreviewTotals struct {
+	Cohorts    int `json:"cohorts"`
+	Eligible   int `json:"eligible"`
+	Excluded   int `json:"excluded"`
+	Ineligible int `json:"ineligible"`
+}
+
+// BulkPlacementFailure defines model for BulkPlacementFailure.
+type BulkPlacementFailure struct {
+	EnrollmentNumber string             `json:"enrollment_number"`
+	ErrorCode        string             `json:"error_code"`
+	ErrorMessage     string             `json:"error_message"`
+	StudentId        openapi_types.UUID `json:"student_id"`
+}
+
+// BulkPromoteCohortPreview defines model for BulkPromoteCohortPreview.
+type BulkPromoteCohortPreview struct {
+	ActiveStudentCount int                     `json:"active_student_count"`
+	EligibleCount      int                     `json:"eligible_count"`
+	ErrorCode          *string                 `json:"error_code"`
+	ExcludedCount      int                     `json:"excluded_count"`
+	SourceGroup        AcademicGroup           `json:"source_group"`
+	TargetCanonicalKey string                  `json:"target_canonical_key"`
+	TargetLabel        string                  `json:"target_label"`
+	TargetStatus       BulkPromoteTargetStatus `json:"target_status"`
+}
+
+// BulkPromoteCohortsRequest defines model for BulkPromoteCohortsRequest.
+type BulkPromoteCohortsRequest struct {
+	CloseSourceGroups       *bool                    `json:"close_source_groups,omitempty"`
+	ConfirmAutoCreateGroups *bool                    `json:"confirm_auto_create_groups,omitempty"`
+	EffectiveAt             time.Time                `json:"effective_at"`
+	ExcludedStudentIds      *[]openapi_types.UUID    `json:"excluded_student_ids,omitempty"`
+	SourceCloseDate         *openapi_types.Date      `json:"source_close_date"`
+	SourceGroupIds          []openapi_types.UUID     `json:"source_group_ids"`
+	TargetEffectiveFrom     *openapi_types.Date      `json:"target_effective_from,omitempty"`
+	TargetEffectiveTo       *openapi_types.Date      `json:"target_effective_to"`
+	TierOverrides           *TierValueMap            `json:"tier_overrides,omitempty"`
+	TierValueMap            *BulkPromoteTierValueMap `json:"tier_value_map,omitempty"`
+}
+
+// BulkPromotePreviewResponse defines model for BulkPromotePreviewResponse.
+type BulkPromotePreviewResponse struct {
+	AutoCreateGroups   []AutoCreateGroupPreview   `json:"auto_create_groups"`
+	Cohorts            []BulkPromoteCohortPreview `json:"cohorts"`
+	IneligibleStudents []BulkIneligibleStudent    `json:"ineligible_students"`
+	Totals             BulkOperationPreviewTotals `json:"totals"`
+}
+
+// BulkPromoteResponse defines model for BulkPromoteResponse.
+type BulkPromoteResponse struct {
+	ClosedSourceCount int                    `json:"closed_source_count"`
+	CreatedGroups     []AcademicGroup        `json:"created_groups"`
+	ExcludedCount     int                    `json:"excluded_count"`
+	FailedCount       int                    `json:"failed_count"`
+	Failures          []BulkPlacementFailure `json:"failures"`
+	PromotedCount     int                    `json:"promoted_count"`
+	TargetGroups      []AcademicGroup        `json:"target_groups"`
+}
+
+// BulkPromoteTargetStatus defines model for BulkPromoteTargetStatus.
+type BulkPromoteTargetStatus string
+
+// BulkPromoteTierValueMap defines model for BulkPromoteTierValueMap.
+type BulkPromoteTierValueMap struct {
+	Mapping map[string]string `json:"mapping"`
+	TierKey string            `json:"tier_key"`
 }
 
 // CloseSpecialGroupRequest defines model for CloseSpecialGroupRequest.
@@ -954,6 +1101,11 @@ type ResolveAcademicGroupsResponse struct {
 // Role defines model for Role.
 type Role string
 
+// RosterExportRequest defines model for RosterExportRequest.
+type RosterExportRequest struct {
+	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
+}
+
 // RosterMember defines model for RosterMember.
 type RosterMember struct {
 	Email            openapi_types.Email `json:"email"`
@@ -1287,6 +1439,21 @@ type BulkAssignAcademicInstructorsJSONRequestBody = BulkAssignInstructorsRequest
 // BulkCloseAcademicGroupsJSONRequestBody defines body for BulkCloseAcademicGroups for application/json ContentType.
 type BulkCloseAcademicGroupsJSONRequestBody = BulkCloseAcademicGroupsRequest
 
+// BulkConcludeCohortsJSONRequestBody defines body for BulkConcludeCohorts for application/json ContentType.
+type BulkConcludeCohortsJSONRequestBody = BulkConcludeCohortsRequest
+
+// PreviewBulkConcludeCohortsJSONRequestBody defines body for PreviewBulkConcludeCohorts for application/json ContentType.
+type PreviewBulkConcludeCohortsJSONRequestBody = BulkConcludeCohortsRequest
+
+// BulkMapSubjectsToGroupsJSONRequestBody defines body for BulkMapSubjectsToGroups for application/json ContentType.
+type BulkMapSubjectsToGroupsJSONRequestBody = BulkMapSubjectsRequest
+
+// BulkPromoteCohortsJSONRequestBody defines body for BulkPromoteCohorts for application/json ContentType.
+type BulkPromoteCohortsJSONRequestBody = BulkPromoteCohortsRequest
+
+// PreviewBulkPromoteCohortsJSONRequestBody defines body for PreviewBulkPromoteCohorts for application/json ContentType.
+type PreviewBulkPromoteCohortsJSONRequestBody = BulkPromoteCohortsRequest
+
 // CreateInitialPlacementJSONRequestBody defines body for CreateInitialPlacement for application/json ContentType.
 type CreateInitialPlacementJSONRequestBody = CreateInitialPlacementRequest
 
@@ -1301,6 +1468,9 @@ type TransitionPlacementJSONRequestBody = PlacementTransitionRequest
 
 // ResolveAcademicGroupsJSONRequestBody defines body for ResolveAcademicGroups for application/json ContentType.
 type ResolveAcademicGroupsJSONRequestBody = ResolveAcademicGroupsRequest
+
+// ExportCombinedRostersCsvJSONRequestBody defines body for ExportCombinedRostersCsv for application/json ContentType.
+type ExportCombinedRostersCsvJSONRequestBody = RosterExportRequest
 
 // AddAcademicGroupRosterMemberJSONRequestBody defines body for AddAcademicGroupRosterMember for application/json ContentType.
 type AddAcademicGroupRosterMemberJSONRequestBody = AddRosterMemberRequest
@@ -1406,6 +1576,21 @@ type ServerInterface interface {
 	// BulkCloseAcademicGroups Close multiple OPEN academic groups by setting effective_to
 	// (POST /api/v1/academic-groups/bulk-close)
 	BulkCloseAcademicGroups(w http.ResponseWriter, r *http.Request)
+	// BulkConcludeCohorts Execute bulk cohort conclusion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-conclude)
+	BulkConcludeCohorts(w http.ResponseWriter, r *http.Request)
+	// PreviewBulkConcludeCohorts Preview bulk cohort conclusion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-conclude/preview)
+	PreviewBulkConcludeCohorts(w http.ResponseWriter, r *http.Request)
+	// BulkMapSubjectsToGroups Map multiple subjects onto multiple academic groups idempotently
+	// (POST /api/v1/academic-groups/bulk-map-subjects)
+	BulkMapSubjectsToGroups(w http.ResponseWriter, r *http.Request)
+	// BulkPromoteCohorts Execute bulk cohort promotion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-promote)
+	BulkPromoteCohorts(w http.ResponseWriter, r *http.Request)
+	// PreviewBulkPromoteCohorts Preview bulk cohort promotion with target resolution and ineligible students
+	// (POST /api/v1/academic-groups/bulk-promote/preview)
+	PreviewBulkPromoteCohorts(w http.ResponseWriter, r *http.Request)
 	// CreateInitialPlacement Place an active student into an OPEN academic group
 	// (POST /api/v1/academic-groups/placements)
 	CreateInitialPlacement(w http.ResponseWriter, r *http.Request)
@@ -1421,6 +1606,9 @@ type ServerInterface interface {
 	// ResolveAcademicGroups Resolve academic group IDs into visible academic groups and missing/hidden IDs
 	// (POST /api/v1/academic-groups/resolve)
 	ResolveAcademicGroups(w http.ResponseWriter, r *http.Request)
+	// ExportCombinedRostersCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for selected academic groups
+	// (POST /api/v1/academic-groups/roster-export.csv)
+	ExportCombinedRostersCsv(w http.ResponseWriter, r *http.Request)
 	// GetAcademicGroupTierOptions Get live distinct tier options filtered by other active tier selections
 	// (GET /api/v1/academic-groups/tier-options)
 	GetAcademicGroupTierOptions(w http.ResponseWriter, r *http.Request, params GetAcademicGroupTierOptionsParams)
@@ -1436,6 +1624,9 @@ type ServerInterface interface {
 	// AddAcademicGroupRosterMember Place an active student into this OPEN academic group
 	// (POST /api/v1/academic-groups/{slug}/roster)
 	AddAcademicGroupRosterMember(w http.ResponseWriter, r *http.Request, slug string)
+	// ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
+	// (GET /api/v1/academic-groups/{slug}/roster.csv)
+	ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request, slug string)
 	// GetAcademicHierarchy Get university academic hierarchy levels and structural lock status
 	// (GET /api/v1/academic-hierarchy)
 	GetAcademicHierarchy(w http.ResponseWriter, r *http.Request)
@@ -1645,6 +1836,36 @@ func (_ Unimplemented) BulkCloseAcademicGroups(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// BulkConcludeCohorts Execute bulk cohort conclusion across selected academic groups
+// (POST /api/v1/academic-groups/bulk-conclude)
+func (_ Unimplemented) BulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewBulkConcludeCohorts Preview bulk cohort conclusion across selected academic groups
+// (POST /api/v1/academic-groups/bulk-conclude/preview)
+func (_ Unimplemented) PreviewBulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BulkMapSubjectsToGroups Map multiple subjects onto multiple academic groups idempotently
+// (POST /api/v1/academic-groups/bulk-map-subjects)
+func (_ Unimplemented) BulkMapSubjectsToGroups(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BulkPromoteCohorts Execute bulk cohort promotion across selected academic groups
+// (POST /api/v1/academic-groups/bulk-promote)
+func (_ Unimplemented) BulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewBulkPromoteCohorts Preview bulk cohort promotion with target resolution and ineligible students
+// (POST /api/v1/academic-groups/bulk-promote/preview)
+func (_ Unimplemented) PreviewBulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // CreateInitialPlacement Place an active student into an OPEN academic group
 // (POST /api/v1/academic-groups/placements)
 func (_ Unimplemented) CreateInitialPlacement(w http.ResponseWriter, r *http.Request) {
@@ -1675,6 +1896,12 @@ func (_ Unimplemented) ResolveAcademicGroups(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ExportCombinedRostersCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for selected academic groups
+// (POST /api/v1/academic-groups/roster-export.csv)
+func (_ Unimplemented) ExportCombinedRostersCsv(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAcademicGroupTierOptions Get live distinct tier options filtered by other active tier selections
 // (GET /api/v1/academic-groups/tier-options)
 func (_ Unimplemented) GetAcademicGroupTierOptions(w http.ResponseWriter, r *http.Request, params GetAcademicGroupTierOptionsParams) {
@@ -1702,6 +1929,12 @@ func (_ Unimplemented) GetAcademicGroupRoster(w http.ResponseWriter, r *http.Req
 // AddAcademicGroupRosterMember Place an active student into this OPEN academic group
 // (POST /api/v1/academic-groups/{slug}/roster)
 func (_ Unimplemented) AddAcademicGroupRosterMember(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
+// (GET /api/v1/academic-groups/{slug}/roster.csv)
+func (_ Unimplemented) ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request, slug string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2203,6 +2436,76 @@ func (siw *ServerInterfaceWrapper) BulkCloseAcademicGroups(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// BulkConcludeCohorts operation middleware
+func (siw *ServerInterfaceWrapper) BulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkConcludeCohorts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewBulkConcludeCohorts operation middleware
+func (siw *ServerInterfaceWrapper) PreviewBulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewBulkConcludeCohorts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BulkMapSubjectsToGroups operation middleware
+func (siw *ServerInterfaceWrapper) BulkMapSubjectsToGroups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkMapSubjectsToGroups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BulkPromoteCohorts operation middleware
+func (siw *ServerInterfaceWrapper) BulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkPromoteCohorts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewBulkPromoteCohorts operation middleware
+func (siw *ServerInterfaceWrapper) PreviewBulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewBulkPromoteCohorts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateInitialPlacement operation middleware
 func (siw *ServerInterfaceWrapper) CreateInitialPlacement(w http.ResponseWriter, r *http.Request) {
 
@@ -2264,6 +2567,20 @@ func (siw *ServerInterfaceWrapper) ResolveAcademicGroups(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ResolveAcademicGroups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportCombinedRostersCsv operation middleware
+func (siw *ServerInterfaceWrapper) ExportCombinedRostersCsv(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportCombinedRostersCsv(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2423,6 +2740,32 @@ func (siw *ServerInterfaceWrapper) AddAcademicGroupRosterMember(w http.ResponseW
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AddAcademicGroupRosterMember(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportAcademicGroupRosterCsv operation middleware
+func (siw *ServerInterfaceWrapper) ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportAcademicGroupRosterCsv(w, r, slug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4184,6 +4527,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-close", wrapper.BulkCloseAcademicGroups)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-promote/preview", wrapper.PreviewBulkPromoteCohorts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-promote", wrapper.BulkPromoteCohorts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-conclude/preview", wrapper.PreviewBulkConcludeCohorts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-conclude", wrapper.BulkConcludeCohorts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-map-subjects", wrapper.BulkMapSubjectsToGroups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/roster-export.csv", wrapper.ExportCombinedRostersCsv)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/academic-groups/bulk-assign-instructors", wrapper.BulkAssignAcademicInstructors)
 	})
 	r.Group(func(r chi.Router) {
@@ -4200,6 +4561,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}", wrapper.GetAcademicGroupBySlug)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}/roster.csv", wrapper.ExportAcademicGroupRosterCsv)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}/roster", wrapper.GetAcademicGroupRoster)
@@ -4676,6 +5040,410 @@ func (response BulkCloseAcademicGroups404JSONResponse) VisitBulkCloseAcademicGro
 	return err
 }
 
+type BulkConcludeCohortsRequestObject struct {
+	Body *BulkConcludeCohortsJSONRequestBody
+}
+
+type BulkConcludeCohortsResponseObject interface {
+	VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error
+}
+
+type BulkConcludeCohorts200JSONResponse BulkConcludeResponse
+
+func (response BulkConcludeCohorts200JSONResponse) VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkConcludeCohorts400JSONResponse ErrorResponse
+
+func (response BulkConcludeCohorts400JSONResponse) VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkConcludeCohorts401JSONResponse ErrorResponse
+
+func (response BulkConcludeCohorts401JSONResponse) VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkConcludeCohorts403JSONResponse ErrorResponse
+
+func (response BulkConcludeCohorts403JSONResponse) VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkConcludeCohorts404JSONResponse ErrorResponse
+
+func (response BulkConcludeCohorts404JSONResponse) VisitBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkConcludeCohortsRequestObject struct {
+	Body *PreviewBulkConcludeCohortsJSONRequestBody
+}
+
+type PreviewBulkConcludeCohortsResponseObject interface {
+	VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error
+}
+
+type PreviewBulkConcludeCohorts200JSONResponse BulkConcludePreviewResponse
+
+func (response PreviewBulkConcludeCohorts200JSONResponse) VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkConcludeCohorts400JSONResponse ErrorResponse
+
+func (response PreviewBulkConcludeCohorts400JSONResponse) VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkConcludeCohorts401JSONResponse ErrorResponse
+
+func (response PreviewBulkConcludeCohorts401JSONResponse) VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkConcludeCohorts403JSONResponse ErrorResponse
+
+func (response PreviewBulkConcludeCohorts403JSONResponse) VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkConcludeCohorts404JSONResponse ErrorResponse
+
+func (response PreviewBulkConcludeCohorts404JSONResponse) VisitPreviewBulkConcludeCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkMapSubjectsToGroupsRequestObject struct {
+	Body *BulkMapSubjectsToGroupsJSONRequestBody
+}
+
+type BulkMapSubjectsToGroupsResponseObject interface {
+	VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error
+}
+
+type BulkMapSubjectsToGroups200JSONResponse BulkMapSubjectsResponse
+
+func (response BulkMapSubjectsToGroups200JSONResponse) VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkMapSubjectsToGroups400JSONResponse ErrorResponse
+
+func (response BulkMapSubjectsToGroups400JSONResponse) VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkMapSubjectsToGroups401JSONResponse ErrorResponse
+
+func (response BulkMapSubjectsToGroups401JSONResponse) VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkMapSubjectsToGroups403JSONResponse ErrorResponse
+
+func (response BulkMapSubjectsToGroups403JSONResponse) VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkMapSubjectsToGroups404JSONResponse ErrorResponse
+
+func (response BulkMapSubjectsToGroups404JSONResponse) VisitBulkMapSubjectsToGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohortsRequestObject struct {
+	Body *BulkPromoteCohortsJSONRequestBody
+}
+
+type BulkPromoteCohortsResponseObject interface {
+	VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error
+}
+
+type BulkPromoteCohorts200JSONResponse BulkPromoteResponse
+
+func (response BulkPromoteCohorts200JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohorts400JSONResponse ErrorResponse
+
+func (response BulkPromoteCohorts400JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohorts401JSONResponse ErrorResponse
+
+func (response BulkPromoteCohorts401JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohorts403JSONResponse ErrorResponse
+
+func (response BulkPromoteCohorts403JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohorts404JSONResponse ErrorResponse
+
+func (response BulkPromoteCohorts404JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BulkPromoteCohorts409JSONResponse ErrorResponse
+
+func (response BulkPromoteCohorts409JSONResponse) VisitBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkPromoteCohortsRequestObject struct {
+	Body *PreviewBulkPromoteCohortsJSONRequestBody
+}
+
+type PreviewBulkPromoteCohortsResponseObject interface {
+	VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error
+}
+
+type PreviewBulkPromoteCohorts200JSONResponse BulkPromotePreviewResponse
+
+func (response PreviewBulkPromoteCohorts200JSONResponse) VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkPromoteCohorts400JSONResponse ErrorResponse
+
+func (response PreviewBulkPromoteCohorts400JSONResponse) VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkPromoteCohorts401JSONResponse ErrorResponse
+
+func (response PreviewBulkPromoteCohorts401JSONResponse) VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkPromoteCohorts403JSONResponse ErrorResponse
+
+func (response PreviewBulkPromoteCohorts403JSONResponse) VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBulkPromoteCohorts404JSONResponse ErrorResponse
+
+func (response PreviewBulkPromoteCohorts404JSONResponse) VisitPreviewBulkPromoteCohortsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateInitialPlacementRequestObject struct {
 	Body *CreateInitialPlacementJSONRequestBody
 }
@@ -5094,6 +5862,104 @@ func (response ResolveAcademicGroups401JSONResponse) VisitResolveAcademicGroupsR
 	return err
 }
 
+type ExportCombinedRostersCsvRequestObject struct {
+	Body *ExportCombinedRostersCsvJSONRequestBody
+}
+
+type ExportCombinedRostersCsvResponseObject interface {
+	VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error
+}
+
+type ExportCombinedRostersCsv200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type ExportCombinedRostersCsv200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       ExportCombinedRostersCsv200ResponseHeaders
+	ContentLength int64
+}
+
+func (response ExportCombinedRostersCsv200TextcsvResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ExportCombinedRostersCsv400JSONResponse ErrorResponse
+
+func (response ExportCombinedRostersCsv400JSONResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCombinedRostersCsv401JSONResponse ErrorResponse
+
+func (response ExportCombinedRostersCsv401JSONResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCombinedRostersCsv403JSONResponse ErrorResponse
+
+func (response ExportCombinedRostersCsv403JSONResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCombinedRostersCsv404JSONResponse ErrorResponse
+
+func (response ExportCombinedRostersCsv404JSONResponse) VisitExportCombinedRostersCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAcademicGroupTierOptionsRequestObject struct {
 	Params GetAcademicGroupTierOptionsParams
 }
@@ -5440,6 +6306,90 @@ func (response AddAcademicGroupRosterMember409JSONResponse) VisitAddAcademicGrou
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAcademicGroupRosterCsvRequestObject struct {
+	Slug string `json:"slug"`
+}
+
+type ExportAcademicGroupRosterCsvResponseObject interface {
+	VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error
+}
+
+type ExportAcademicGroupRosterCsv200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type ExportAcademicGroupRosterCsv200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       ExportAcademicGroupRosterCsv200ResponseHeaders
+	ContentLength int64
+}
+
+func (response ExportAcademicGroupRosterCsv200TextcsvResponse) VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ExportAcademicGroupRosterCsv401JSONResponse ErrorResponse
+
+func (response ExportAcademicGroupRosterCsv401JSONResponse) VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAcademicGroupRosterCsv403JSONResponse ErrorResponse
+
+func (response ExportAcademicGroupRosterCsv403JSONResponse) VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAcademicGroupRosterCsv404JSONResponse ErrorResponse
+
+func (response ExportAcademicGroupRosterCsv404JSONResponse) VisitExportAcademicGroupRosterCsvResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9487,6 +10437,21 @@ type StrictServerInterface interface {
 	// BulkCloseAcademicGroups Close multiple OPEN academic groups by setting effective_to
 	// (POST /api/v1/academic-groups/bulk-close)
 	BulkCloseAcademicGroups(ctx context.Context, request BulkCloseAcademicGroupsRequestObject) (BulkCloseAcademicGroupsResponseObject, error)
+	// BulkConcludeCohorts Execute bulk cohort conclusion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-conclude)
+	BulkConcludeCohorts(ctx context.Context, request BulkConcludeCohortsRequestObject) (BulkConcludeCohortsResponseObject, error)
+	// PreviewBulkConcludeCohorts Preview bulk cohort conclusion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-conclude/preview)
+	PreviewBulkConcludeCohorts(ctx context.Context, request PreviewBulkConcludeCohortsRequestObject) (PreviewBulkConcludeCohortsResponseObject, error)
+	// BulkMapSubjectsToGroups Map multiple subjects onto multiple academic groups idempotently
+	// (POST /api/v1/academic-groups/bulk-map-subjects)
+	BulkMapSubjectsToGroups(ctx context.Context, request BulkMapSubjectsToGroupsRequestObject) (BulkMapSubjectsToGroupsResponseObject, error)
+	// BulkPromoteCohorts Execute bulk cohort promotion across selected academic groups
+	// (POST /api/v1/academic-groups/bulk-promote)
+	BulkPromoteCohorts(ctx context.Context, request BulkPromoteCohortsRequestObject) (BulkPromoteCohortsResponseObject, error)
+	// PreviewBulkPromoteCohorts Preview bulk cohort promotion with target resolution and ineligible students
+	// (POST /api/v1/academic-groups/bulk-promote/preview)
+	PreviewBulkPromoteCohorts(ctx context.Context, request PreviewBulkPromoteCohortsRequestObject) (PreviewBulkPromoteCohortsResponseObject, error)
 	// CreateInitialPlacement Place an active student into an OPEN academic group
 	// (POST /api/v1/academic-groups/placements)
 	CreateInitialPlacement(ctx context.Context, request CreateInitialPlacementRequestObject) (CreateInitialPlacementResponseObject, error)
@@ -9502,6 +10467,9 @@ type StrictServerInterface interface {
 	// ResolveAcademicGroups Resolve academic group IDs into visible academic groups and missing/hidden IDs
 	// (POST /api/v1/academic-groups/resolve)
 	ResolveAcademicGroups(ctx context.Context, request ResolveAcademicGroupsRequestObject) (ResolveAcademicGroupsResponseObject, error)
+	// ExportCombinedRostersCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for selected academic groups
+	// (POST /api/v1/academic-groups/roster-export.csv)
+	ExportCombinedRostersCsv(ctx context.Context, request ExportCombinedRostersCsvRequestObject) (ExportCombinedRostersCsvResponseObject, error)
 	// GetAcademicGroupTierOptions Get live distinct tier options filtered by other active tier selections
 	// (GET /api/v1/academic-groups/tier-options)
 	GetAcademicGroupTierOptions(ctx context.Context, request GetAcademicGroupTierOptionsRequestObject) (GetAcademicGroupTierOptionsResponseObject, error)
@@ -9517,6 +10485,9 @@ type StrictServerInterface interface {
 	// AddAcademicGroupRosterMember Place an active student into this OPEN academic group
 	// (POST /api/v1/academic-groups/{slug}/roster)
 	AddAcademicGroupRosterMember(ctx context.Context, request AddAcademicGroupRosterMemberRequestObject) (AddAcademicGroupRosterMemberResponseObject, error)
+	// ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
+	// (GET /api/v1/academic-groups/{slug}/roster.csv)
+	ExportAcademicGroupRosterCsv(ctx context.Context, request ExportAcademicGroupRosterCsvRequestObject) (ExportAcademicGroupRosterCsvResponseObject, error)
 	// GetAcademicHierarchy Get university academic hierarchy levels and structural lock status
 	// (GET /api/v1/academic-hierarchy)
 	GetAcademicHierarchy(ctx context.Context, request GetAcademicHierarchyRequestObject) (GetAcademicHierarchyResponseObject, error)
@@ -9885,6 +10856,161 @@ func (sh *strictHandler) BulkCloseAcademicGroups(w http.ResponseWriter, r *http.
 	}
 }
 
+// BulkConcludeCohorts operation middleware
+func (sh *strictHandler) BulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+	var request BulkConcludeCohortsRequestObject
+
+	var body BulkConcludeCohortsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BulkConcludeCohorts(ctx, request.(BulkConcludeCohortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkConcludeCohorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkConcludeCohortsResponseObject); ok {
+		if err := validResponse.VisitBulkConcludeCohortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewBulkConcludeCohorts operation middleware
+func (sh *strictHandler) PreviewBulkConcludeCohorts(w http.ResponseWriter, r *http.Request) {
+	var request PreviewBulkConcludeCohortsRequestObject
+
+	var body PreviewBulkConcludeCohortsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewBulkConcludeCohorts(ctx, request.(PreviewBulkConcludeCohortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewBulkConcludeCohorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewBulkConcludeCohortsResponseObject); ok {
+		if err := validResponse.VisitPreviewBulkConcludeCohortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BulkMapSubjectsToGroups operation middleware
+func (sh *strictHandler) BulkMapSubjectsToGroups(w http.ResponseWriter, r *http.Request) {
+	var request BulkMapSubjectsToGroupsRequestObject
+
+	var body BulkMapSubjectsToGroupsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BulkMapSubjectsToGroups(ctx, request.(BulkMapSubjectsToGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkMapSubjectsToGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkMapSubjectsToGroupsResponseObject); ok {
+		if err := validResponse.VisitBulkMapSubjectsToGroupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BulkPromoteCohorts operation middleware
+func (sh *strictHandler) BulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+	var request BulkPromoteCohortsRequestObject
+
+	var body BulkPromoteCohortsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BulkPromoteCohorts(ctx, request.(BulkPromoteCohortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkPromoteCohorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkPromoteCohortsResponseObject); ok {
+		if err := validResponse.VisitBulkPromoteCohortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewBulkPromoteCohorts operation middleware
+func (sh *strictHandler) PreviewBulkPromoteCohorts(w http.ResponseWriter, r *http.Request) {
+	var request PreviewBulkPromoteCohortsRequestObject
+
+	var body PreviewBulkPromoteCohortsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewBulkPromoteCohorts(ctx, request.(PreviewBulkPromoteCohortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewBulkPromoteCohorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewBulkPromoteCohortsResponseObject); ok {
+		if err := validResponse.VisitPreviewBulkPromoteCohortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateInitialPlacement operation middleware
 func (sh *strictHandler) CreateInitialPlacement(w http.ResponseWriter, r *http.Request) {
 	var request CreateInitialPlacementRequestObject
@@ -10040,6 +11166,37 @@ func (sh *strictHandler) ResolveAcademicGroups(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ExportCombinedRostersCsv operation middleware
+func (sh *strictHandler) ExportCombinedRostersCsv(w http.ResponseWriter, r *http.Request) {
+	var request ExportCombinedRostersCsvRequestObject
+
+	var body ExportCombinedRostersCsvJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExportCombinedRostersCsv(ctx, request.(ExportCombinedRostersCsvRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportCombinedRostersCsv")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportCombinedRostersCsvResponseObject); ok {
+		if err := validResponse.VisitExportCombinedRostersCsvResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetAcademicGroupTierOptions operation middleware
 func (sh *strictHandler) GetAcademicGroupTierOptions(w http.ResponseWriter, r *http.Request, params GetAcademicGroupTierOptionsParams) {
 	var request GetAcademicGroupTierOptionsRequestObject
@@ -10171,6 +11328,32 @@ func (sh *strictHandler) AddAcademicGroupRosterMember(w http.ResponseWriter, r *
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AddAcademicGroupRosterMemberResponseObject); ok {
 		if err := validResponse.VisitAddAcademicGroupRosterMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExportAcademicGroupRosterCsv operation middleware
+func (sh *strictHandler) ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request, slug string) {
+	var request ExportAcademicGroupRosterCsvRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExportAcademicGroupRosterCsv(ctx, request.(ExportAcademicGroupRosterCsvRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportAcademicGroupRosterCsv")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportAcademicGroupRosterCsvResponseObject); ok {
+		if err := validResponse.VisitExportAcademicGroupRosterCsvResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

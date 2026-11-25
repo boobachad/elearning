@@ -20,7 +20,9 @@ const (
 	ErrCodeMultipleTermTiers          = "MULTIPLE_TERM_TIERS"
 	ErrCodeRequiredTierMissing        = "REQUIRED_TIER_MISSING"
 	ErrCodeInvalidTierKey             = "INVALID_TIER_KEY"
-	ErrCodeBatchLimitExceeded         = "BATCH_LIMIT_EXCEEDED"
+	ErrCodeBatchLimitExceeded             = "BATCH_LIMIT_EXCEEDED"
+	ErrCodeTargetMappingMissing           = "TARGET_MAPPING_MISSING"
+	ErrCodeAutoCreateConfirmationRequired = "AUTO_CREATE_CONFIRMATION_REQUIRED"
 	ErrCodeAcademicGroupAlreadyExists = "ACADEMIC_GROUP_ALREADY_EXISTS"
 	ErrCodeSpecialGroupAlreadyExists  = "SPECIAL_GROUP_ALREADY_EXISTS"
 	ErrCodeSubjectAlreadyExists       = "SUBJECT_ALREADY_EXISTS"
@@ -327,4 +329,137 @@ type MapSubjectGroupsResult struct {
 	SubjectID       uuid.UUID
 	MappedCount     int
 	TotalGroupCount int
+}
+
+// BulkMapSubjectsResult reports newly mapped pairs and total pairs for bulk subject mapping.
+type BulkMapSubjectsResult struct {
+	NewlyMappedCount int
+	TotalPairs       int
+}
+
+// BulkPromoteTargetStatus classifies a target cohort in a bulk-promote preview.
+const (
+	BulkPromoteTargetExisting   = "EXISTING"
+	BulkPromoteTargetWillCreate = "WILL_CREATE"
+	BulkPromoteTargetInvalid    = "INVALID"
+)
+
+// TierValueMapRule maps values of one tier key from source value to target value.
+type TierValueMapRule struct {
+	TierKey string
+	Mapping map[string]string
+}
+
+// BulkPromoteInput holds inputs for PreviewBulkPromote and BulkPromoteCohorts.
+type BulkPromoteInput struct {
+	SourceGroupIDs          []uuid.UUID
+	TierOverrides           map[string]*string
+	TierValueMap            *TierValueMapRule
+	EffectiveAt             time.Time
+	TargetEffectiveFrom     *time.Time
+	TargetEffectiveTo       *time.Time
+	ExcludedStudentIDs      []uuid.UUID
+	CloseSourceGroups       bool
+	SourceCloseDate         *time.Time
+	ConfirmAutoCreateGroups bool
+}
+
+// AutoCreateGroupPreview represents a missing target AcademicGroup to be created on confirmation.
+type AutoCreateGroupPreview struct {
+	CanonicalKey  string
+	Label         string
+	Tiers         map[string]*string
+	EffectiveFrom time.Time
+	EffectiveTo   *time.Time
+}
+
+// BulkPromoteCohortPreview summarizes one source cohort in a bulk-promote preview.
+type BulkPromoteCohortPreview struct {
+	SourceGroup        AcademicGroup
+	TargetCanonicalKey string
+	TargetLabel        string
+	TargetStatus       string
+	ActiveStudentCount int
+	EligibleCount      int
+	ExcludedCount      int
+	ErrorCode          *string
+}
+
+// BulkIneligibleStudent represents an ineligible student in bulk promote/conclude previews.
+type BulkIneligibleStudent struct {
+	StudentID        uuid.UUID
+	Name             string
+	EnrollmentNumber string
+	SourceGroupID    uuid.UUID
+	ErrorCode        string
+	ErrorMessage     string
+}
+
+// BulkOperationPreviewTotals aggregates counts across cohorts in a bulk preview.
+type BulkOperationPreviewTotals struct {
+	Cohorts    int
+	Eligible   int
+	Excluded   int
+	Ineligible int
+}
+
+// BulkPromotePreview holds the full preview response for bulk cohort promotion.
+type BulkPromotePreview struct {
+	Cohorts            []BulkPromoteCohortPreview
+	AutoCreateGroups   []AutoCreateGroupPreview
+	IneligibleStudents []BulkIneligibleStudent
+	Totals             BulkOperationPreviewTotals
+}
+
+// BulkPlacementFailure records a per-student failure during bulk promote/conclude execution.
+type BulkPlacementFailure struct {
+	StudentID        uuid.UUID
+	EnrollmentNumber string
+	ErrorCode        string
+	ErrorMessage     string
+}
+
+// BulkPromoteResult summarizes the execution of BulkPromoteCohorts.
+type BulkPromoteResult struct {
+	PromotedCount     int
+	ExcludedCount     int
+	FailedCount       int
+	ClosedSourceCount int
+	CreatedGroups     []AcademicGroup
+	TargetGroups      []AcademicGroup
+	Failures          []BulkPlacementFailure
+}
+
+// BulkConcludeInput holds inputs for PreviewBulkConclude and BulkConcludeCohorts.
+type BulkConcludeInput struct {
+	SourceGroupIDs     []uuid.UUID
+	EffectiveAt        time.Time
+	ExcludedStudentIDs []uuid.UUID
+	CloseSourceGroups  bool
+	SourceCloseDate    *time.Time
+}
+
+// BulkConcludeCohortPreview summarizes one source cohort in a bulk-conclude preview.
+type BulkConcludeCohortPreview struct {
+	SourceGroup        AcademicGroup
+	ActiveStudentCount int
+	EligibleCount      int
+	ExcludedCount      int
+	ErrorCode          *string
+}
+
+// BulkConcludePreview holds the full preview response for bulk cohort conclusion.
+type BulkConcludePreview struct {
+	Cohorts            []BulkConcludeCohortPreview
+	IneligibleStudents []BulkIneligibleStudent
+	Totals             BulkOperationPreviewTotals
+}
+
+// BulkConcludeResult summarizes the execution of BulkConcludeCohorts.
+type BulkConcludeResult struct {
+	ConcludedCount    int
+	ExcludedCount     int
+	FailedCount       int
+	ClosedSourceCount int
+	Failures          []BulkPlacementFailure
 }

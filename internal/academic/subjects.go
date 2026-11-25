@@ -225,3 +225,54 @@ func (s *Service) MapSubjectToGroups(ctx context.Context, subjectID uuid.UUID, g
 	}
 	return result, nil
 }
+
+// BulkMapSubjectsToGroups idempotently maps multiple Subjects onto multiple AcademicGroups in a single transaction.
+func (s *Service) BulkMapSubjectsToGroups(ctx context.Context, subjectIDs, groupIDs []uuid.UUID) (BulkMapSubjectsResult, error) {
+	uniqueSubjects := deduplicateUUIDs(subjectIDs)
+	if len(uniqueSubjects) == 0 {
+		return BulkMapSubjectsResult{}, badRequestError(ErrCodeBadRequest, "At least one subject_id is required")
+	}
+	uniqueGroups := deduplicateUUIDs(groupIDs)
+	if len(uniqueGroups) == 0 {
+		return BulkMapSubjectsResult{}, badRequestError(ErrCodeBadRequest, "At least one academic_group_id is required")
+	}
+
+	var result BulkMapSubjectsResult
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		foundSubjects, err := qtx.ListExistingSubjectIDs(ctx, pgUUIDSlice(uniqueSubjects))
+		if err != nil {
+			return fmt.Errorf("lookup subjects: %w", err)
+		}
+		if len(foundSubjects) != len(uniqueSubjects) {
+			return notFoundError("One or more subjects were not found")
+		}
+
+		lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(uniqueGroups))
+		if err != nil {
+			return fmt.Errorf("lock academic groups: %w", err)
+		}
+		if len(lockedGroups) != len(uniqueGroups) {
+			return notFoundError("One or more academic groups were not found")
+		}
+
+		inserted, err := qtx.BulkMapSubjectsToAcademicGroups(ctx, db.BulkMapSubjectsToAcademicGroupsParams{
+			SubjectIds:       pgUUIDSlice(uniqueSubjects),
+			AcademicGroupIds: pgUUIDSlice(uniqueGroups),
+		})
+		if err != nil {
+			return fmt.Errorf("bulk map subjects to academic groups: %w", err)
+		}
+
+		result = BulkMapSubjectsResult{
+			NewlyMappedCount: len(inserted),
+			TotalPairs:       len(uniqueSubjects) * len(uniqueGroups),
+		}
+		return nil
+	})
+	if err != nil {
+		return BulkMapSubjectsResult{}, err
+	}
+	return result, nil
+}
