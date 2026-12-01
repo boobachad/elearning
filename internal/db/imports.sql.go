@@ -11,6 +11,456 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addSpecialGroupMembersBatch = `-- name: AddSpecialGroupMembersBatch :exec
+INSERT INTO special_group_memberships (special_group_id, person_id)
+SELECT sg.val, p.val
+FROM unnest($1::uuid[]) WITH ORDINALITY AS sg(val, ord)
+JOIN unnest($2::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
+ON CONFLICT (special_group_id, person_id) DO NOTHING
+`
+
+type AddSpecialGroupMembersBatchParams struct {
+	SpecialGroupIds []pgtype.UUID `json:"special_group_ids"`
+	PersonIds       []pgtype.UUID `json:"person_ids"`
+}
+
+func (q *Queries) AddSpecialGroupMembersBatch(ctx context.Context, arg AddSpecialGroupMembersBatchParams) error {
+	_, err := q.db.Exec(ctx, addSpecialGroupMembersBatch, arg.SpecialGroupIds, arg.PersonIds)
+	return err
+}
+
+const closeStudentMembershipsConcludeBatch = `-- name: CloseStudentMembershipsConcludeBatch :many
+UPDATE academic_group_memberships agm
+SET ended_at = u.effective_at
+FROM (
+    SELECT
+        m.val AS membership_id,
+        s.val AS student_id,
+        ea.val AS effective_at
+    FROM unnest($1::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest($2::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest($3::timestamptz[]) WITH ORDINALITY AS ea(val, ord) USING (ord)
+) AS u
+JOIN persons p ON p.id = u.student_id
+WHERE agm.id = u.membership_id
+  AND agm.student_id = u.student_id
+  AND agm.ended_at IS NULL
+  AND p.account_status = 'ACTIVE'
+RETURNING agm.id
+`
+
+type CloseStudentMembershipsConcludeBatchParams struct {
+	MembershipIds []pgtype.UUID        `json:"membership_ids"`
+	StudentIds    []pgtype.UUID        `json:"student_ids"`
+	EffectiveAts  []pgtype.Timestamptz `json:"effective_ats"`
+}
+
+func (q *Queries) CloseStudentMembershipsConcludeBatch(ctx context.Context, arg CloseStudentMembershipsConcludeBatchParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, closeStudentMembershipsConcludeBatch, arg.MembershipIds, arg.StudentIds, arg.EffectiveAts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const closeStudentMembershipsPerRowBatch = `-- name: CloseStudentMembershipsPerRowBatch :many
+UPDATE academic_group_memberships agm
+SET ended_at = u.effective_at
+FROM (
+    SELECT
+        m.val AS membership_id,
+        s.val AS student_id,
+        t.val AS target_group_id,
+        ea.val AS effective_at
+    FROM unnest($1::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest($2::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest($3::uuid[]) WITH ORDINALITY AS t(val, ord) USING (ord)
+    JOIN unnest($4::timestamptz[]) WITH ORDINALITY AS ea(val, ord) USING (ord)
+) AS u
+JOIN persons p ON p.id = u.student_id
+WHERE agm.id = u.membership_id
+  AND agm.student_id = u.student_id
+  AND agm.ended_at IS NULL
+  AND p.account_status = 'ACTIVE'
+  AND agm.academic_group_id <> u.target_group_id
+RETURNING agm.id
+`
+
+type CloseStudentMembershipsPerRowBatchParams struct {
+	MembershipIds  []pgtype.UUID        `json:"membership_ids"`
+	StudentIds     []pgtype.UUID        `json:"student_ids"`
+	TargetGroupIds []pgtype.UUID        `json:"target_group_ids"`
+	EffectiveAts   []pgtype.Timestamptz `json:"effective_ats"`
+}
+
+func (q *Queries) CloseStudentMembershipsPerRowBatch(ctx context.Context, arg CloseStudentMembershipsPerRowBatchParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, closeStudentMembershipsPerRowBatch,
+		arg.MembershipIds,
+		arg.StudentIds,
+		arg.TargetGroupIds,
+		arg.EffectiveAts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const correctStudentMembershipsBatch = `-- name: CorrectStudentMembershipsBatch :many
+UPDATE academic_group_memberships agm
+SET academic_group_id = u.target_group_id
+FROM (
+    SELECT
+        m.val AS membership_id,
+        s.val AS student_id,
+        t.val AS target_group_id
+    FROM unnest($1::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest($2::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest($3::uuid[]) WITH ORDINALITY AS t(val, ord) USING (ord)
+) AS u
+JOIN persons p ON p.id = u.student_id
+JOIN academic_groups ag ON ag.id = u.target_group_id
+WHERE agm.id = u.membership_id
+  AND agm.student_id = u.student_id
+  AND agm.ended_at IS NULL
+  AND p.account_status = 'ACTIVE'
+  AND ag.effective_from <= CURRENT_DATE
+  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+RETURNING agm.id
+`
+
+type CorrectStudentMembershipsBatchParams struct {
+	MembershipIds  []pgtype.UUID `json:"membership_ids"`
+	StudentIds     []pgtype.UUID `json:"student_ids"`
+	TargetGroupIds []pgtype.UUID `json:"target_group_ids"`
+}
+
+func (q *Queries) CorrectStudentMembershipsBatch(ctx context.Context, arg CorrectStudentMembershipsBatchParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, correctStudentMembershipsBatch, arg.MembershipIds, arg.StudentIds, arg.TargetGroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const createAcademicGroupsBatch = `-- name: CreateAcademicGroupsBatch :many
+INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from, effective_to)
+SELECT
+    aid.val,
+    ck.val,
+    st.val,
+    tl.val,
+    tll.val,
+    ef.val,
+    et.val
+FROM unnest($1::text[]) WITH ORDINALITY AS aid(val, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS ck(val, ord) USING (ord)
+JOIN unnest($3::text[]) WITH ORDINALITY AS st(val, ord) USING (ord)
+JOIN unnest($4::jsonb[]) WITH ORDINALITY AS tl(val, ord) USING (ord)
+JOIN unnest($5::jsonb[]) WITH ORDINALITY AS tll(val, ord) USING (ord)
+JOIN unnest($6::date[]) WITH ORDINALITY AS ef(val, ord) USING (ord)
+JOIN unnest($7::date[]) WITH ORDINALITY AS et(val, ord) USING (ord)
+RETURNING
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+`
+
+type CreateAcademicGroupsBatchParams struct {
+	AnchorIds      []string      `json:"anchor_ids"`
+	CanonicalKeys  []string      `json:"canonical_keys"`
+	SearchTexts    []string      `json:"search_texts"`
+	TiersList      [][]byte      `json:"tiers_list"`
+	TiersLowerList [][]byte      `json:"tiers_lower_list"`
+	EffectiveFroms []pgtype.Date `json:"effective_froms"`
+	EffectiveTos   []pgtype.Date `json:"effective_tos"`
+}
+
+type CreateAcademicGroupsBatchRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	CanonicalKey   string             `json:"canonical_key"`
+	Tiers          []byte             `json:"tiers"`
+	TiersLower     []byte             `json:"tiers_lower"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) CreateAcademicGroupsBatch(ctx context.Context, arg CreateAcademicGroupsBatchParams) ([]CreateAcademicGroupsBatchRow, error) {
+	rows, err := q.db.Query(ctx, createAcademicGroupsBatch,
+		arg.AnchorIds,
+		arg.CanonicalKeys,
+		arg.SearchTexts,
+		arg.TiersList,
+		arg.TiersLowerList,
+		arg.EffectiveFroms,
+		arg.EffectiveTos,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CreateAcademicGroupsBatchRow{}
+	for rows.Next() {
+		var i CreateAcademicGroupsBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.CanonicalKey,
+			&i.Tiers,
+			&i.TiersLower,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const createPersonsBatch = `-- name: CreatePersonsBatch :many
+INSERT INTO persons (name, email, phone, account_status)
+SELECT n.val, e.val, NULLIF(ph.val, ''), 'ACTIVE'
+FROM unnest($1::text[]) WITH ORDINALITY AS n(val, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS e(val, ord) USING (ord)
+JOIN unnest($3::text[]) WITH ORDINALITY AS ph(val, ord) USING (ord)
+RETURNING id, email
+`
+
+type CreatePersonsBatchParams struct {
+	Names  []string `json:"names"`
+	Emails []string `json:"emails"`
+	Phones []string `json:"phones"`
+}
+
+type CreatePersonsBatchRow struct {
+	ID    pgtype.UUID `json:"id"`
+	Email string      `json:"email"`
+}
+
+func (q *Queries) CreatePersonsBatch(ctx context.Context, arg CreatePersonsBatchParams) ([]CreatePersonsBatchRow, error) {
+	rows, err := q.db.Query(ctx, createPersonsBatch, arg.Names, arg.Emails, arg.Phones)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CreatePersonsBatchRow{}
+	for rows.Next() {
+		var i CreatePersonsBatchRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const createStudentMembershipsPerRowBatch = `-- name: CreateStudentMembershipsPerRowBatch :exec
+INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+SELECT ag.val, s.val, sa.val, NULL
+FROM unnest($1::uuid[]) WITH ORDINALITY AS ag(val, ord)
+JOIN unnest($2::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+JOIN unnest($3::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord)
+`
+
+type CreateStudentMembershipsPerRowBatchParams struct {
+	AcademicGroupIds []pgtype.UUID        `json:"academic_group_ids"`
+	StudentIds       []pgtype.UUID        `json:"student_ids"`
+	StartedAts       []pgtype.Timestamptz `json:"started_ats"`
+}
+
+func (q *Queries) CreateStudentMembershipsPerRowBatch(ctx context.Context, arg CreateStudentMembershipsPerRowBatchParams) error {
+	_, err := q.db.Exec(ctx, createStudentMembershipsPerRowBatch, arg.AcademicGroupIds, arg.StudentIds, arg.StartedAts)
+	return err
+}
+
+const createStudentOnboardingBatch = `-- name: CreateStudentOnboardingBatch :exec
+WITH input_rows AS MATERIALIZED (
+    SELECT
+        gen_random_uuid() AS person_id,
+        n.val AS name,
+        e.val AS email,
+        NULLIF(ph.val, '') AS phone,
+        en.val AS enrollment_number,
+        ag.val AS academic_group_id,
+        sa.val AS started_at,
+        n.ord
+    FROM unnest($1::text[]) WITH ORDINALITY AS n(val, ord)
+    JOIN unnest($2::text[]) WITH ORDINALITY AS e(val, ord) USING (ord)
+    JOIN unnest($3::text[]) WITH ORDINALITY AS ph(val, ord) USING (ord)
+    JOIN unnest($4::text[]) WITH ORDINALITY AS en(val, ord) USING (ord)
+    JOIN unnest($5::uuid[]) WITH ORDINALITY AS ag(val, ord) USING (ord)
+    JOIN unnest($6::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord)
+),
+ins_persons AS (
+    INSERT INTO persons (id, name, email, phone, account_status)
+    SELECT person_id, name, email, phone, 'ACTIVE'
+    FROM input_rows
+    ORDER BY ord
+    RETURNING id
+),
+ins_affil AS (
+    INSERT INTO student_affiliations (person_id, enrollment_number)
+    SELECT ir.person_id, ir.enrollment_number
+    FROM input_rows ir
+    JOIN ins_persons ip ON ip.id = ir.person_id
+),
+ins_roles AS (
+    INSERT INTO person_roles (person_id, role)
+    SELECT ip.id, 'STUDENT'
+    FROM ins_persons ip
+)
+INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+SELECT ir.academic_group_id, ir.person_id, ir.started_at, NULL
+FROM input_rows ir
+JOIN ins_persons ip ON ip.id = ir.person_id
+`
+
+type CreateStudentOnboardingBatchParams struct {
+	Names             []string             `json:"names"`
+	Emails            []string             `json:"emails"`
+	Phones            []string             `json:"phones"`
+	EnrollmentNumbers []string             `json:"enrollment_numbers"`
+	AcademicGroupIds  []pgtype.UUID        `json:"academic_group_ids"`
+	StartedAts        []pgtype.Timestamptz `json:"started_ats"`
+}
+
+func (q *Queries) CreateStudentOnboardingBatch(ctx context.Context, arg CreateStudentOnboardingBatchParams) error {
+	_, err := q.db.Exec(ctx, createStudentOnboardingBatch,
+		arg.Names,
+		arg.Emails,
+		arg.Phones,
+		arg.EnrollmentNumbers,
+		arg.AcademicGroupIds,
+		arg.StartedAts,
+	)
+	return err
+}
+
+const getAcademicGroupsByAnchorIDs = `-- name: GetAcademicGroupsByAnchorIDs :many
+SELECT
+    id,
+    anchor_id,
+    canonical_key,
+    tiers,
+    tiers_lower,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM academic_groups
+WHERE anchor_id = ANY($1::text[])
+`
+
+type GetAcademicGroupsByAnchorIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	CanonicalKey   string             `json:"canonical_key"`
+	Tiers          []byte             `json:"tiers"`
+	TiersLower     []byte             `json:"tiers_lower"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupsByAnchorIDs(ctx context.Context, anchorIds []string) ([]GetAcademicGroupsByAnchorIDsRow, error) {
+	rows, err := q.db.Query(ctx, getAcademicGroupsByAnchorIDs, anchorIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetAcademicGroupsByAnchorIDsRow{}
+	for rows.Next() {
+		var i GetAcademicGroupsByAnchorIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.CanonicalKey,
+			&i.Tiers,
+			&i.TiersLower,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAcademicGroupsByIDs = `-- name: GetAcademicGroupsByIDs :many
 SELECT
     id,
@@ -93,6 +543,40 @@ func (q *Queries) GetActiveStudentMembershipReadOnly(ctx context.Context, studen
 	return i, err
 }
 
+const getActiveStudentMembershipsByStudentIDs = `-- name: GetActiveStudentMembershipsByStudentIDs :many
+SELECT id, academic_group_id, student_id, started_at, ended_at, created_at
+FROM academic_group_memberships
+WHERE student_id = ANY($1::uuid[])
+  AND ended_at IS NULL
+`
+
+func (q *Queries) GetActiveStudentMembershipsByStudentIDs(ctx context.Context, studentIds []pgtype.UUID) ([]AcademicGroupMembership, error) {
+	rows, err := q.db.Query(ctx, getActiveStudentMembershipsByStudentIDs, studentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AcademicGroupMembership{}
+	for rows.Next() {
+		var i AcademicGroupMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.AcademicGroupID,
+			&i.StudentID,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getEmployeeAffiliationByEmployeeIDLower = `-- name: GetEmployeeAffiliationByEmployeeIDLower :one
 SELECT person_id, employee_id
 FROM employee_affiliations
@@ -109,6 +593,37 @@ func (q *Queries) GetEmployeeAffiliationByEmployeeIDLower(ctx context.Context, l
 	var i GetEmployeeAffiliationByEmployeeIDLowerRow
 	err := row.Scan(&i.PersonID, &i.EmployeeID)
 	return i, err
+}
+
+const getEmployeeAffiliationsByEmployeeIDsLower = `-- name: GetEmployeeAffiliationsByEmployeeIDsLower :many
+SELECT person_id, employee_id
+FROM employee_affiliations
+WHERE lower(employee_id) = ANY($1::text[])
+`
+
+type GetEmployeeAffiliationsByEmployeeIDsLowerRow struct {
+	PersonID   pgtype.UUID `json:"person_id"`
+	EmployeeID string      `json:"employee_id"`
+}
+
+func (q *Queries) GetEmployeeAffiliationsByEmployeeIDsLower(ctx context.Context, employeeIds []string) ([]GetEmployeeAffiliationsByEmployeeIDsLowerRow, error) {
+	rows, err := q.db.Query(ctx, getEmployeeAffiliationsByEmployeeIDsLower, employeeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetEmployeeAffiliationsByEmployeeIDsLowerRow{}
+	for rows.Next() {
+		var i GetEmployeeAffiliationsByEmployeeIDsLowerRow
+		if err := rows.Scan(&i.PersonID, &i.EmployeeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getPersonDetailsByEmailLower = `-- name: GetPersonDetailsByEmailLower :one
@@ -159,6 +674,67 @@ func (q *Queries) GetPersonDetailsByEmailLower(ctx context.Context, lower string
 	return i, err
 }
 
+const getPersonDetailsByEmailsLower = `-- name: GetPersonDetailsByEmailsLower :many
+SELECT
+    p.id,
+    p.name,
+    p.email,
+    p.account_status,
+    sa.enrollment_number,
+    ea.employee_id,
+    COALESCE(
+        ARRAY(
+            SELECT pr.role
+            FROM person_roles pr
+            WHERE pr.person_id = p.id
+            ORDER BY pr.role ASC
+        ),
+        ARRAY[]::text[]
+    )::text[] AS roles
+FROM persons p
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE lower(p.email) = ANY($1::text[])
+`
+
+type GetPersonDetailsByEmailsLowerRow struct {
+	ID               pgtype.UUID `json:"id"`
+	Name             string      `json:"name"`
+	Email            string      `json:"email"`
+	AccountStatus    string      `json:"account_status"`
+	EnrollmentNumber *string     `json:"enrollment_number"`
+	EmployeeID       *string     `json:"employee_id"`
+	Roles            []string    `json:"roles"`
+}
+
+func (q *Queries) GetPersonDetailsByEmailsLower(ctx context.Context, emails []string) ([]GetPersonDetailsByEmailsLowerRow, error) {
+	rows, err := q.db.Query(ctx, getPersonDetailsByEmailsLower, emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetPersonDetailsByEmailsLowerRow{}
+	for rows.Next() {
+		var i GetPersonDetailsByEmailsLowerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Email,
+			&i.AccountStatus,
+			&i.EnrollmentNumber,
+			&i.EmployeeID,
+			&i.Roles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPersonDetailsByEnrollmentLower = `-- name: GetPersonDetailsByEnrollmentLower :one
 SELECT
     p.id,
@@ -205,6 +781,244 @@ func (q *Queries) GetPersonDetailsByEnrollmentLower(ctx context.Context, lower s
 		&i.Roles,
 	)
 	return i, err
+}
+
+const getPersonDetailsByEnrollmentsLower = `-- name: GetPersonDetailsByEnrollmentsLower :many
+SELECT
+    p.id,
+    p.name,
+    p.email,
+    p.account_status,
+    sa.enrollment_number,
+    ea.employee_id,
+    COALESCE(
+        ARRAY(
+            SELECT pr.role
+            FROM person_roles pr
+            WHERE pr.person_id = p.id
+            ORDER BY pr.role ASC
+        ),
+        ARRAY[]::text[]
+    )::text[] AS roles
+FROM student_affiliations sa
+JOIN persons p ON p.id = sa.person_id
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE lower(sa.enrollment_number) = ANY($1::text[])
+`
+
+type GetPersonDetailsByEnrollmentsLowerRow struct {
+	ID               pgtype.UUID `json:"id"`
+	Name             string      `json:"name"`
+	Email            string      `json:"email"`
+	AccountStatus    string      `json:"account_status"`
+	EnrollmentNumber string      `json:"enrollment_number"`
+	EmployeeID       *string     `json:"employee_id"`
+	Roles            []string    `json:"roles"`
+}
+
+func (q *Queries) GetPersonDetailsByEnrollmentsLower(ctx context.Context, enrollments []string) ([]GetPersonDetailsByEnrollmentsLowerRow, error) {
+	rows, err := q.db.Query(ctx, getPersonDetailsByEnrollmentsLower, enrollments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetPersonDetailsByEnrollmentsLowerRow{}
+	for rows.Next() {
+		var i GetPersonDetailsByEnrollmentsLowerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Email,
+			&i.AccountStatus,
+			&i.EnrollmentNumber,
+			&i.EmployeeID,
+			&i.Roles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getPersonsForEmployeeBatchUpdate = `-- name: GetPersonsForEmployeeBatchUpdate :many
+SELECT
+    p.id,
+    p.email,
+    p.account_status,
+    ea.employee_id,
+    COALESCE(
+        ARRAY(
+            SELECT pr.role
+            FROM person_roles pr
+            WHERE pr.person_id = p.id
+            ORDER BY pr.role ASC
+        ),
+        ARRAY[]::text[]
+    )::text[] AS roles
+FROM persons p
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE lower(p.email) = ANY($1::text[])
+FOR UPDATE OF p
+`
+
+type GetPersonsForEmployeeBatchUpdateRow struct {
+	ID            pgtype.UUID `json:"id"`
+	Email         string      `json:"email"`
+	AccountStatus string      `json:"account_status"`
+	EmployeeID    *string     `json:"employee_id"`
+	Roles         []string    `json:"roles"`
+}
+
+func (q *Queries) GetPersonsForEmployeeBatchUpdate(ctx context.Context, emails []string) ([]GetPersonsForEmployeeBatchUpdateRow, error) {
+	rows, err := q.db.Query(ctx, getPersonsForEmployeeBatchUpdate, emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetPersonsForEmployeeBatchUpdateRow{}
+	for rows.Next() {
+		var i GetPersonsForEmployeeBatchUpdateRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.AccountStatus,
+			&i.EmployeeID,
+			&i.Roles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getSpecialGroupsByAnchorIDs = `-- name: GetSpecialGroupsByAnchorIDs :many
+SELECT
+    id,
+    anchor_id,
+    name,
+    description,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM special_groups
+WHERE anchor_id = ANY($1::text[])
+`
+
+type GetSpecialGroupsByAnchorIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	Name           string             `json:"name"`
+	Description    *string            `json:"description"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetSpecialGroupsByAnchorIDs(ctx context.Context, anchorIds []string) ([]GetSpecialGroupsByAnchorIDsRow, error) {
+	rows, err := q.db.Query(ctx, getSpecialGroupsByAnchorIDs, anchorIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetSpecialGroupsByAnchorIDsRow{}
+	for rows.Next() {
+		var i GetSpecialGroupsByAnchorIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.Name,
+			&i.Description,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getSpecialGroupsByIDs = `-- name: GetSpecialGroupsByIDs :many
+SELECT
+    id,
+    anchor_id,
+    name,
+    description,
+    effective_from,
+    effective_to,
+    CASE
+        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    created_at,
+    updated_at
+FROM special_groups
+WHERE id = ANY($1::uuid[])
+`
+
+type GetSpecialGroupsByIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	AnchorID       string             `json:"anchor_id"`
+	Name           string             `json:"name"`
+	Description    *string            `json:"description"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	LifecycleState string             `json:"lifecycle_state"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetSpecialGroupsByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetSpecialGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getSpecialGroupsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetSpecialGroupsByIDsRow{}
+	for rows.Next() {
+		var i GetSpecialGroupsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.Name,
+			&i.Description,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.LifecycleState,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getStudentAffiliationByEnrollmentLower = `-- name: GetStudentAffiliationByEnrollmentLower :one
@@ -257,4 +1071,158 @@ func (q *Queries) GetStudentByEnrollmentForUpdate(ctx context.Context, lower str
 		&i.EnrollmentNumber,
 	)
 	return i, err
+}
+
+const getSubjectsByCodesLower = `-- name: GetSubjectsByCodesLower :many
+SELECT id, subject_code, name, created_at, updated_at
+FROM subjects
+WHERE lower(subject_code) = ANY($1::text[])
+`
+
+func (q *Queries) GetSubjectsByCodesLower(ctx context.Context, codes []string) ([]Subject, error) {
+	rows, err := q.db.Query(ctx, getSubjectsByCodesLower, codes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Subject{}
+	for rows.Next() {
+		var i Subject
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectCode,
+			&i.Name,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const grantPersonRolesBatch = `-- name: GrantPersonRolesBatch :exec
+INSERT INTO person_roles (person_id, role)
+SELECT p.val, r.val
+FROM unnest($1::uuid[]) WITH ORDINALITY AS p(val, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS r(val, ord) USING (ord)
+ON CONFLICT (person_id, role) DO NOTHING
+`
+
+type GrantPersonRolesBatchParams struct {
+	PersonIds []pgtype.UUID `json:"person_ids"`
+	Roles     []string      `json:"roles"`
+}
+
+func (q *Queries) GrantPersonRolesBatch(ctx context.Context, arg GrantPersonRolesBatchParams) error {
+	_, err := q.db.Exec(ctx, grantPersonRolesBatch, arg.PersonIds, arg.Roles)
+	return err
+}
+
+const insertEmployeeAffiliationsBatch = `-- name: InsertEmployeeAffiliationsBatch :exec
+INSERT INTO employee_affiliations (person_id, employee_id)
+SELECT p.val, eid.val
+FROM unnest($1::uuid[]) WITH ORDINALITY AS p(val, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS eid(val, ord) USING (ord)
+`
+
+type InsertEmployeeAffiliationsBatchParams struct {
+	PersonIds   []pgtype.UUID `json:"person_ids"`
+	EmployeeIds []string      `json:"employee_ids"`
+}
+
+func (q *Queries) InsertEmployeeAffiliationsBatch(ctx context.Context, arg InsertEmployeeAffiliationsBatchParams) error {
+	_, err := q.db.Exec(ctx, insertEmployeeAffiliationsBatch, arg.PersonIds, arg.EmployeeIds)
+	return err
+}
+
+const lockActivePersonsByIDs = `-- name: LockActivePersonsByIDs :many
+SELECT id
+FROM persons
+WHERE id = ANY($1::uuid[])
+  AND account_status = 'ACTIVE'
+FOR UPDATE
+`
+
+func (q *Queries) LockActivePersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockActivePersonsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const mapSubjectGroupPairsBatch = `-- name: MapSubjectGroupPairsBatch :exec
+INSERT INTO subject_academic_groups (subject_id, academic_group_id)
+SELECT s.val, ag.val
+FROM unnest($1::uuid[]) WITH ORDINALITY AS s(val, ord)
+JOIN unnest($2::uuid[]) WITH ORDINALITY AS ag(val, ord) USING (ord)
+ON CONFLICT (subject_id, academic_group_id) DO NOTHING
+`
+
+type MapSubjectGroupPairsBatchParams struct {
+	SubjectIds       []pgtype.UUID `json:"subject_ids"`
+	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
+}
+
+func (q *Queries) MapSubjectGroupPairsBatch(ctx context.Context, arg MapSubjectGroupPairsBatchParams) error {
+	_, err := q.db.Exec(ctx, mapSubjectGroupPairsBatch, arg.SubjectIds, arg.AcademicGroupIds)
+	return err
+}
+
+const upsertSubjectsBatch = `-- name: UpsertSubjectsBatch :many
+INSERT INTO subjects (subject_code, name)
+SELECT sc.val, nm.val
+FROM unnest($1::text[]) WITH ORDINALITY AS sc(val, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS nm(val, ord) USING (ord)
+ON CONFLICT (lower(subject_code)) DO UPDATE
+SET name = subjects.name
+RETURNING id, subject_code, name
+`
+
+type UpsertSubjectsBatchParams struct {
+	SubjectCodes []string `json:"subject_codes"`
+	Names        []string `json:"names"`
+}
+
+type UpsertSubjectsBatchRow struct {
+	ID          pgtype.UUID `json:"id"`
+	SubjectCode string      `json:"subject_code"`
+	Name        string      `json:"name"`
+}
+
+func (q *Queries) UpsertSubjectsBatch(ctx context.Context, arg UpsertSubjectsBatchParams) ([]UpsertSubjectsBatchRow, error) {
+	rows, err := q.db.Query(ctx, upsertSubjectsBatch, arg.SubjectCodes, arg.Names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UpsertSubjectsBatchRow{}
+	for rows.Next() {
+		var i UpsertSubjectsBatchRow
+		if err := rows.Scan(&i.ID, &i.SubjectCode, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

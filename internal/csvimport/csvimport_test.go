@@ -3,6 +3,7 @@ package csvimport_test
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func seedHierarchy(t *testing.T, svc *academic.Service) {
@@ -552,4 +554,340 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		t.Fatalf("expected NO_ACTIVE_PLACEMENT after conclude, got %+v", concludeAfterPre.Rows[0])
 	}
 	_ = pSvc
+}
+
+func TestDualModeSubjectContextAssignment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool)
+	seedHierarchy(t, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc)
+
+	eng := "ENG"
+	batch := "2026"
+	sem1 := "S1"
+	specAI := "AI"
+
+	grpNoneSpec, err := acadSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": &eng, "specialization": nil, "batch": &batch, "semester": &sem1},
+		EffectiveFrom: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup (nil spec): %v", err)
+	}
+	grpAISpec, err := acadSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": &eng, "specialization": &specAI, "batch": &batch, "semester": &sem1},
+		EffectiveFrom: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup (AI spec): %v", err)
+	}
+
+	// Inline Curriculum mode: blank specialization="" must match strictly specialization IS NULL (not wildcard to AI group),
+	// distinct subject_codes across cohorts isolate exact matches, and conflicting subject_name fails SUBJECT_NAME_MISMATCH.
+	inlineCSV := strings.Join([]string{
+		"subject_code,subject_name,college,specialization,batch,semester,group_anchor_id",
+		"CS201,Data Structures,ENG,,2026,S1,",
+		"CS203,Algorithms,,,, ," + grpAISpec.AnchorID,
+		"CS201,Wrong Title,ENG,AI,2026,S1,",
+		"CS202,Missing Cohort,ENG,,2026,S9,",
+	}, "\n")
+
+	pre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil)
+	if err != nil {
+		t.Fatalf("Preflight inline SUBJECT_CONTEXT_ASSIGNMENT: %v", err)
+	}
+	if pre.TotalRows != 4 || pre.ValidRows != 2 || pre.InvalidRows != 2 {
+		t.Fatalf("expected 2 valid / 2 invalid, got %+v", pre)
+	}
+	if *pre.Rows[2].ErrorCode != csvimport.ErrCodeSubjectNameMismatch {
+		t.Fatalf("expected SUBJECT_NAME_MISMATCH on row 3, got %+v", pre.Rows[2])
+	}
+	if *pre.Rows[3].ErrorCode != csvimport.ErrCodeAcademicGroupNotFound {
+		t.Fatalf("expected ACADEMIC_GROUP_NOT_FOUND on row 4, got %+v", pre.Rows[3])
+	}
+
+	execRes, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil, false)
+	if err != nil {
+		t.Fatalf("Execute inline SUBJECT_CONTEXT_ASSIGNMENT: %v", err)
+	}
+	if execRes.SucceededRows != 2 || execRes.FailedRows != 2 {
+		t.Fatalf("expected 2 succeeded / 2 failed, got %+v", execRes)
+	}
+
+	// Verify blank specialization="" mapped ONLY to grpNoneSpec (and did not wildcard CS201 onto grpAISpec).
+	dNone, err := acadSvc.GetAcademicGroupBySlug(ctx, auth.SessionPrincipal{ActiveRole: auth.RoleAdmin}, grpNoneSpec.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupBySlug none: %v", err)
+	}
+	if len(dNone.Subjects) != 1 || dNone.Subjects[0].SubjectCode != "CS201" {
+		t.Fatalf("expected CS201 mapped exclusively to nil-spec group, got %+v", dNone.Subjects)
+	}
+	dAI, err := acadSvc.GetAcademicGroupBySlug(ctx, auth.SessionPrincipal{ActiveRole: auth.RoleAdmin}, grpAISpec.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupBySlug AI: %v", err)
+	}
+	if len(dAI.Subjects) != 1 || dAI.Subjects[0].SubjectCode != "CS203" {
+		t.Fatalf("expected only CS203 mapped via group_anchor_id to AI group (no CS201 wildcard), got %+v", dAI.Subjects)
+	}
+
+	// Duplicate (subject_code, target_group_id) in same Inline CSV -> DUPLICATE_IN_FILE.
+	dupInlineCSV := strings.Join([]string{
+		"subject_code,subject_name,college,specialization,batch,semester",
+		"CS201,Data Structures,ENG,,2026,S1",
+		"cs201,Data Structures,ENG,,2026,S1",
+	}, "\n")
+	dupPre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, dupInlineCSV, nil)
+	if err != nil {
+		t.Fatalf("Preflight dup inline: %v", err)
+	}
+	if dupPre.ValidRows != 1 || dupPre.InvalidRows != 1 || *dupPre.Rows[1].ErrorCode != csvimport.ErrCodeDuplicateInFile {
+		t.Fatalf("expected 1 valid + 1 DUPLICATE_IN_FILE, got %+v", dupPre)
+	}
+
+	// Empty academic_group_ids with neither tier columns nor group_anchor_id -> 400 BAD_REQUEST.
+	_, err = svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, "subject_code,subject_name\nCS301,OS\n", nil)
+	if cErr, ok := csvimport.AsError(err); !ok || cErr.Status != 400 || cErr.Code != csvimport.ErrCodeBadRequest {
+		t.Fatalf("expected 400 BAD_REQUEST for ambiguous SUBJECT_CONTEXT_ASSIGNMENT, got %v", err)
+	}
+}
+
+func TestStatelessStage2DriftAndMidChunkRaceFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool)
+	pSvc := person.NewService(pool)
+	seedHierarchy(t, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc)
+
+	today := time.Now().UTC().Format("2006-01-02")
+	eng := "ENG"
+	batch := "2028"
+	sem1 := "S1"
+	if _, err := acadSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": &eng, "batch": &batch, "semester": &sem1},
+		EffectiveFrom: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("CreateAcademicGroup: %v", err)
+	}
+
+	// Build a 50-row onboarding CSV; preflight passes all 50, then insert row 25 concurrently before execute.
+	var det strings.Builder
+	det.WriteString("name,email,phone,enrollment_number,college,specialization,batch,semester,started_at,effective_from,effective_to\n")
+	for i := 0; i < 50; i++ {
+		num := i + 1
+		det.WriteString("Race Student,race" + pad3(num) + "@inst.edu,,ENR-R" + pad3(num) + ",ENG,,2028,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	}
+	raceCSV := det.String()
+
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil)
+	if err != nil {
+		t.Fatalf("Preflight 50 rows: %v", err)
+	}
+	if pre.ValidRows != 50 || pre.InvalidRows != 0 {
+		t.Fatalf("expected 50 valid rows before drift, got %+v", pre)
+	}
+
+	// Mutate DB between Preflight and Execute: insert race025@inst.edu concurrently.
+	enr25 := "ENR-CONCURRENT-25"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Concurrent 25", Email: "race025@inst.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr25,
+	}); err != nil {
+		t.Fatalf("CreatePerson concurrent drift: %v", err)
+	}
+
+	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil, false)
+	if err != nil {
+		t.Fatalf("Execute after DB drift: %v", err)
+	}
+	if execRes.SucceededRows != 49 || execRes.FailedRows != 1 {
+		t.Fatalf("expected 49 succeeded / 1 failed after DB drift, got %+v", execRes)
+	}
+	if execRes.Results[24].ErrorCode == nil || *execRes.Results[24].ErrorCode != csvimport.ErrCodeEmailAlreadyExists {
+		t.Fatalf("expected row 25 EMAIL_ALREADY_EXISTS, got %+v", execRes.Results[24])
+	}
+
+	// Verify 49 students were actually persisted.
+	people, err := pSvc.ListPeople(ctx, "race001@inst.edu", "ACTIVE")
+	if err != nil || len(people) != 1 {
+		t.Fatalf("expected race001@inst.edu persisted, got %+v (%v)", people, err)
+	}
+
+	// Deterministic mid-chunk Stage 4B race:
+	// Insert mid025@inst.edu uncommitted so Stage 2 (READ COMMITTED) passes all 50 rows,
+	// wait until Stage 4B blocks on transactionid lock, commit tx to trigger 23505 mid-chunk,
+	// and verify chunk rollback + per-row independent TX fallback commits 49/50 valid rows.
+	var midDet strings.Builder
+	midDet.WriteString("name,email,phone,enrollment_number,college,specialization,batch,semester,started_at,effective_from,effective_to\n")
+	for i := 0; i < 50; i++ {
+		num := i + 1
+		midDet.WriteString("Mid Student,mid" + pad3(num) + "@inst.edu,,ENR-M" + pad3(num) + ",ENG,,2028,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	}
+	midCSV := midDet.String()
+
+	blockerTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin blocker tx: %v", err)
+	}
+	defer func() {
+		if rbErr := blockerTx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			t.Errorf("rollback blocker tx: %v", rbErr)
+		}
+	}()
+	if _, err := blockerTx.Exec(ctx, `INSERT INTO persons (name, email, account_status) VALUES ('Blocker 25', 'mid025@inst.edu', 'ACTIVE')`); err != nil {
+		t.Fatalf("insert blocker row: %v", err)
+	}
+
+	type execOutcome struct {
+		res csvimport.ExecuteResult
+		err error
+	}
+	doneCh := make(chan execOutcome, 1)
+	go func() {
+		res, execErr := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, midCSV, nil, false)
+		doneCh <- execOutcome{res: res, err: execErr}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		scanErr := pool.QueryRow(ctx, `
+			SELECT COUNT(*)::int
+			FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND wait_event = 'transactionid'
+			  AND state = 'active'
+		`).Scan(&waiting)
+		if scanErr == nil && waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for Stage 4B chunk to block on transactionid lock (err=%v)", scanErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := blockerTx.Commit(ctx); err != nil {
+		t.Fatalf("commit blocker tx: %v", err)
+	}
+
+	outcome := <-doneCh
+	if outcome.err != nil {
+		t.Fatalf("Execute mid-chunk race: %v", outcome.err)
+	}
+	if outcome.res.SucceededRows != 49 || outcome.res.FailedRows != 1 {
+		t.Fatalf("expected 49 succeeded / 1 failed on mid-chunk race fallback, got %+v", outcome.res)
+	}
+	if outcome.res.Results[24].ErrorCode == nil || *outcome.res.Results[24].ErrorCode != csvimport.ErrCodeEmailAlreadyExists {
+		t.Fatalf("expected row 25 EMAIL_ALREADY_EXISTS after mid-chunk race, got %+v", outcome.res.Results[24])
+	}
+	midPeople, err := pSvc.ListPeople(ctx, "mid001@inst.edu", "ACTIVE")
+	if err != nil || len(midPeople) != 1 {
+		t.Fatalf("expected mid001@inst.edu persisted via fallback, got %+v (%v)", midPeople, err)
+	}
+}
+
+func TestPreflightPreviewCapsAndOmittedValues(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool)
+	seedHierarchy(t, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc)
+
+	eng := "ENG"
+	batch := "2029"
+	sem1 := "S1"
+	today := time.Now().UTC().Format("2006-01-02")
+	_, err := acadSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": &eng, "specialization": nil, "batch": &batch, "semester": &sem1},
+		EffectiveFrom: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup: %v", err)
+	}
+
+	seedCSV := strings.Join([]string{
+		"name,email,phone,enrollment_number,college,specialization,batch,semester,started_at,effective_from,effective_to",
+		"Existing One,cap001@inst.edu,,ENR-C001,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",",
+		"Existing Two,cap002@inst.edu,,ENR-C002,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",",
+	}, "\n")
+	if _, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, seedCSV, nil, false); err != nil {
+		t.Fatalf("seed Execute: %v", err)
+	}
+
+	var sb strings.Builder
+	sb.WriteString("name,email,phone,enrollment_number,college,specialization,batch,semester,started_at,effective_from,effective_to\n")
+	// 2 SKIPPED_EXISTING + 203 VALID = 205 valid/skipped (>200 cap)
+	sb.WriteString("Existing One,cap001@inst.edu,,ENR-C001,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	sb.WriteString("Existing Two,cap002@inst.edu,,ENR-C002,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	for i := 3; i <= 205; i++ {
+		sb.WriteString("Cap Student,cap" + pad3(i) + "@inst.edu,,ENR-C" + pad3(i) + ",ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	}
+	// 505 INVALID rows (>500 cap)
+	for i := 1; i <= 505; i++ {
+		sb.WriteString("Bad Row,not-an-email,,ENR-BAD-" + pad3(i) + ",ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",\n")
+	}
+
+	opts := csvimport.ImportOptions{SkipAlreadyOnboarded: true}
+	pre, err := svc.PreflightWithOptions(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, opts)
+	if err != nil {
+		t.Fatalf("PreflightWithOptions: %v", err)
+	}
+	if pre.TotalRows != 710 || pre.ValidRows != 203 || pre.SkippedExistingRows != 2 || pre.InvalidRows != 505 {
+		t.Fatalf("unexpected preflight counts: %+v", pre)
+	}
+	if !pre.PreviewTruncated {
+		t.Fatalf("expected PreviewTruncated=true when >200 valid/skipped and >500 invalid rows")
+	}
+
+	var previewValidOrSkipped, previewInvalid int
+	for _, r := range pre.Rows {
+		switch r.Status {
+		case csvimport.PreflightValid, csvimport.PreflightSkippedExisting:
+			previewValidOrSkipped++
+			if r.Values != nil {
+				t.Fatalf("expected Values omitted on %s preflight row %d, got %+v", r.Status, r.RowNumber, r.Values)
+			}
+		case csvimport.PreflightInvalid:
+			previewInvalid++
+			if r.Values == nil {
+				t.Fatalf("expected Values present on INVALID preflight row %d", r.RowNumber)
+			}
+		}
+	}
+	if previewValidOrSkipped != 200 || previewInvalid != 500 || len(pre.Rows) != 700 {
+		t.Fatalf("expected 200 valid/skipped + 500 invalid preview rows (total 700), got valid/skipped=%d invalid=%d total=%d",
+			previewValidOrSkipped, previewInvalid, len(pre.Rows))
+	}
+
+	execRes, err := svc.ExecuteWithOptions(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, false, opts)
+	if err != nil {
+		t.Fatalf("ExecuteWithOptions: %v", err)
+	}
+	if execRes.SucceededRows != 203 || execRes.SkippedExistingRows != 2 || execRes.FailedRows != 505 {
+		t.Fatalf("unexpected execute counts: %+v", execRes)
+	}
+	for _, r := range execRes.Results {
+		switch r.Status {
+		case csvimport.ExecuteSucceeded, csvimport.ExecuteSkippedExisting:
+			if r.Values != nil {
+				t.Fatalf("expected Values omitted on %s execute row %d, got %+v", r.Status, r.RowNumber, r.Values)
+			}
+		case csvimport.ExecuteFailed:
+			if r.Values == nil {
+				t.Fatalf("expected Values present on FAILED execute row %d", r.RowNumber)
+			}
+		}
+	}
+}
+
+func pad3(n int) string {
+	s := make([]byte, 3)
+	s[0] = byte('0' + (n/100)%10)
+	s[1] = byte('0' + (n/10)%10)
+	s[2] = byte('0' + n%10)
+	return string(s)
 }

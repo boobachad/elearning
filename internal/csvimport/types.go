@@ -254,6 +254,7 @@ type validatedRow struct {
 }
 
 type academicGroupCreateData struct {
+	canonicalKey  string
 	tiers         map[string]*string
 	effectiveFrom time.Time
 	effectiveTo   *time.Time
@@ -264,6 +265,7 @@ type studentOnboardingData struct {
 	email            string
 	phone            *string
 	enrollmentNumber string
+	canonicalKey     string
 	tiers            map[string]*string
 	startedAt        time.Time
 	effectiveFrom    time.Time
@@ -271,26 +273,31 @@ type studentOnboardingData struct {
 }
 
 type progressionData struct {
-	studentID     uuid.UUID
-	tiers         map[string]*string
-	effectiveAt   time.Time
-	effectiveFrom time.Time
-	effectiveTo   *time.Time
+	studentID          uuid.UUID
+	activeMembershipID uuid.UUID
+	canonicalKey       string
+	tiers              map[string]*string
+	effectiveAt        time.Time
+	effectiveFrom      time.Time
+	effectiveTo        *time.Time
 }
 
 type correctionData struct {
-	studentID     uuid.UUID
-	targetGroupID uuid.UUID
+	studentID          uuid.UUID
+	activeMembershipID uuid.UUID
+	targetGroupID      uuid.UUID
 }
 
 type studentConcludeData struct {
-	studentID   uuid.UUID
-	effectiveAt time.Time
+	studentID          uuid.UUID
+	activeMembershipID uuid.UUID
+	effectiveAt        time.Time
 }
 
 type subjectContextData struct {
-	subjectCode string
-	subjectName string
+	subjectCode   string
+	subjectName   string
+	targetGroupID uuid.UUID
 }
 
 type specialGroupMembershipData struct {

@@ -240,5 +240,62 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 		t.Fatalf("expected 1 concluded row, got %+v", concludeExecBody)
 	}
 
+	// Dual-mode SUBJECT_CONTEXT_ASSIGNMENT over HTTP:
+	// Empty academic_group_ids without tier or group_anchor_id columns -> 400 BAD_REQUEST.
+	badSubjRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "SUBJECT_CONTEXT_ASSIGNMENT",
+		"csv_text":  "subject_code,subject_name\nCS501,Compilers\n",
+	}, &adminCookies)
+	if badSubjRes.status != http.StatusBadRequest {
+		t.Fatalf("expected 400 BAD_REQUEST for ambiguous SUBJECT_CONTEXT_ASSIGNMENT, got %d (%s)", badSubjRes.status, badSubjRes.body)
+	}
+
+	// Inline Curriculum Mode with tier columns -> 200 OK.
+	inlineSubjRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "SUBJECT_CONTEXT_ASSIGNMENT",
+		"csv_text":                   "subject_code,subject_name,college,batch\nCS501,Compilers,ENG,2026\n",
+		"confirm_auto_create_groups": false,
+	}, &adminCookies)
+	if inlineSubjRes.status != http.StatusOK {
+		t.Fatalf("expected 200 OK for inline SUBJECT_CONTEXT_ASSIGNMENT, got %d (%s)", inlineSubjRes.status, inlineSubjRes.body)
+	}
+	inlineSubjBody := decodeJSON[api.ImportExecuteResponse](t, inlineSubjRes.body)
+	if inlineSubjBody.SucceededRows != 1 || inlineSubjBody.FailedRows != 0 {
+		t.Fatalf("expected 1 succeeded inline subject, got %+v", inlineSubjBody)
+	}
+
+	// DB drift between Preflight and Execute is caught by stateless Stage 2 re-run.
+	driftCSV := "name,email,enrollment_number,college,batch\nDrift Student,drift@example.edu,ENR-DRIFT-1,ENG,2026\n"
+	driftPre := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "STUDENT_ONBOARDING",
+		"csv_text":  driftCSV,
+	}, &mgmtCookies)
+	if driftPre.status != http.StatusOK {
+		t.Fatalf("Preflight drift expected 200, got %d (%s)", driftPre.status, driftPre.body)
+	}
+	if decodeJSON[api.ImportPreflightResponse](t, driftPre.body).ValidRows != 1 {
+		t.Fatalf("expected 1 valid row before drift")
+	}
+
+	enrDrift := "ENR-DRIFT-CONCURRENT"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Concurrent Drift", Email: "drift@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrDrift,
+	}); err != nil {
+		t.Fatalf("CreatePerson concurrent drift: %v", err)
+	}
+
+	driftExec := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_ONBOARDING",
+		"csv_text":                   driftCSV,
+		"confirm_auto_create_groups": false,
+	}, &mgmtCookies)
+	if driftExec.status != http.StatusOK {
+		t.Fatalf("Execute drift expected 200, got %d (%s)", driftExec.status, driftExec.body)
+	}
+	driftExecBody := decodeJSON[api.ImportExecuteResponse](t, driftExec.body)
+	if driftExecBody.SucceededRows != 0 || driftExecBody.FailedRows != 1 {
+		t.Fatalf("expected 0 succeeded / 1 failed after DB drift, got %+v", driftExecBody)
+	}
+
 	_ = academic.LifecycleOpen
 }

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -794,4 +795,196 @@ func TestScaleBaseline(t *testing.T) {
 	t.Log(execLine)
 
 	writeLockedCSVSectionLog(t, ".scratch/academic-taxonomy-onboarding-v2/baseline-before.log", "csvimport", sb.String())
+}
+
+type csvStatMetrics struct {
+	totalCalls        int64
+	savepointCalls    int64
+	advisoryLockCalls int64
+}
+
+func queryCSVStatMetrics(ctx context.Context, pool *pgxpool.Pool) (csvStatMetrics, error) {
+	var m csvStatMetrics
+	err := pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(sum(calls), 0)::bigint,
+			COALESCE(sum(calls) FILTER (WHERE upper(query) LIKE '%SAVEPOINT%'), 0)::bigint,
+			COALESCE(sum(calls) FILTER (WHERE query LIKE '%pg_advisory_xact_lock%'), 0)::bigint
+		FROM pg_stat_statements
+		WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+		  AND query NOT LIKE '%pg_stat_statements%'
+	`).Scan(&m.totalCalls, &m.savepointCalls, &m.advisoryLockCalls)
+	return m, err
+}
+
+func measurePeakHeapDelta(fn func()) (elapsed time.Duration, peakHeapDelta uint64, totalAllocDelta uint64) {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	var peakAlloc atomic.Uint64
+	peakAlloc.Store(before.HeapAlloc)
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		var sample runtime.MemStats
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				runtime.ReadMemStats(&sample)
+				for {
+					cur := peakAlloc.Load()
+					if sample.HeapAlloc <= cur || peakAlloc.CompareAndSwap(cur, sample.HeapAlloc) {
+						break
+					}
+				}
+			}
+		}
+	}()
+
+	start := time.Now()
+	fn()
+	elapsed = time.Since(start)
+
+	close(stopCh)
+	<-doneCh
+	runtime.ReadMemStats(&after)
+
+	if after.HeapAlloc > peakAlloc.Load() {
+		peakAlloc.Store(after.HeapAlloc)
+	}
+	if peak := peakAlloc.Load(); peak > before.HeapAlloc {
+		peakHeapDelta = peak - before.HeapAlloc
+	}
+	totalAllocDelta = after.TotalAlloc - before.TotalAlloc
+	return elapsed, peakHeapDelta, totalAllocDelta
+}
+
+func runOnboard3000ThroughputCheck(tb testing.TB, pool *pgxpool.Pool, levels []academic.HierarchyLevel, openGroups []map[string]*string) (preMS, execMS float64, preStats, execStats csvStatMetrics, execJSONLen int, peakHeapBytes uint64) {
+	tb.Helper()
+	ctx := context.Background()
+	acadSvc := academic.NewService(pool)
+	csvSvc := csvimport.NewService(pool, acadSvc)
+	csvPayload := generateOnboard3000CSV(tb, levels, openGroups)
+
+	if err := resetCSVStatStatements(ctx, pool); err != nil {
+		tb.Fatalf("reset pg_stat_statements before Preflight: %v", err)
+	}
+	var preflightRes csvimport.PreflightResult
+	var preErr error
+	preElapsed, _, _ := measurePeakHeapDelta(func() {
+		preflightRes, preErr = csvSvc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil)
+	})
+	if preErr != nil {
+		tb.Fatalf("Preflight onboard_3000.csv: %v", preErr)
+	}
+	preStats, err := queryCSVStatMetrics(ctx, pool)
+	if err != nil {
+		tb.Fatalf("queryCSVStatMetrics Preflight: %v", err)
+	}
+	if preflightRes.TotalRows != 3000 || preflightRes.ValidRows != 2970 || preflightRes.InvalidRows != 30 || len(preflightRes.AutoCreateGroups) != 10 {
+		tb.Fatalf("unexpected preflight counts: total=%d valid=%d invalid=%d auto_create=%d",
+			preflightRes.TotalRows, preflightRes.ValidRows, preflightRes.InvalidRows, len(preflightRes.AutoCreateGroups))
+	}
+	if !preflightRes.PreviewTruncated || len(preflightRes.Rows) != 230 {
+		tb.Fatalf("expected PreviewTruncated=true and 230 capped preview rows (200 valid + 30 invalid), got truncated=%v len=%d",
+			preflightRes.PreviewTruncated, len(preflightRes.Rows))
+	}
+	for _, r := range preflightRes.Rows {
+		if r.Status == csvimport.PreflightValid && r.Values != nil {
+			tb.Fatalf("expected omitted Values on VALID preflight row %d", r.RowNumber)
+		}
+	}
+
+	if err := resetCSVStatStatements(ctx, pool); err != nil {
+		tb.Fatalf("reset pg_stat_statements before Execute: %v", err)
+	}
+	var execRes csvimport.ExecuteResult
+	var execErr error
+	execElapsed, execPeakHeap, execTotalAlloc := measurePeakHeapDelta(func() {
+		execRes, execErr = csvSvc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, true)
+	})
+	if execErr != nil {
+		tb.Fatalf("Execute onboard_3000.csv: %v", execErr)
+	}
+	execStats, err = queryCSVStatMetrics(ctx, pool)
+	if err != nil {
+		tb.Fatalf("queryCSVStatMetrics Execute: %v", err)
+	}
+	execJSON, err := json.Marshal(execRes)
+	if err != nil {
+		tb.Fatalf("json.Marshal ExecuteResult: %v", err)
+	}
+	if execRes.TotalRows != 3000 || execRes.SucceededRows != 2970 || execRes.FailedRows != 30 || len(execRes.CreatedGroups) != 10 || execRes.ErrorCSV == nil {
+		tb.Fatalf("unexpected execute counts: total=%d succeeded=%d failed=%d created_groups=%d has_error_csv=%v",
+			execRes.TotalRows, execRes.SucceededRows, execRes.FailedRows, len(execRes.CreatedGroups), execRes.ErrorCSV != nil)
+	}
+	for _, r := range execRes.Results {
+		if r.Status == csvimport.ExecuteSucceeded && r.Values != nil {
+			tb.Fatalf("expected omitted Values on SUCCEEDED execute row %d", r.RowNumber)
+		}
+	}
+
+	preMS = float64(preElapsed.Microseconds()) / 1000.0
+	execMS = float64(execElapsed.Microseconds()) / 1000.0
+	execJSONLen = len(execJSON)
+	peakHeapBytes = execPeakHeap
+
+	tb.Logf("onboard_3000 Preflight: %.2f ms, sql_calls=%d", preMS, preStats.totalCalls)
+	tb.Logf("onboard_3000 Execute: %.2f ms, sql_calls=%d, savepoints=%d, advisory_locks=%d, json_bytes=%d, peak_heap_mib=%.2f, total_alloc_mib=%.2f",
+		execMS, execStats.totalCalls, execStats.savepointCalls, execStats.advisoryLockCalls, execJSONLen,
+		float64(peakHeapBytes)/(1024*1024), float64(execTotalAlloc)/(1024*1024))
+
+	if preElapsed > 250*time.Millisecond {
+		tb.Fatalf("Preflight exceeded 250 ms budget: %.2f ms", preMS)
+	}
+	if preStats.totalCalls > 10 {
+		tb.Fatalf("Preflight exceeded 10 SQL calls budget: %d", preStats.totalCalls)
+	}
+	if execElapsed > 2500*time.Millisecond {
+		tb.Fatalf("Execute exceeded 2,500 ms budget: %.2f ms", execMS)
+	}
+	if execStats.totalCalls > 150 {
+		tb.Fatalf("Execute exceeded 150 SQL calls budget: %d", execStats.totalCalls)
+	}
+	if execStats.savepointCalls != 0 {
+		tb.Fatalf("Execute emitted %d SAVEPOINT statements (budget: 0)", execStats.savepointCalls)
+	}
+	if execStats.advisoryLockCalls != 1 {
+		tb.Fatalf("Execute acquired %d advisory locks (budget: 1)", execStats.advisoryLockCalls)
+	}
+	if execJSONLen > 500*1024 {
+		tb.Fatalf("Execute JSON response exceeded 500 KiB budget: %d bytes", execJSONLen)
+	}
+	if peakHeapBytes > 64*1024*1024 {
+		tb.Fatalf("Execute peak Go heap delta exceeded 64 MiB budget: %d bytes", peakHeapBytes)
+	}
+	return preMS, execMS, preStats, execStats, execJSONLen, peakHeapBytes
+}
+
+func TestThroughputTargets(t *testing.T) {
+	cluster := ensureCSVPerfCluster(t)
+	pool := cluster.cloneDatabase(t, "throughput_targets")
+	runOnboard3000ThroughputCheck(t, pool, cluster.levels, cluster.openGroups)
+}
+
+func BenchmarkCSVImport3000Students(b *testing.B) {
+	cluster := ensureCSVPerfCluster(b)
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		pool := cluster.cloneDatabase(b, fmt.Sprintf("bench_%d", i))
+		b.StartTimer()
+		preMS, execMS, preStats, execStats, execJSONLen, peakHeapBytes := runOnboard3000ThroughputCheck(b, pool, cluster.levels, cluster.openGroups)
+		b.ReportMetric(preMS, "preflight_ms")
+		b.ReportMetric(float64(preStats.totalCalls), "preflight_calls")
+		b.ReportMetric(execMS, "execute_ms")
+		b.ReportMetric(float64(execStats.totalCalls), "execute_calls")
+		b.ReportMetric(float64(execJSONLen), "execute_json_bytes")
+		b.ReportMetric(float64(peakHeapBytes)/(1024*1024), "peak_heap_mib")
+	}
 }
