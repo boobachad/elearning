@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
@@ -62,7 +63,12 @@ func (s *Server) DownloadImportTemplate(ctx context.Context, request DownloadImp
 		return DownloadImportTemplate401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
-	filename, content, err := s.csvImport.DownloadTemplate(ctx, session.ActiveRole, csvimport.Operation(request.Operation))
+	pinnedTiers, tierErr := extractTierFilters(ctx, request.Params.Tier)
+	if tierErr != nil {
+		return DownloadImportTemplate400JSONResponse{Code: "BAD_REQUEST", Message: tierErr.Error()}, nil
+	}
+
+	filename, content, err := s.csvImport.DownloadTemplateWithPinnedTiers(ctx, session.ActiveRole, csvimport.Operation(request.Operation), pinnedTiers)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -98,7 +104,8 @@ func (s *Server) PreflightImport(ctx context.Context, request PreflightImportReq
 		groupIDs = toUUIDSlice(*request.Body.AcademicGroupIds)
 	}
 
-	res, err := s.csvImport.Preflight(ctx, session.ActiveRole, csvimport.Operation(request.Body.Operation), request.Body.CsvText, groupIDs)
+	opts := toImportOptions(request.Body.ColumnMapping, request.Body.Defaults, request.Body.SkipAlreadyOnboarded)
+	res, err := s.csvImport.PreflightWithOptions(ctx, session.ActiveRole, csvimport.Operation(request.Body.Operation), request.Body.CsvText, groupIDs, opts)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -133,13 +140,15 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 		groupIDs = toUUIDSlice(*request.Body.AcademicGroupIds)
 	}
 
-	res, err := s.csvImport.Execute(
+	opts := toImportOptions(request.Body.ColumnMapping, request.Body.Defaults, request.Body.SkipAlreadyOnboarded)
+	res, err := s.csvImport.ExecuteWithOptions(
 		ctx,
 		session.ActiveRole,
 		csvimport.Operation(request.Body.Operation),
 		request.Body.CsvText,
 		groupIDs,
 		request.Body.ConfirmAutoCreateGroups,
+		opts,
 	)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -161,13 +170,40 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 	}
 
 	s.recordActorAudit(ctx, session, "csv_import.execute", "csv_import", string(res.Operation), audit.OutcomeSuccess, map[string]any{
-		"operation":            string(res.Operation),
-		"total_rows":           res.TotalRows,
-		"succeeded_rows":       res.SucceededRows,
-		"failed_rows":          res.FailedRows,
-		"created_groups_count": len(res.CreatedGroups),
+		"operation":             string(res.Operation),
+		"total_rows":            res.TotalRows,
+		"succeeded_rows":        res.SucceededRows,
+		"skipped_existing_rows": res.SkippedExistingRows,
+		"failed_rows":           res.FailedRows,
+		"created_groups_count":  len(res.CreatedGroups),
 	})
 	return ExecuteImport200JSONResponse(toAPIImportExecuteResponse(res)), nil
+}
+
+func toImportOptions(colMap *map[string]string, defaults *ImportDefaults, skipExisting *bool) csvimport.ImportOptions {
+	var opts csvimport.ImportOptions
+	if colMap != nil {
+		opts.ColumnMapping = *colMap
+	}
+	if skipExisting != nil {
+		opts.SkipAlreadyOnboarded = *skipExisting
+	}
+	if defaults != nil {
+		if defaults.DefaultTiers != nil {
+			opts.Defaults.DefaultTiers = map[string]*string(*defaults.DefaultTiers)
+		}
+		opts.Defaults.StartedAt = defaults.StartedAt
+		opts.Defaults.EffectiveAt = defaults.EffectiveAt
+		if defaults.EffectiveFrom != nil {
+			t := time.Time(defaults.EffectiveFrom.Time)
+			opts.Defaults.EffectiveFrom = &t
+		}
+		if defaults.EffectiveTo != nil {
+			t := time.Time(defaults.EffectiveTo.Time)
+			opts.Defaults.EffectiveTo = &t
+		}
+	}
+	return opts
 }
 
 func toAPIImportPreflightResponse(res csvimport.PreflightResult) ImportPreflightResponse {
@@ -189,23 +225,36 @@ func toAPIImportPreflightResponse(res csvimport.PreflightResult) ImportPreflight
 
 	rows := make([]ImportPreflightRow, 0, len(res.Rows))
 	for _, r := range res.Rows {
+		var vals *map[string]string
+		if r.Values != nil {
+			v := r.Values
+			vals = &v
+		}
 		rows = append(rows, ImportPreflightRow{
 			RowNumber:    r.RowNumber,
 			Status:       ImportPreflightRowStatus(r.Status),
-			Values:       r.Values,
+			Values:       vals,
 			ErrorCode:    r.ErrorCode,
 			ErrorMessage: r.ErrorMessage,
 		})
 	}
 
+	ignored := res.IgnoredColumns
+	if ignored == nil {
+		ignored = []string{}
+	}
+
 	return ImportPreflightResponse{
-		Operation:        CsvOperation(res.Operation),
-		Headers:          res.Headers,
-		TotalRows:        res.TotalRows,
-		ValidRows:        res.ValidRows,
-		InvalidRows:      res.InvalidRows,
-		AutoCreateGroups: previews,
-		Rows:             rows,
+		Operation:           CsvOperation(res.Operation),
+		Headers:             res.Headers,
+		IgnoredColumns:      ignored,
+		TotalRows:           res.TotalRows,
+		ValidRows:           res.ValidRows,
+		SkippedExistingRows: res.SkippedExistingRows,
+		InvalidRows:         res.InvalidRows,
+		PreviewTruncated:    res.PreviewTruncated,
+		AutoCreateGroups:    previews,
+		Rows:                rows,
 	}
 }
 
@@ -217,22 +266,34 @@ func toAPIImportExecuteResponse(res csvimport.ExecuteResult) ImportExecuteRespon
 
 	results := make([]ImportExecuteRow, 0, len(res.Results))
 	for _, r := range res.Results {
+		var vals *map[string]string
+		if r.Values != nil {
+			v := r.Values
+			vals = &v
+		}
 		results = append(results, ImportExecuteRow{
 			RowNumber:    r.RowNumber,
 			Status:       ImportExecuteRowStatus(r.Status),
-			Values:       r.Values,
+			Values:       vals,
 			ErrorCode:    r.ErrorCode,
 			ErrorMessage: r.ErrorMessage,
 		})
 	}
 
+	ignored := res.IgnoredColumns
+	if ignored == nil {
+		ignored = []string{}
+	}
+
 	return ImportExecuteResponse{
-		Operation:     CsvOperation(res.Operation),
-		TotalRows:     res.TotalRows,
-		SucceededRows: res.SucceededRows,
-		FailedRows:    res.FailedRows,
-		CreatedGroups: createdGroups,
-		Results:       results,
-		ErrorCsv:      res.ErrorCSV,
+		Operation:           CsvOperation(res.Operation),
+		IgnoredColumns:      ignored,
+		TotalRows:           res.TotalRows,
+		SucceededRows:       res.SucceededRows,
+		SkippedExistingRows: res.SkippedExistingRows,
+		FailedRows:          res.FailedRows,
+		CreatedGroups:       createdGroups,
+		Results:             results,
+		ErrorCsv:            res.ErrorCSV,
 	}
 }

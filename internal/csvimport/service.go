@@ -54,6 +54,12 @@ func (s *Service) ListTemplates(ctx context.Context, actorRole auth.Role) ([]Tem
 
 // DownloadTemplate builds a UTF-8 BOM-prefixed CSV header template for op.
 func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op Operation) (string, string, error) {
+	return s.DownloadTemplateWithPinnedTiers(ctx, actorRole, op, nil)
+}
+
+// DownloadTemplateWithPinnedTiers builds a UTF-8 BOM-prefixed CSV header template for op,
+// omitting any hierarchy tier keys pinned in pinnedTiers.
+func (s *Service) DownloadTemplateWithPinnedTiers(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) (string, string, error) {
 	if !op.Valid() {
 		return "", "", badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
 	}
@@ -70,13 +76,41 @@ func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op 
 	}
 
 	tmpl := buildTemplate(op, cfg.Levels)
-	content, err := BuildTemplateCSV(tmpl.Headers)
+	headers := tmpl.Headers
+	if len(pinnedTiers) > 0 {
+		pinnedLower := make(map[string]struct{}, len(pinnedTiers))
+		for k := range pinnedTiers {
+			pinnedLower[strings.ToLower(strings.TrimSpace(k))] = struct{}{}
+		}
+		tierKeyLower := make(map[string]struct{}, len(cfg.Levels))
+		for _, lvl := range cfg.Levels {
+			tierKeyLower[strings.ToLower(lvl.Key)] = struct{}{}
+		}
+		filtered := make([]string, 0, len(tmpl.Headers))
+		for _, h := range tmpl.Headers {
+			hl := strings.ToLower(h)
+			if _, isTier := tierKeyLower[hl]; isTier {
+				if _, isPinned := pinnedLower[hl]; isPinned {
+					continue
+				}
+			}
+			filtered = append(filtered, h)
+		}
+		headers = filtered
+	}
+
+	content, err := BuildTemplateCSV(headers)
 	if err != nil {
 		return "", "", err
 	}
 	filename := strings.ToLower(string(op)) + "_template.csv"
 	return filename, content, nil
 }
+
+const (
+	maxPreflightPreviewValidSkipped = 200
+	maxPreflightPreviewInvalid      = 500
+)
 
 // Preflight executes Stages 1-3 (header check, per-row validation & intra-file deduplication,
 // and missing AcademicGroup discovery) without mutating the database.
@@ -87,44 +121,85 @@ func (s *Service) Preflight(
 	csvText string,
 	academicGroupIDs []uuid.UUID,
 ) (PreflightResult, error) {
-	stage3, err := s.runStages1To3(ctx, actorRole, op, csvText, academicGroupIDs)
+	return s.PreflightWithOptions(ctx, actorRole, op, csvText, academicGroupIDs, ImportOptions{})
+}
+
+// PreflightWithOptions executes Stages 1-3 with column mapping, batch defaults, and idempotency options.
+func (s *Service) PreflightWithOptions(
+	ctx context.Context,
+	actorRole auth.Role,
+	op Operation,
+	csvText string,
+	academicGroupIDs []uuid.UUID,
+	opts ImportOptions,
+) (PreflightResult, error) {
+	stage3, err := s.runStages1To3(ctx, actorRole, op, csvText, academicGroupIDs, opts)
 	if err != nil {
 		return PreflightResult{}, err
 	}
 
-	rows := make([]PreflightRow, 0, len(stage3.rows))
+	rows := make([]PreflightRow, 0, min(len(stage3.rows), maxPreflightPreviewValidSkipped+maxPreflightPreviewInvalid))
 	validCount := 0
+	skippedCount := 0
 	invalidCount := 0
+	previewValidSkipped := 0
+	previewInvalid := 0
+	previewTruncated := false
+
 	for _, r := range stage3.rows {
-		if r.failure == nil {
+		switch {
+		case r.skippedExisting:
+			skippedCount++
+			if previewValidSkipped < maxPreflightPreviewValidSkipped {
+				previewValidSkipped++
+				rows = append(rows, PreflightRow{
+					RowNumber: r.rowNumber,
+					Status:    PreflightSkippedExisting,
+				})
+			} else {
+				previewTruncated = true
+			}
+		case r.failure == nil:
 			validCount++
-			rows = append(rows, PreflightRow{
-				RowNumber: r.rowNumber,
-				Status:    PreflightValid,
-				Values:    r.values,
-			})
-		} else {
+			if previewValidSkipped < maxPreflightPreviewValidSkipped {
+				previewValidSkipped++
+				rows = append(rows, PreflightRow{
+					RowNumber: r.rowNumber,
+					Status:    PreflightValid,
+				})
+			} else {
+				previewTruncated = true
+			}
+		default:
 			invalidCount++
-			code := r.failure.code
-			msg := r.failure.message
-			rows = append(rows, PreflightRow{
-				RowNumber:    r.rowNumber,
-				Status:       PreflightInvalid,
-				Values:       r.values,
-				ErrorCode:    &code,
-				ErrorMessage: &msg,
-			})
+			if previewInvalid < maxPreflightPreviewInvalid {
+				previewInvalid++
+				code := r.failure.code
+				msg := r.failure.message
+				rows = append(rows, PreflightRow{
+					RowNumber:    r.rowNumber,
+					Status:       PreflightInvalid,
+					Values:       r.values,
+					ErrorCode:    &code,
+					ErrorMessage: &msg,
+				})
+			} else {
+				previewTruncated = true
+			}
 		}
 	}
 
 	return PreflightResult{
-		Operation:        op,
-		Headers:          stage3.headers,
-		TotalRows:        len(stage3.rows),
-		ValidRows:        validCount,
-		InvalidRows:      invalidCount,
-		AutoCreateGroups: stage3.autoCreateGroups,
-		Rows:             rows,
+		Operation:           op,
+		Headers:             stage3.headers,
+		IgnoredColumns:      stage3.ignoredColumns,
+		TotalRows:           len(stage3.rows),
+		ValidRows:           validCount,
+		SkippedExistingRows: skippedCount,
+		InvalidRows:         invalidCount,
+		PreviewTruncated:    previewTruncated,
+		AutoCreateGroups:    stage3.autoCreateGroups,
+		Rows:                rows,
 	}, nil
 }
 
@@ -139,7 +214,20 @@ func (s *Service) Execute(
 	academicGroupIDs []uuid.UUID,
 	confirmAutoCreate bool,
 ) (ExecuteResult, error) {
-	stage3, err := s.runStages1To3(ctx, actorRole, op, csvText, academicGroupIDs)
+	return s.ExecuteWithOptions(ctx, actorRole, op, csvText, academicGroupIDs, confirmAutoCreate, ImportOptions{})
+}
+
+// ExecuteWithOptions re-runs Stages 1-3 with options and executes Stage 4-5.
+func (s *Service) ExecuteWithOptions(
+	ctx context.Context,
+	actorRole auth.Role,
+	op Operation,
+	csvText string,
+	academicGroupIDs []uuid.UUID,
+	confirmAutoCreate bool,
+	opts ImportOptions,
+) (ExecuteResult, error) {
+	stage3, err := s.runStages1To3(ctx, actorRole, op, csvText, academicGroupIDs, opts)
 	if err != nil {
 		return ExecuteResult{}, err
 	}
@@ -156,9 +244,19 @@ func (s *Service) Execute(
 	createdGroupsByID := make(map[uuid.UUID]academic.AcademicGroup)
 	createdGroupsOrder := make([]academic.AcademicGroup, 0)
 	succeededCount := 0
+	skippedCount := 0
 	failedCount := 0
 
 	for _, row := range stage3.rows {
+		if row.skippedExisting {
+			results = append(results, ExecuteRow{
+				RowNumber: row.rowNumber,
+				Status:    ExecuteSkippedExisting,
+			})
+			skippedCount++
+			continue
+		}
+
 		if row.failure != nil {
 			code := row.failure.code
 			msg := row.failure.message
@@ -201,7 +299,6 @@ func (s *Service) Execute(
 		results = append(results, ExecuteRow{
 			RowNumber: row.rowNumber,
 			Status:    ExecuteSucceeded,
-			Values:    row.values,
 		})
 		succeededCount++
 	}
@@ -216,19 +313,22 @@ func (s *Service) Execute(
 	}
 
 	return ExecuteResult{
-		Operation:     op,
-		TotalRows:     len(stage3.rows),
-		SucceededRows: succeededCount,
-		FailedRows:    failedCount,
-		CreatedGroups: createdGroupsOrder,
-		Results:       results,
-		ErrorCSV:      errorCSV,
+		Operation:           op,
+		IgnoredColumns:      stage3.ignoredColumns,
+		TotalRows:           len(stage3.rows),
+		SucceededRows:       succeededCount,
+		SkippedExistingRows: skippedCount,
+		FailedRows:          failedCount,
+		CreatedGroups:       createdGroupsOrder,
+		Results:             results,
+		ErrorCSV:            errorCSV,
 	}, nil
 }
 
 type stage1To3Output struct {
 	levels           []academic.HierarchyLevel
 	headers          []string
+	ignoredColumns   []string
 	targetGroupIDs   []uuid.UUID
 	rows             []validatedRow
 	autoCreateGroups []AutoCreateGroupPreview
@@ -240,6 +340,7 @@ func (s *Service) runStages1To3(
 	op Operation,
 	csvText string,
 	academicGroupIDs []uuid.UUID,
+	opts ImportOptions,
 ) (stage1To3Output, error) {
 	if !op.Valid() {
 		return stage1To3Output{}, badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
@@ -273,12 +374,15 @@ func (s *Service) runStages1To3(
 		}
 	}
 
-	parsedRows, err := ParseAndValidateHeaders(csvText, tmpl.Headers)
+	defaultTiers := normalizeDefaultTiers(cfg.Levels, opts.Defaults.DefaultTiers)
+	reqHeaders, optHeaders, knownHeaders := headerSpecForOperation(op, cfg.Levels, defaultTiers, opts.Defaults)
+
+	parsedRows, ignoredCols, err := ParseCSVWithMapping(csvText, reqHeaders, optHeaders, knownHeaders, opts.ColumnMapping)
 	if err != nil {
 		return stage1To3Output{}, err
 	}
 
-	validated, autoCreate, err := s.validateRowsStage2And3(ctx, actorRole, op, cfg.Levels, parsedRows)
+	validated, autoCreate, err := s.validateRowsStage2And3(ctx, actorRole, op, cfg.Levels, parsedRows, defaultTiers, opts)
 	if err != nil {
 		return stage1To3Output{}, err
 	}
@@ -286,6 +390,7 @@ func (s *Service) runStages1To3(
 	return stage1To3Output{
 		levels:           cfg.Levels,
 		headers:          tmpl.Headers,
+		ignoredColumns:   ignoredCols,
 		targetGroupIDs:   targetGroupIDs,
 		rows:             validated,
 		autoCreateGroups: autoCreate,
@@ -298,12 +403,14 @@ func (s *Service) validateRowsStage2And3(
 	op Operation,
 	levels []academic.HierarchyLevel,
 	parsedRows []parsedCSVRow,
+	defaultTiers map[string]*string,
+	opts ImportOptions,
 ) ([]validatedRow, []AutoCreateGroupPreview, error) {
 	today := academic.NormalizeDate(time.Now().UTC())
 	seenStrings := make(map[string]struct{})
 	seenSecondary := make(map[string]struct{})
 	seenStudentIDs := make(map[uuid.UUID]struct{})
-	autoCreateSeen := make(map[string]struct{})
+	autoCreateMap := make(map[string]AutoCreateGroupPreview)
 	autoCreateList := make([]AutoCreateGroupPreview, 0)
 
 	out := make([]validatedRow, 0, len(parsedRows))
@@ -322,13 +429,15 @@ func (s *Service) validateRowsStage2And3(
 		var valErr error
 		switch op {
 		case OpAcademicGroupCreate:
-			vr.parsed, vr.failure, valErr = s.validateAcademicGroupCreateRow(ctx, levels, pr.values, seenStrings)
+			vr.parsed, vr.failure, valErr = s.validateAcademicGroupCreateRow(ctx, levels, pr.values, defaultTiers, opts.Defaults, seenStrings)
 		case OpStudentOnboarding:
-			vr.parsed, vr.autoCreateTarget, vr.failure, valErr = s.validateStudentOnboardingRow(ctx, levels, pr.values, today, seenStrings, seenSecondary)
+			vr.parsed, vr.autoCreateTarget, vr.skippedExisting, vr.failure, valErr = s.validateStudentOnboardingRow(ctx, levels, pr.values, defaultTiers, opts, today, seenStrings, seenSecondary)
 		case OpProgression:
-			vr.parsed, vr.autoCreateTarget, vr.failure, valErr = s.validateProgressionRow(ctx, levels, pr.values, today, seenStudentIDs, seenStrings, seenSecondary)
+			vr.parsed, vr.autoCreateTarget, vr.failure, valErr = s.validateProgressionRow(ctx, levels, pr.values, defaultTiers, opts.Defaults, today, seenStudentIDs, seenStrings, seenSecondary)
 		case OpCorrection:
-			vr.parsed, vr.failure, valErr = s.validateCorrectionRow(ctx, levels, pr.values, seenStudentIDs, seenStrings, seenSecondary)
+			vr.parsed, vr.failure, valErr = s.validateCorrectionRow(ctx, levels, pr.values, defaultTiers, seenStudentIDs, seenStrings, seenSecondary)
+		case OpStudentConclude:
+			vr.parsed, vr.failure, valErr = s.validateStudentConcludeRow(ctx, pr.values, opts.Defaults, seenStudentIDs, seenStrings, seenSecondary)
 		case OpSubjectContextAssignment:
 			vr.parsed, vr.failure, valErr = s.validateSubjectContextRow(ctx, pr.values, seenStrings)
 		case OpSpecialGroupMembership:
@@ -342,9 +451,17 @@ func (s *Service) validateRowsStage2And3(
 			return nil, nil, valErr
 		}
 
-		if vr.failure == nil && vr.autoCreateTarget != nil {
-			if _, ok := autoCreateSeen[vr.autoCreateTarget.CanonicalKey]; !ok {
-				autoCreateSeen[vr.autoCreateTarget.CanonicalKey] = struct{}{}
+		if vr.failure == nil && !vr.skippedExisting && vr.autoCreateTarget != nil {
+			if existing, ok := autoCreateMap[vr.autoCreateTarget.CanonicalKey]; ok {
+				if !sameDateRange(existing.EffectiveFrom, existing.EffectiveTo, vr.autoCreateTarget.EffectiveFrom, vr.autoCreateTarget.EffectiveTo) {
+					vr.failure = &rowFailure{
+						code:    ErrCodeConflictingAutoCreateDates,
+						message: fmt.Sprintf("Conflicting effective_from/effective_to dates for auto-created group %q", vr.autoCreateTarget.Label),
+					}
+					vr.autoCreateTarget = nil
+				}
+			} else {
+				autoCreateMap[vr.autoCreateTarget.CanonicalKey] = *vr.autoCreateTarget
 				autoCreateList = append(autoCreateList, *vr.autoCreateTarget)
 			}
 		}
@@ -359,22 +476,44 @@ func (s *Service) validateAcademicGroupCreateRow(
 	ctx context.Context,
 	levels []academic.HierarchyLevel,
 	values map[string]string,
+	defaultTiers map[string]*string,
+	defaults ImportDefaults,
 	seenCanonical map[string]struct{},
 ) (academicGroupCreateData, *rowFailure, error) {
-	rawTiers := extractRawTiers(levels, values)
+	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
+	if tierFail != nil {
+		return academicGroupCreateData{}, tierFail, nil
+	}
 	tiersDisplay, _, canonicalKey, err := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if err != nil {
 		code, msg := classifyRowError(err)
 		return academicGroupCreateData{}, &rowFailure{code: code, message: msg}, nil
 	}
 
-	effFrom, fail := parseRequiredDate(values["effective_from"], "effective_from")
-	if fail != nil {
-		return academicGroupCreateData{}, fail, nil
+	var effFrom time.Time
+	switch {
+	case strings.TrimSpace(values["effective_from"]) != "":
+		var fail *rowFailure
+		effFrom, fail = parseRequiredDate(values["effective_from"], "effective_from")
+		if fail != nil {
+			return academicGroupCreateData{}, fail, nil
+		}
+	case defaults.EffectiveFrom != nil:
+		effFrom = academic.NormalizeDate(*defaults.EffectiveFrom)
+	default:
+		return academicGroupCreateData{}, &rowFailure{code: ErrCodeInvalidDate, message: "effective_from is required (YYYY-MM-DD)"}, nil
 	}
-	effTo, fail := parseOptionalDate(values["effective_to"], "effective_to")
-	if fail != nil {
-		return academicGroupCreateData{}, fail, nil
+
+	var effTo *time.Time
+	if strings.TrimSpace(values["effective_to"]) != "" {
+		var fail *rowFailure
+		effTo, fail = parseOptionalDate(values["effective_to"], "effective_to")
+		if fail != nil {
+			return academicGroupCreateData{}, fail, nil
+		}
+	} else if defaults.EffectiveTo != nil {
+		t := academic.NormalizeDate(*defaults.EffectiveTo)
+		effTo = &t
 	}
 	if effTo != nil && effTo.Before(effFrom) {
 		return academicGroupCreateData{}, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
@@ -402,84 +541,125 @@ func (s *Service) validateStudentOnboardingRow(
 	ctx context.Context,
 	levels []academic.HierarchyLevel,
 	values map[string]string,
+	defaultTiers map[string]*string,
+	opts ImportOptions,
 	today time.Time,
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
-) (studentOnboardingData, *AutoCreateGroupPreview, *rowFailure, error) {
+) (studentOnboardingData, *AutoCreateGroupPreview, bool, *rowFailure, error) {
 	name := strings.TrimSpace(values["name"])
 	if name == "" {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeInvalidInput, message: "name is required"}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeInvalidInput, message: "name is required"}, nil
 	}
 	email, fail := normalizeEmail(values["email"])
 	if fail != nil {
-		return studentOnboardingData{}, nil, fail, nil
+		return studentOnboardingData{}, nil, false, fail, nil
 	}
 	enrollment := strings.TrimSpace(values["enrollment_number"])
 	if enrollment == "" {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeAffiliationRequired, message: "enrollment_number is required"}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeAffiliationRequired, message: "enrollment_number is required"}, nil
 	}
 
 	if _, dup := seenEmails[email]; dup {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate email %q in CSV", email)}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate email %q in CSV", email)}, nil
 	}
 	enrKey := strings.ToLower(enrollment)
 	if _, dup := seenEnrollments[enrKey]; dup {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate enrollment_number %q in CSV", enrollment)}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate enrollment_number %q in CSV", enrollment)}, nil
 	}
 	seenEmails[email] = struct{}{}
 	seenEnrollments[enrKey] = struct{}{}
 
-	rawTiers := extractRawTiers(levels, values)
+	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
+	if tierFail != nil {
+		return studentOnboardingData{}, nil, false, tierFail, nil
+	}
 	tiersDisplay, _, canonicalKey, err := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if err != nil {
 		code, msg := classifyRowError(err)
-		return studentOnboardingData{}, nil, &rowFailure{code: code, message: msg}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: code, message: msg}, nil
 	}
 
 	startedAt := time.Now().UTC()
 	if rawStarted := strings.TrimSpace(values["started_at"]); rawStarted != "" {
 		parsedTS, tsFail := parseTimestampFlexible(rawStarted, "started_at")
 		if tsFail != nil {
-			return studentOnboardingData{}, nil, tsFail, nil
+			return studentOnboardingData{}, nil, false, tsFail, nil
 		}
 		startedAt = parsedTS
+	} else if opts.Defaults.StartedAt != nil {
+		startedAt = opts.Defaults.StartedAt.UTC()
 	}
 
 	effFrom := today
 	if rawFrom := strings.TrimSpace(values["effective_from"]); rawFrom != "" {
 		parsedFrom, dateFail := parseRequiredDate(rawFrom, "effective_from")
 		if dateFail != nil {
-			return studentOnboardingData{}, nil, dateFail, nil
+			return studentOnboardingData{}, nil, false, dateFail, nil
 		}
 		effFrom = parsedFrom
+	} else if opts.Defaults.EffectiveFrom != nil {
+		effFrom = academic.NormalizeDate(*opts.Defaults.EffectiveFrom)
 	}
 
-	effTo, dateFail := parseOptionalDate(values["effective_to"], "effective_to")
-	if dateFail != nil {
-		return studentOnboardingData{}, nil, dateFail, nil
+	var effTo *time.Time
+	if strings.TrimSpace(values["effective_to"]) != "" {
+		var dateFail *rowFailure
+		effTo, dateFail = parseOptionalDate(values["effective_to"], "effective_to")
+		if dateFail != nil {
+			return studentOnboardingData{}, nil, false, dateFail, nil
+		}
+	} else if opts.Defaults.EffectiveTo != nil {
+		t := academic.NormalizeDate(*opts.Defaults.EffectiveTo)
+		effTo = &t
 	}
 	if effTo != nil && effTo.Before(effFrom) {
-		return studentOnboardingData{}, nil, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
+		return studentOnboardingData{}, nil, false, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
 	}
 
-	if _, dbErr := s.queries.GetPersonDetailsByEmailLower(ctx, email); dbErr == nil {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeEmailAlreadyExists, message: fmt.Sprintf("A person with email %q already exists", email)}, nil
-	} else if !errors.Is(dbErr, pgx.ErrNoRows) {
-		return studentOnboardingData{}, nil, nil, fmt.Errorf("check person email: %w", dbErr)
+	byEmail, emailErr := s.queries.GetPersonDetailsByEmailLower(ctx, email)
+	if emailErr != nil && !errors.Is(emailErr, pgx.ErrNoRows) {
+		return studentOnboardingData{}, nil, false, nil, fmt.Errorf("check person email: %w", emailErr)
+	}
+	byEnroll, enrollErr := s.queries.GetPersonDetailsByEnrollmentLower(ctx, enrollment)
+	if enrollErr != nil && !errors.Is(enrollErr, pgx.ErrNoRows) {
+		return studentOnboardingData{}, nil, false, nil, fmt.Errorf("check enrollment number: %w", enrollErr)
 	}
 
-	if _, dbErr := s.queries.GetStudentAffiliationByEnrollmentLower(ctx, enrollment); dbErr == nil {
-		return studentOnboardingData{}, nil, &rowFailure{code: ErrCodeEnrollmentAlreadyExists, message: fmt.Sprintf("Enrollment number %q already exists", enrollment)}, nil
-	} else if !errors.Is(dbErr, pgx.ErrNoRows) {
-		return studentOnboardingData{}, nil, nil, fmt.Errorf("check enrollment number: %w", dbErr)
+	if opts.SkipAlreadyOnboarded && emailErr == nil && enrollErr == nil {
+		emailPersonID, idErr1 := uuidFromPG(byEmail.ID)
+		enrollPersonID, idErr2 := uuidFromPG(byEnroll.ID)
+		if idErr1 != nil || idErr2 != nil {
+			return studentOnboardingData{}, nil, false, nil, fmt.Errorf("decode person id")
+		}
+		if emailPersonID == enrollPersonID {
+			if existingGrp, grpErr := s.queries.GetAcademicGroupByCanonicalKey(ctx, canonicalKey); grpErr == nil {
+				if active, actErr := s.queries.GetActiveStudentMembershipReadOnly(ctx, byEmail.ID); actErr == nil {
+					if active.AcademicGroupID == existingGrp.ID {
+						return studentOnboardingData{}, nil, true, nil, nil
+					}
+				} else if !errors.Is(actErr, pgx.ErrNoRows) {
+					return studentOnboardingData{}, nil, false, nil, fmt.Errorf("check active membership for skip_already_onboarded: %w", actErr)
+				}
+			} else if !errors.Is(grpErr, pgx.ErrNoRows) {
+				return studentOnboardingData{}, nil, false, nil, fmt.Errorf("check target group for skip_already_onboarded: %w", grpErr)
+			}
+		}
+	}
+
+	if emailErr == nil {
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeEmailAlreadyExists, message: fmt.Sprintf("A person with email %q already exists", email)}, nil
+	}
+	if enrollErr == nil {
+		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeEnrollmentAlreadyExists, message: fmt.Sprintf("Enrollment number %q already exists", enrollment)}, nil
 	}
 
 	autoPreview, grpFail, grpErr := s.inspectTargetGroupForAutoCreate(ctx, levels, tiersDisplay, canonicalKey, effFrom, effTo, today)
 	if grpErr != nil {
-		return studentOnboardingData{}, nil, nil, grpErr
+		return studentOnboardingData{}, nil, false, nil, grpErr
 	}
 	if grpFail != nil {
-		return studentOnboardingData{}, nil, grpFail, nil
+		return studentOnboardingData{}, nil, false, grpFail, nil
 	}
 
 	return studentOnboardingData{
@@ -491,13 +671,15 @@ func (s *Service) validateStudentOnboardingRow(
 		startedAt:        startedAt,
 		effectiveFrom:    effFrom,
 		effectiveTo:      effTo,
-	}, autoPreview, nil, nil
+	}, autoPreview, false, nil, nil
 }
 
 func (s *Service) validateProgressionRow(
 	ctx context.Context,
 	levels []academic.HierarchyLevel,
 	values map[string]string,
+	defaultTiers map[string]*string,
+	defaults ImportDefaults,
 	today time.Time,
 	seenStudentIDs map[uuid.UUID]struct{},
 	seenEmails map[string]struct{},
@@ -511,19 +693,26 @@ func (s *Service) validateProgressionRow(
 		return progressionData{}, nil, fail, nil
 	}
 
-	rawEffAt := strings.TrimSpace(values["effective_at"])
-	if rawEffAt == "" {
+	var effectiveAt time.Time
+	if rawEffAt := strings.TrimSpace(values["effective_at"]); rawEffAt != "" {
+		var tsFail *rowFailure
+		effectiveAt, tsFail = parseTimestampFlexible(rawEffAt, "effective_at")
+		if tsFail != nil {
+			return progressionData{}, nil, tsFail, nil
+		}
+	} else if defaults.EffectiveAt != nil {
+		effectiveAt = defaults.EffectiveAt.UTC()
+	} else {
 		return progressionData{}, nil, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
-	}
-	effectiveAt, tsFail := parseTimestampFlexible(rawEffAt, "effective_at")
-	if tsFail != nil {
-		return progressionData{}, nil, tsFail, nil
 	}
 	if !effectiveAt.After(activeStartedAt) {
 		return progressionData{}, nil, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}, nil
 	}
 
-	rawTiers := extractRawTiers(levels, values)
+	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
+	if tierFail != nil {
+		return progressionData{}, nil, tierFail, nil
+	}
 	tiersDisplay, _, canonicalKey, tierErr := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if tierErr != nil {
 		code, msg := classifyRowError(tierErr)
@@ -537,10 +726,19 @@ func (s *Service) validateProgressionRow(
 			return progressionData{}, nil, dateFail, nil
 		}
 		effFrom = parsedFrom
+	} else if defaults.EffectiveFrom != nil {
+		effFrom = academic.NormalizeDate(*defaults.EffectiveFrom)
 	}
-	effTo, dateFail := parseOptionalDate(values["effective_to"], "effective_to")
-	if dateFail != nil {
-		return progressionData{}, nil, dateFail, nil
+	var effTo *time.Time
+	if strings.TrimSpace(values["effective_to"]) != "" {
+		var dateFail *rowFailure
+		effTo, dateFail = parseOptionalDate(values["effective_to"], "effective_to")
+		if dateFail != nil {
+			return progressionData{}, nil, dateFail, nil
+		}
+	} else if defaults.EffectiveTo != nil {
+		t := academic.NormalizeDate(*defaults.EffectiveTo)
+		effTo = &t
 	}
 	if effTo != nil && effTo.Before(effFrom) {
 		return progressionData{}, nil, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
@@ -599,6 +797,7 @@ func (s *Service) validateCorrectionRow(
 	ctx context.Context,
 	levels []academic.HierarchyLevel,
 	values map[string]string,
+	defaultTiers map[string]*string,
 	seenStudentIDs map[uuid.UUID]struct{},
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
@@ -611,7 +810,10 @@ func (s *Service) validateCorrectionRow(
 		return correctionData{}, fail, nil
 	}
 
-	rawTiers := extractRawTiers(levels, values)
+	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
+	if tierFail != nil {
+		return correctionData{}, tierFail, nil
+	}
 	_, _, canonicalKey, tierErr := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if tierErr != nil {
 		code, msg := classifyRowError(tierErr)
@@ -636,6 +838,45 @@ func (s *Service) validateCorrectionRow(
 	return correctionData{
 		studentID:     studentID,
 		targetGroupID: targetGroupID,
+	}, nil, nil
+}
+
+func (s *Service) validateStudentConcludeRow(
+	ctx context.Context,
+	values map[string]string,
+	defaults ImportDefaults,
+	seenStudentIDs map[uuid.UUID]struct{},
+	seenEmails map[string]struct{},
+	seenEnrollments map[string]struct{},
+) (studentConcludeData, *rowFailure, error) {
+	studentID, _, activeStartedAt, fail, err := s.resolveStudentWithActivePlacement(ctx, values, seenStudentIDs, seenEmails, seenEnrollments)
+	if err != nil {
+		return studentConcludeData{}, nil, err
+	}
+	if fail != nil {
+		return studentConcludeData{}, fail, nil
+	}
+
+	var effectiveAt time.Time
+	if rawEffAt := strings.TrimSpace(values["effective_at"]); rawEffAt != "" {
+		var tsFail *rowFailure
+		effectiveAt, tsFail = parseTimestampFlexible(rawEffAt, "effective_at")
+		if tsFail != nil {
+			return studentConcludeData{}, tsFail, nil
+		}
+	} else if defaults.EffectiveAt != nil {
+		effectiveAt = defaults.EffectiveAt.UTC()
+	} else {
+		return studentConcludeData{}, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
+	}
+
+	if !effectiveAt.After(activeStartedAt) {
+		return studentConcludeData{}, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}, nil
+	}
+
+	return studentConcludeData{
+		studentID:   studentID,
+		effectiveAt: effectiveAt,
 	}, nil, nil
 }
 
@@ -1176,6 +1417,11 @@ func (s *Service) executeValidRow(
 		_, err := s.academic.CorrectionPlacement(ctx, data.studentID, data.targetGroupID)
 		return nil, err
 
+	case OpStudentConclude:
+		data := row.parsed.(studentConcludeData)
+		_, err := s.academic.ConcludePlacement(ctx, data.studentID, data.effectiveAt)
+		return nil, err
+
 	case OpSubjectContextAssignment:
 		data := row.parsed.(subjectContextData)
 		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -1390,6 +1636,15 @@ func buildTemplate(op Operation, levels []academic.HierarchyLevel) Template {
 			RequiresAcademicGroups:  false,
 			SupportsAutoCreateGroup: false,
 		}
+	case OpStudentConclude:
+		return Template{
+			Operation:               op,
+			Label:                   "Student Conclude",
+			Description:             "Conclude active student cohort placements at effective_at (graduations, withdrawals, exits).",
+			Headers:                 []string{"enrollment_number", "email", "effective_at"},
+			RequiresAcademicGroups:  false,
+			SupportsAutoCreateGroup: false,
+		}
 	case OpSubjectContextAssignment:
 		return Template{
 			Operation:               op,
@@ -1458,6 +1713,8 @@ func capabilityForOperation(op Operation) auth.Capability {
 		return auth.CapStudentAcademicGroupTransition
 	case OpCorrection:
 		return auth.CapStudentAcademicGroupCorrection
+	case OpStudentConclude:
+		return auth.CapStudentAcademicGroupConclude
 	case OpSubjectContextAssignment:
 		return auth.CapSubjectContextAssignmentAdd
 	case OpSpecialGroupMembership:
@@ -1469,18 +1726,153 @@ func capabilityForOperation(op Operation) auth.Capability {
 	}
 }
 
-func extractRawTiers(levels []academic.HierarchyLevel, values map[string]string) map[string]*string {
+func normalizeDefaultTiers(levels []academic.HierarchyLevel, raw map[string]*string) map[string]*string {
+	if len(raw) == 0 {
+		return nil
+	}
+	levelByLower := make(map[string]string, len(levels))
+	for _, lvl := range levels {
+		levelByLower[strings.ToLower(lvl.Key)] = lvl.Key
+	}
+	out := make(map[string]*string, len(raw))
+	for k, v := range raw {
+		canonicalKey := strings.TrimSpace(k)
+		if mapped, ok := levelByLower[strings.ToLower(canonicalKey)]; ok {
+			canonicalKey = mapped
+		}
+		if v == nil {
+			out[canonicalKey] = nil
+			continue
+		}
+		trimmed := strings.TrimSpace(*v)
+		if trimmed == "" || strings.EqualFold(trimmed, "__none__") {
+			out[canonicalKey] = nil
+			continue
+		}
+		valCopy := trimmed
+		out[canonicalKey] = &valCopy
+	}
+	return out
+}
+
+func headerSpecForOperation(
+	op Operation,
+	levels []academic.HierarchyLevel,
+	defaultTiers map[string]*string,
+	defaults ImportDefaults,
+) (required []string, optional []string, known []string) {
+	splitTiers := func() (reqTiers, optTiers []string) {
+		for _, lvl := range levels {
+			if _, pinned := defaultTiers[lvl.Key]; pinned || !lvl.IsRequired {
+				optTiers = append(optTiers, lvl.Key)
+			} else {
+				reqTiers = append(reqTiers, lvl.Key)
+			}
+		}
+		return reqTiers, optTiers
+	}
+
+	switch op {
+	case OpAcademicGroupCreate:
+		reqTiers, optTiers := splitTiers()
+		required = append(required, reqTiers...)
+		optional = append(optional, optTiers...)
+		optional = append(optional, "effective_to")
+		if defaults.EffectiveFrom != nil {
+			optional = append(optional, "effective_from")
+		} else {
+			required = append(required, "effective_from")
+		}
+	case OpStudentOnboarding:
+		reqTiers, optTiers := splitTiers()
+		required = append(required, "name", "email", "enrollment_number")
+		required = append(required, reqTiers...)
+		optional = append(optional, "phone", "started_at", "effective_from", "effective_to")
+		optional = append(optional, optTiers...)
+	case OpProgression:
+		reqTiers, optTiers := splitTiers()
+		required = append(required, reqTiers...)
+		optional = append(optional, "enrollment_number", "email", "effective_from", "effective_to")
+		optional = append(optional, optTiers...)
+		if defaults.EffectiveAt != nil {
+			optional = append(optional, "effective_at")
+		} else {
+			required = append(required, "effective_at")
+		}
+	case OpCorrection:
+		reqTiers, optTiers := splitTiers()
+		required = append(required, reqTiers...)
+		optional = append(optional, "enrollment_number", "email")
+		optional = append(optional, optTiers...)
+	case OpStudentConclude:
+		optional = append(optional, "enrollment_number", "email")
+		if defaults.EffectiveAt != nil {
+			optional = append(optional, "effective_at")
+		} else {
+			required = append(required, "effective_at")
+		}
+	case OpSubjectContextAssignment:
+		required = append(required, "subject_code", "subject_name")
+	case OpSpecialGroupMembership:
+		required = append(required, "special_group_anchor_id", "email")
+	case OpEmployeeOnboarding:
+		required = append(required, "name", "email", "role")
+		optional = append(optional, "phone", "employee_id")
+	}
+
+	known = make([]string, 0, len(required)+len(optional))
+	known = append(known, required...)
+	known = append(known, optional...)
+	return required, optional, known
+}
+
+func mergeRowTiersWithDefaults(
+	levels []academic.HierarchyLevel,
+	values map[string]string,
+	defaultTiers map[string]*string,
+) (map[string]*string, *rowFailure) {
 	out := make(map[string]*string, len(levels))
 	for _, lvl := range levels {
-		val := strings.TrimSpace(values[lvl.Key])
-		if val == "" {
+		csvVal := strings.TrimSpace(values[lvl.Key])
+		if defVal, pinned := defaultTiers[lvl.Key]; pinned {
+			if csvVal != "" {
+				if defVal == nil {
+					return nil, &rowFailure{
+						code:    ErrCodePrefixValueConflict,
+						message: fmt.Sprintf("Column %q has value %q, which conflicts with pinned (None) default", lvl.Key, csvVal),
+					}
+				}
+				if !strings.EqualFold(csvVal, *defVal) {
+					return nil, &rowFailure{
+						code:    ErrCodePrefixValueConflict,
+						message: fmt.Sprintf("Column %q has value %q, which conflicts with pinned default %q", lvl.Key, csvVal, *defVal),
+					}
+				}
+			}
+			out[lvl.Key] = defVal
+			continue
+		}
+		if csvVal == "" || strings.EqualFold(csvVal, "__none__") {
 			out[lvl.Key] = nil
 		} else {
-			v := val
+			v := csvVal
 			out[lvl.Key] = &v
 		}
 	}
-	return out
+	return out, nil
+}
+
+func sameDateRange(aFrom time.Time, aTo *time.Time, bFrom time.Time, bTo *time.Time) bool {
+	if !aFrom.Equal(bFrom) {
+		return false
+	}
+	if (aTo == nil) != (bTo == nil) {
+		return false
+	}
+	if aTo != nil && !aTo.Equal(*bTo) {
+		return false
+	}
+	return true
 }
 
 func parseRequiredDate(raw, field string) (time.Time, *rowFailure) {

@@ -101,55 +101,148 @@ func BuildErrorCSV(headers []string, failedRows []ExecuteRow) (string, error) {
 	return buf.String(), nil
 }
 
-// ParseAndValidateHeaders strips UTF-8 BOM, parses CSV records, and enforces exact
-// case-insensitive trimmed header parity with expectedHeaders.
-func ParseAndValidateHeaders(csvText string, expectedHeaders []string) ([]parsedCSVRow, error) {
+const (
+	// MaxCSVBytes is the 5 MiB raw csv_text payload ceiling.
+	MaxCSVBytes = 5 * 1024 * 1024
+	// MaxCSVRows is the 5,000 data row ceiling per import request.
+	MaxCSVRows = 5000
+)
+
+// ParseCSVWithMapping strips UTF-8 BOM, enforces size/row limits, resolves headers
+// order-independently with optional column_mapping, records unrecognized columns in
+// ignoredColumns, and strips a single leading "'" before "+" on phone cells when
+// re-uploading an error_csv (both error_code and error_message ignored).
+func ParseCSVWithMapping(
+	csvText string,
+	requiredHeaders []string,
+	optionalHeaders []string,
+	knownHeaders []string,
+	columnMapping map[string]string,
+) ([]parsedCSVRow, []string, error) {
+	if len(csvText) > MaxCSVBytes {
+		return nil, nil, badRequestError(ErrCodeCSVLimitExceeded, fmt.Sprintf("CSV payload exceeds %d bytes (5 MiB) limit", MaxCSVBytes))
+	}
+
 	cleaned := StripBOM(csvText)
 	if strings.TrimSpace(cleaned) == "" {
-		return nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("CSV header row is missing; expected [%s]", strings.Join(expectedHeaders, ", ")))
+		return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("CSV header row is missing; expected [%s]", strings.Join(requiredHeaders, ", ")))
 	}
 
 	reader := csv.NewReader(strings.NewReader(cleaned))
 	reader.FieldsPerRecord = -1
 	records, err := reader.ReadAll()
 	if err != nil {
-		return nil, badRequestError(ErrCodeInvalidCSVFormat, fmt.Sprintf("Malformed CSV input: %v", err))
+		return nil, nil, badRequestError(ErrCodeInvalidCSVFormat, fmt.Sprintf("Malformed CSV input: %v", err))
 	}
 	if len(records) == 0 {
-		return nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("CSV header row is missing; expected [%s]", strings.Join(expectedHeaders, ", ")))
+		return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("CSV header row is missing; expected [%s]", strings.Join(requiredHeaders, ", ")))
+	}
+
+	dataRowCount := len(records) - 1
+	if dataRowCount > MaxCSVRows {
+		return nil, nil, badRequestError(ErrCodeCSVLimitExceeded, fmt.Sprintf("CSV contains %d data rows, exceeding the %d row limit", dataRowCount, MaxCSVRows))
+	}
+
+	normMap := make(map[string]string, len(columnMapping))
+	seenTargets := make(map[string]struct{}, len(columnMapping))
+	for raw, target := range columnMapping {
+		rawKey := strings.ToLower(strings.TrimSpace(raw))
+		targetTrim := strings.TrimSpace(target)
+		if rawKey == "" || targetTrim == "" {
+			continue
+		}
+		if _, dupRaw := normMap[rawKey]; dupRaw {
+			return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("Duplicate source header %q in column_mapping", strings.TrimSpace(raw)))
+		}
+		targetLower := strings.ToLower(targetTrim)
+		if _, dupTarget := seenTargets[targetLower]; dupTarget {
+			return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("Duplicate canonical target %q in column_mapping", targetTrim))
+		}
+		seenTargets[targetLower] = struct{}{}
+		normMap[rawKey] = targetTrim
+	}
+
+	knownByLower := make(map[string]string, len(requiredHeaders)+len(optionalHeaders)+len(knownHeaders))
+	for _, h := range knownHeaders {
+		knownByLower[strings.ToLower(h)] = h
+	}
+	for _, h := range optionalHeaders {
+		knownByLower[strings.ToLower(h)] = h
+	}
+	for _, h := range requiredHeaders {
+		knownByLower[strings.ToLower(h)] = h
 	}
 
 	actualHeaders := records[0]
-	if len(actualHeaders) != len(expectedHeaders) {
-		return nil, badRequestError(
-			ErrCodeInvalidCSVHeaders,
-			fmt.Sprintf("CSV headers mismatch: expected [%s], got [%s]", strings.Join(expectedHeaders, ", "), strings.Join(trimAll(actualHeaders), ", ")),
-		)
-	}
-	for i, expected := range expectedHeaders {
-		actual := strings.TrimSpace(StripBOM(actualHeaders[i]))
-		if !strings.EqualFold(actual, expected) {
-			return nil, badRequestError(
-				ErrCodeInvalidCSVHeaders,
-				fmt.Sprintf("CSV header mismatch at column %d: expected %q, got %q", i+1, expected, actual),
-			)
+	colToCanonical := make([]string, len(actualHeaders))
+	seenCanonical := make(map[string]struct{}, len(actualHeaders))
+	ignoredColumns := make([]string, 0)
+
+	for i, raw := range actualHeaders {
+		hdr := strings.TrimSpace(StripBOM(raw))
+		if hdr == "" {
+			return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("CSV header at column %d is empty", i+1))
+		}
+		target := hdr
+		if mapped, ok := normMap[strings.ToLower(hdr)]; ok {
+			target = mapped
+		}
+		targetLower := strings.ToLower(target)
+		if canonical, ok := knownByLower[targetLower]; ok {
+			if _, dup := seenCanonical[targetLower]; dup {
+				return nil, nil, badRequestError(ErrCodeInvalidCSVHeaders, fmt.Sprintf("Duplicate canonical column %q", canonical))
+			}
+			seenCanonical[targetLower] = struct{}{}
+			colToCanonical[i] = canonical
+		} else {
+			ignoredColumns = append(ignoredColumns, hdr)
 		}
 	}
 
-	rows := make([]parsedCSVRow, 0, len(records)-1)
+	missing := make([]string, 0)
+	for _, req := range requiredHeaders {
+		if _, ok := seenCanonical[strings.ToLower(req)]; !ok {
+			missing = append(missing, req)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, nil, badRequestError(
+			ErrCodeInvalidCSVHeaders,
+			fmt.Sprintf("Missing required CSV header(s): [%s]", strings.Join(missing, ", ")),
+		)
+	}
+
+	hasErrorCode := false
+	hasErrorMsg := false
+	for _, col := range ignoredColumns {
+		if strings.EqualFold(col, "error_code") {
+			hasErrorCode = true
+		} else if strings.EqualFold(col, "error_message") {
+			hasErrorMsg = true
+		}
+	}
+	isErrorCSVReupload := hasErrorCode && hasErrorMsg
+
+	rows := make([]parsedCSVRow, 0, dataRowCount)
 	for idx, rec := range records[1:] {
 		rowNum := idx + 1
-		values := make(map[string]string, len(expectedHeaders))
-		for i, hdr := range expectedHeaders {
-			if i < len(rec) {
-				values[hdr] = strings.TrimSpace(rec[i])
-			} else {
-				values[hdr] = ""
+		values := make(map[string]string, len(seenCanonical))
+		for i, canonical := range colToCanonical {
+			if canonical == "" {
+				continue
 			}
+			val := ""
+			if i < len(rec) {
+				val = strings.TrimSpace(rec[i])
+			}
+			if isErrorCSVReupload && canonical == "phone" && strings.HasPrefix(val, "'+") {
+				val = val[1:]
+			}
+			values[canonical] = val
 		}
 		var colErr string
-		if len(rec) != len(expectedHeaders) {
-			colErr = fmt.Sprintf("Row %d has %d columns; expected %d", rowNum, len(rec), len(expectedHeaders))
+		if len(rec) != len(actualHeaders) {
+			colErr = fmt.Sprintf("Row %d has %d columns; expected %d", rowNum, len(rec), len(actualHeaders))
 		}
 		rows = append(rows, parsedCSVRow{
 			rowNumber: rowNum,
@@ -157,13 +250,5 @@ func ParseAndValidateHeaders(csvText string, expectedHeaders []string) ([]parsed
 			colErr:    colErr,
 		})
 	}
-	return rows, nil
-}
-
-func trimAll(in []string) []string {
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = strings.TrimSpace(s)
-	}
-	return out
+	return rows, ignoredColumns, nil
 }

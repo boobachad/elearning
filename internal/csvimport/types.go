@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Operation identifies one of the 7 supported CSV bulk import workflows.
+// Operation identifies one of the 8 supported CSV bulk import workflows.
 type Operation string
 
 const (
@@ -17,29 +17,32 @@ const (
 	OpStudentOnboarding        Operation = "STUDENT_ONBOARDING"
 	OpProgression              Operation = "PROGRESSION"
 	OpCorrection               Operation = "CORRECTION"
+	OpStudentConclude          Operation = "STUDENT_CONCLUDE"
 	OpSubjectContextAssignment Operation = "SUBJECT_CONTEXT_ASSIGNMENT"
 	OpSpecialGroupMembership   Operation = "SPECIAL_GROUP_MEMBERSHIP"
 	OpEmployeeOnboarding       Operation = "EMPLOYEE_ONBOARDING"
 )
 
-// AllOperations defines the canonical display order of the 7 CSV templates.
+// AllOperations defines the canonical display order of the 8 CSV templates.
 var AllOperations = []Operation{
 	OpAcademicGroupCreate,
 	OpStudentOnboarding,
 	OpProgression,
 	OpCorrection,
+	OpStudentConclude,
 	OpSubjectContextAssignment,
 	OpSpecialGroupMembership,
 	OpEmployeeOnboarding,
 }
 
-// Valid reports whether op is one of the 7 canonical CSV operations.
+// Valid reports whether op is one of the 8 canonical CSV operations.
 func (op Operation) Valid() bool {
 	switch op {
 	case OpAcademicGroupCreate,
 		OpStudentOnboarding,
 		OpProgression,
 		OpCorrection,
+		OpStudentConclude,
 		OpSubjectContextAssignment,
 		OpSpecialGroupMembership,
 		OpEmployeeOnboarding:
@@ -83,6 +86,9 @@ const (
 	ErrCodeActivePlacementExists            = "ACTIVE_PLACEMENT_EXISTS"
 	ErrCodePlacementOverlap                 = "PLACEMENT_OVERLAP"
 	ErrCodeInvalidPlacementInterval         = "INVALID_PLACEMENT_INTERVAL"
+	ErrCodePrefixValueConflict              = "PREFIX_VALUE_CONFLICT"
+	ErrCodeConflictingAutoCreateDates       = "CONFLICTING_AUTO_CREATE_DATES"
+	ErrCodeCSVLimitExceeded                 = "CSV_LIMIT_EXCEEDED"
 )
 
 // Error represents a request-level domain failure mapped to an HTTP status.
@@ -148,12 +154,29 @@ type AutoCreateGroupPreview struct {
 	EffectiveTo   *time.Time
 }
 
+// ImportDefaults supplies batch-level defaults (pinned tiers and dates/timestamps) for CSV imports.
+type ImportDefaults struct {
+	DefaultTiers  map[string]*string
+	StartedAt     *time.Time
+	EffectiveAt   *time.Time
+	EffectiveFrom *time.Time
+	EffectiveTo   *time.Time
+}
+
+// ImportOptions configures column mapping, batch defaults, and idempotency behavior for Preflight and Execute.
+type ImportOptions struct {
+	ColumnMapping        map[string]string
+	Defaults             ImportDefaults
+	SkipAlreadyOnboarded bool
+}
+
 // PreflightRowStatus represents Stage 2 validation status for one CSV row.
 type PreflightRowStatus string
 
 const (
-	PreflightValid   PreflightRowStatus = "VALID"
-	PreflightInvalid PreflightRowStatus = "INVALID"
+	PreflightValid           PreflightRowStatus = "VALID"
+	PreflightSkippedExisting PreflightRowStatus = "SKIPPED_EXISTING"
+	PreflightInvalid         PreflightRowStatus = "INVALID"
 )
 
 // PreflightRow describes a single validated CSV data row.
@@ -167,21 +190,25 @@ type PreflightRow struct {
 
 // PreflightResult contains Stage 1-3 outputs prior to confirmed Stage 4 execution.
 type PreflightResult struct {
-	Operation        Operation
-	Headers          []string
-	TotalRows        int
-	ValidRows        int
-	InvalidRows      int
-	AutoCreateGroups []AutoCreateGroupPreview
-	Rows             []PreflightRow
+	Operation           Operation
+	Headers             []string
+	IgnoredColumns      []string
+	TotalRows           int
+	ValidRows           int
+	SkippedExistingRows int
+	InvalidRows         int
+	PreviewTruncated    bool
+	AutoCreateGroups    []AutoCreateGroupPreview
+	Rows                []PreflightRow
 }
 
 // ExecuteRowStatus represents Stage 4 execution status for one CSV row.
 type ExecuteRowStatus string
 
 const (
-	ExecuteSucceeded ExecuteRowStatus = "SUCCEEDED"
-	ExecuteFailed    ExecuteRowStatus = "FAILED"
+	ExecuteSucceeded       ExecuteRowStatus = "SUCCEEDED"
+	ExecuteSkippedExisting ExecuteRowStatus = "SKIPPED_EXISTING"
+	ExecuteFailed          ExecuteRowStatus = "FAILED"
 )
 
 // ExecuteRow describes the Stage 4 result for a single CSV data row.
@@ -195,13 +222,15 @@ type ExecuteRow struct {
 
 // ExecuteResult contains Stage 4-5 outputs including per-row outcomes and formula-safe error CSV.
 type ExecuteResult struct {
-	Operation     Operation
-	TotalRows     int
-	SucceededRows int
-	FailedRows    int
-	CreatedGroups []academic.AcademicGroup
-	Results       []ExecuteRow
-	ErrorCSV      *string
+	Operation           Operation
+	IgnoredColumns      []string
+	TotalRows           int
+	SucceededRows       int
+	SkippedExistingRows int
+	FailedRows          int
+	CreatedGroups       []academic.AcademicGroup
+	Results             []ExecuteRow
+	ErrorCSV            *string
 }
 
 type parsedCSVRow struct {
@@ -218,6 +247,7 @@ type rowFailure struct {
 type validatedRow struct {
 	rowNumber        int
 	values           map[string]string
+	skippedExisting  bool
 	failure          *rowFailure
 	autoCreateTarget *AutoCreateGroupPreview
 	parsed           any
@@ -251,6 +281,11 @@ type progressionData struct {
 type correctionData struct {
 	studentID     uuid.UUID
 	targetGroupID uuid.UUID
+}
+
+type studentConcludeData struct {
+	studentID   uuid.UUID
+	effectiveAt time.Time
 }
 
 type subjectContextData struct {

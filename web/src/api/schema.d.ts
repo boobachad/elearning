@@ -1877,6 +1877,7 @@ export interface components {
       | "STUDENT_ONBOARDING"
       | "PROGRESSION"
       | "CORRECTION"
+      | "STUDENT_CONCLUDE"
       | "SUBJECT_CONTEXT_ASSIGNMENT"
       | "SPECIAL_GROUP_MEMBERSHIP"
       | "EMPLOYEE_ONBOARDING";
@@ -1901,11 +1902,11 @@ export interface components {
       effective_to?: string | null;
     };
     /** @enum {string} */
-    ImportPreflightRowStatus: "VALID" | "INVALID";
+    ImportPreflightRowStatus: "VALID" | "SKIPPED_EXISTING" | "INVALID";
     ImportPreflightRow: {
       row_number: number;
       status: components["schemas"]["ImportPreflightRowStatus"];
-      values: {
+      values?: {
         [key: string]: string;
       };
       error_code?: string | null;
@@ -1914,29 +1915,53 @@ export interface components {
     ImportPreflightResponse: {
       operation: components["schemas"]["CsvOperation"];
       headers: string[];
+      ignored_columns: string[];
       total_rows: number;
       valid_rows: number;
+      skipped_existing_rows: number;
       invalid_rows: number;
+      preview_truncated: boolean;
       auto_create_groups: components["schemas"]["AutoCreateGroupPreview"][];
       rows: components["schemas"]["ImportPreflightRow"][];
+    };
+    ImportDefaults: {
+      default_tiers?: components["schemas"]["TierValueMap"];
+      /** Format: date-time */
+      started_at?: string | null;
+      /** Format: date-time */
+      effective_at?: string | null;
+      /** Format: date */
+      effective_from?: string | null;
+      /** Format: date */
+      effective_to?: string | null;
     };
     PreflightImportRequest: {
       operation: components["schemas"]["CsvOperation"];
       csv_text: string;
       academic_group_ids?: string[];
+      column_mapping?: {
+        [key: string]: string;
+      };
+      defaults?: components["schemas"]["ImportDefaults"];
+      skip_already_onboarded?: boolean;
     };
     ExecuteImportRequest: {
       operation: components["schemas"]["CsvOperation"];
       csv_text: string;
       academic_group_ids?: string[];
       confirm_auto_create_groups: boolean;
+      column_mapping?: {
+        [key: string]: string;
+      };
+      defaults?: components["schemas"]["ImportDefaults"];
+      skip_already_onboarded?: boolean;
     };
     /** @enum {string} */
-    ImportExecuteRowStatus: "SUCCEEDED" | "FAILED";
+    ImportExecuteRowStatus: "SUCCEEDED" | "SKIPPED_EXISTING" | "FAILED";
     ImportExecuteRow: {
       row_number: number;
       status: components["schemas"]["ImportExecuteRowStatus"];
-      values: {
+      values?: {
         [key: string]: string;
       };
       error_code?: string | null;
@@ -1944,8 +1969,10 @@ export interface components {
     };
     ImportExecuteResponse: {
       operation: components["schemas"]["CsvOperation"];
+      ignored_columns: string[];
       total_rows: number;
       succeeded_rows: number;
+      skipped_existing_rows: number;
       failed_rows: number;
       created_groups: components["schemas"]["AcademicGroup"][];
       results: components["schemas"]["ImportExecuteRow"][];
@@ -6264,7 +6291,10 @@ export interface operations {
   };
   downloadImportTemplate: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Pinned prefix tier filters in key:value format; pinned tier keys are omitted from the downloaded header row */
+        tier?: string[];
+      };
       header?: never;
       path: {
         operation: components["schemas"]["CsvOperation"];

@@ -102,8 +102,8 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 		t.Fatalf("ListImportTemplates expected 200, got %d (%s)", listRes.status, listRes.body)
 	}
 	listBody := decodeJSON[api.ImportTemplateListResponse](t, listRes.body)
-	if len(listBody.Items) != 7 {
-		t.Fatalf("expected 7 import templates, got %d", len(listBody.Items))
+	if len(listBody.Items) != 8 {
+		t.Fatalf("expected 8 import templates, got %d", len(listBody.Items))
 	}
 
 	dlRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download", nil, &mgmtCookies)
@@ -174,5 +174,71 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 	if subjBody.SucceededRows != 1 || subjBody.FailedRows != 0 {
 		t.Fatalf("expected 1 subject mapped, got %+v", subjBody)
 	}
+
+	// ?tier= trimmed template download omits pinned tier headers.
+	trimmedDL := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download?tier=college:ENG", nil, &mgmtCookies)
+	if trimmedDL.status != http.StatusOK {
+		t.Fatalf("DownloadImportTemplate with ?tier= expected 200, got %d (%s)", trimmedDL.status, trimmedDL.body)
+	}
+	trimmedHeader := strings.TrimSpace(csvimport.StripBOM(string(trimmedDL.body)))
+	if strings.Contains(trimmedHeader, "college") || !strings.Contains(trimmedHeader, "batch") {
+		t.Fatalf("expected pinned 'college' omitted and 'batch' retained, got %q", trimmedHeader)
+	}
+
+	// Preflight + Execute with column_mapping, defaults.default_tiers, and skip_already_onboarded=true.
+	skipRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_ONBOARDING",
+		"csv_text":                   "Student Name,email,Roll No,extra_col\nRiya Rao,riya@example.edu,ENR-CSV-1,ignored\n",
+		"confirm_auto_create_groups": false,
+		"skip_already_onboarded":     true,
+		"column_mapping": map[string]string{
+			"Student Name": "name",
+			"Roll No":      "enrollment_number",
+		},
+		"defaults": map[string]any{
+			"default_tiers": map[string]any{
+				"college": "ENG",
+				"batch":   "2026",
+			},
+		},
+	}, &mgmtCookies)
+	if skipRes.status != http.StatusOK {
+		t.Fatalf("ExecuteImport with skip_already_onboarded expected 200, got %d (%s)", skipRes.status, skipRes.body)
+	}
+	skipBody := decodeJSON[api.ImportExecuteResponse](t, skipRes.body)
+	if skipBody.SkippedExistingRows != 1 || skipBody.SucceededRows != 0 || skipBody.FailedRows != 0 || skipBody.ErrorCsv != nil {
+		t.Fatalf("expected 1 skipped_existing, got %+v", skipBody)
+	}
+	if len(skipBody.IgnoredColumns) != 1 || skipBody.IgnoredColumns[0] != "extra_col" {
+		t.Fatalf("expected ignored_columns=[extra_col], got %+v", skipBody.IgnoredColumns)
+	}
+
+	// STUDENT_CONCLUDE end-to-end via HTTP API.
+	concludeEffAt := time.Now().UTC().Add(1 * time.Hour).Format(time.RFC3339)
+	concludePre := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "STUDENT_CONCLUDE",
+		"csv_text":  "enrollment_number,email,effective_at\nENR-CSV-1,riya@example.edu," + concludeEffAt + "\n",
+	}, &mgmtCookies)
+	if concludePre.status != http.StatusOK {
+		t.Fatalf("Preflight STUDENT_CONCLUDE expected 200, got %d (%s)", concludePre.status, concludePre.body)
+	}
+	concludePreBody := decodeJSON[api.ImportPreflightResponse](t, concludePre.body)
+	if concludePreBody.ValidRows != 1 || concludePreBody.InvalidRows != 0 {
+		t.Fatalf("expected 1 valid conclude row, got %+v", concludePreBody)
+	}
+
+	concludeExec := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_CONCLUDE",
+		"csv_text":                   "enrollment_number,email,effective_at\nENR-CSV-1,riya@example.edu," + concludeEffAt + "\n",
+		"confirm_auto_create_groups": false,
+	}, &mgmtCookies)
+	if concludeExec.status != http.StatusOK {
+		t.Fatalf("Execute STUDENT_CONCLUDE expected 200, got %d (%s)", concludeExec.status, concludeExec.body)
+	}
+	concludeExecBody := decodeJSON[api.ImportExecuteResponse](t, concludeExec.body)
+	if concludeExecBody.SucceededRows != 1 || concludeExecBody.FailedRows != 0 {
+		t.Fatalf("expected 1 concluded row, got %+v", concludeExecBody)
+	}
+
 	_ = academic.LifecycleOpen
 }

@@ -123,6 +123,7 @@ const (
 	EMPLOYEEONBOARDING       CsvOperation = "EMPLOYEE_ONBOARDING"
 	PROGRESSION              CsvOperation = "PROGRESSION"
 	SPECIALGROUPMEMBERSHIP   CsvOperation = "SPECIAL_GROUP_MEMBERSHIP"
+	STUDENTCONCLUDE          CsvOperation = "STUDENT_CONCLUDE"
 	STUDENTONBOARDING        CsvOperation = "STUDENT_ONBOARDING"
 	SUBJECTCONTEXTASSIGNMENT CsvOperation = "SUBJECT_CONTEXT_ASSIGNMENT"
 )
@@ -139,6 +140,8 @@ func (e CsvOperation) Valid() bool {
 	case PROGRESSION:
 		return true
 	case SPECIALGROUPMEMBERSHIP:
+		return true
+	case STUDENTCONCLUDE:
 		return true
 	case STUDENTONBOARDING:
 		return true
@@ -232,14 +235,17 @@ func (e HealthResponseStatus) Valid() bool {
 
 // Defines values for ImportExecuteRowStatus.
 const (
-	ImportExecuteRowStatusFAILED    ImportExecuteRowStatus = "FAILED"
-	ImportExecuteRowStatusSUCCEEDED ImportExecuteRowStatus = "SUCCEEDED"
+	ImportExecuteRowStatusFAILED          ImportExecuteRowStatus = "FAILED"
+	ImportExecuteRowStatusSKIPPEDEXISTING ImportExecuteRowStatus = "SKIPPED_EXISTING"
+	ImportExecuteRowStatusSUCCEEDED       ImportExecuteRowStatus = "SUCCEEDED"
 )
 
 // Valid indicates whether the value is a known member of the ImportExecuteRowStatus enum.
 func (e ImportExecuteRowStatus) Valid() bool {
 	switch e {
 	case ImportExecuteRowStatusFAILED:
+		return true
+	case ImportExecuteRowStatusSKIPPEDEXISTING:
 		return true
 	case ImportExecuteRowStatusSUCCEEDED:
 		return true
@@ -250,14 +256,17 @@ func (e ImportExecuteRowStatus) Valid() bool {
 
 // Defines values for ImportPreflightRowStatus.
 const (
-	ImportPreflightRowStatusINVALID ImportPreflightRowStatus = "INVALID"
-	ImportPreflightRowStatusVALID   ImportPreflightRowStatus = "VALID"
+	ImportPreflightRowStatusINVALID         ImportPreflightRowStatus = "INVALID"
+	ImportPreflightRowStatusSKIPPEDEXISTING ImportPreflightRowStatus = "SKIPPED_EXISTING"
+	ImportPreflightRowStatusVALID           ImportPreflightRowStatus = "VALID"
 )
 
 // Valid indicates whether the value is a known member of the ImportPreflightRowStatus enum.
 func (e ImportPreflightRowStatus) Valid() bool {
 	switch e {
 	case ImportPreflightRowStatusINVALID:
+		return true
+	case ImportPreflightRowStatusSKIPPEDEXISTING:
 		return true
 	case ImportPreflightRowStatusVALID:
 		return true
@@ -825,9 +834,12 @@ type ErrorResponse struct {
 // ExecuteImportRequest defines model for ExecuteImportRequest.
 type ExecuteImportRequest struct {
 	AcademicGroupIds        *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	ColumnMapping           *map[string]string    `json:"column_mapping,omitempty"`
 	ConfirmAutoCreateGroups bool                  `json:"confirm_auto_create_groups"`
 	CsvText                 string                `json:"csv_text"`
+	Defaults                *ImportDefaults       `json:"defaults,omitempty"`
 	Operation               CsvOperation          `json:"operation"`
+	SkipAlreadyOnboarded    *bool                 `json:"skip_already_onboarded,omitempty"`
 }
 
 // FileObject defines model for FileObject.
@@ -879,15 +891,26 @@ type HealthResponse struct {
 // HealthResponseStatus defines model for HealthResponse.Status.
 type HealthResponseStatus string
 
+// ImportDefaults defines model for ImportDefaults.
+type ImportDefaults struct {
+	DefaultTiers  *TierValueMap       `json:"default_tiers,omitempty"`
+	EffectiveAt   *time.Time          `json:"effective_at"`
+	EffectiveFrom *openapi_types.Date `json:"effective_from"`
+	EffectiveTo   *openapi_types.Date `json:"effective_to"`
+	StartedAt     *time.Time          `json:"started_at"`
+}
+
 // ImportExecuteResponse defines model for ImportExecuteResponse.
 type ImportExecuteResponse struct {
-	CreatedGroups []AcademicGroup    `json:"created_groups"`
-	ErrorCsv      *string            `json:"error_csv"`
-	FailedRows    int                `json:"failed_rows"`
-	Operation     CsvOperation       `json:"operation"`
-	Results       []ImportExecuteRow `json:"results"`
-	SucceededRows int                `json:"succeeded_rows"`
-	TotalRows     int                `json:"total_rows"`
+	CreatedGroups       []AcademicGroup    `json:"created_groups"`
+	ErrorCsv            *string            `json:"error_csv"`
+	FailedRows          int                `json:"failed_rows"`
+	IgnoredColumns      []string           `json:"ignored_columns"`
+	Operation           CsvOperation       `json:"operation"`
+	Results             []ImportExecuteRow `json:"results"`
+	SkippedExistingRows int                `json:"skipped_existing_rows"`
+	SucceededRows       int                `json:"succeeded_rows"`
+	TotalRows           int                `json:"total_rows"`
 }
 
 // ImportExecuteRow defines model for ImportExecuteRow.
@@ -896,7 +919,7 @@ type ImportExecuteRow struct {
 	ErrorMessage *string                `json:"error_message"`
 	RowNumber    int                    `json:"row_number"`
 	Status       ImportExecuteRowStatus `json:"status"`
-	Values       map[string]string      `json:"values"`
+	Values       *map[string]string     `json:"values,omitempty"`
 }
 
 // ImportExecuteRowStatus defines model for ImportExecuteRowStatus.
@@ -904,13 +927,16 @@ type ImportExecuteRowStatus string
 
 // ImportPreflightResponse defines model for ImportPreflightResponse.
 type ImportPreflightResponse struct {
-	AutoCreateGroups []AutoCreateGroupPreview `json:"auto_create_groups"`
-	Headers          []string                 `json:"headers"`
-	InvalidRows      int                      `json:"invalid_rows"`
-	Operation        CsvOperation             `json:"operation"`
-	Rows             []ImportPreflightRow     `json:"rows"`
-	TotalRows        int                      `json:"total_rows"`
-	ValidRows        int                      `json:"valid_rows"`
+	AutoCreateGroups    []AutoCreateGroupPreview `json:"auto_create_groups"`
+	Headers             []string                 `json:"headers"`
+	IgnoredColumns      []string                 `json:"ignored_columns"`
+	InvalidRows         int                      `json:"invalid_rows"`
+	Operation           CsvOperation             `json:"operation"`
+	PreviewTruncated    bool                     `json:"preview_truncated"`
+	Rows                []ImportPreflightRow     `json:"rows"`
+	SkippedExistingRows int                      `json:"skipped_existing_rows"`
+	TotalRows           int                      `json:"total_rows"`
+	ValidRows           int                      `json:"valid_rows"`
 }
 
 // ImportPreflightRow defines model for ImportPreflightRow.
@@ -919,7 +945,7 @@ type ImportPreflightRow struct {
 	ErrorMessage *string                  `json:"error_message"`
 	RowNumber    int                      `json:"row_number"`
 	Status       ImportPreflightRowStatus `json:"status"`
-	Values       map[string]string        `json:"values"`
+	Values       *map[string]string       `json:"values,omitempty"`
 }
 
 // ImportPreflightRowStatus defines model for ImportPreflightRowStatus.
@@ -1032,9 +1058,12 @@ type PlacementTransitionRequest struct {
 
 // PreflightImportRequest defines model for PreflightImportRequest.
 type PreflightImportRequest struct {
-	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
-	CsvText          string                `json:"csv_text"`
-	Operation        CsvOperation          `json:"operation"`
+	AcademicGroupIds     *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	ColumnMapping        *map[string]string    `json:"column_mapping,omitempty"`
+	CsvText              string                `json:"csv_text"`
+	Defaults             *ImportDefaults       `json:"defaults,omitempty"`
+	Operation            CsvOperation          `json:"operation"`
+	SkipAlreadyOnboarded *bool                 `json:"skip_already_onboarded,omitempty"`
 }
 
 // PresignDownloadResponse defines model for PresignDownloadResponse.
@@ -1397,6 +1426,12 @@ type ListAuditLogsParams struct {
 	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// DownloadImportTemplateParams defines parameters for DownloadImportTemplate.
+type DownloadImportTemplateParams struct {
+	// Tier Pinned prefix tier filters in key:value format; pinned tier keys are omitted from the downloaded header row
+	Tier *[]string `form:"tier,omitempty" json:"tier,omitempty"`
+}
+
 // ListPeopleParams defines parameters for ListPeople.
 type ListPeopleParams struct {
 	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
@@ -1683,7 +1718,7 @@ type ServerInterface interface {
 	ListImportTemplates(w http.ResponseWriter, r *http.Request)
 	// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
 	// (GET /api/v1/imports/templates/{operation}/download)
-	DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation)
+	DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation, params DownloadImportTemplateParams)
 	// ListPeople List institutional people directory
 	// (GET /api/v1/people)
 	ListPeople(w http.ResponseWriter, r *http.Request, params ListPeopleParams)
@@ -2048,7 +2083,7 @@ func (_ Unimplemented) ListImportTemplates(w http.ResponseWriter, r *http.Reques
 
 // DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
 // (GET /api/v1/imports/templates/{operation}/download)
-func (_ Unimplemented) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation) {
+func (_ Unimplemented) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation, params DownloadImportTemplateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3175,8 +3210,24 @@ func (siw *ServerInterfaceWrapper) DownloadImportTemplate(w http.ResponseWriter,
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadImportTemplateParams
+
+	// ------------- Optional query parameter "tier" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tier", r.URL.Query(), &params.Tier, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tier"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tier", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DownloadImportTemplate(w, r, operation)
+		siw.Handler.DownloadImportTemplate(w, r, operation, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7572,6 +7623,7 @@ func (response ListImportTemplates403JSONResponse) VisitListImportTemplatesRespo
 
 type DownloadImportTemplateRequestObject struct {
 	Operation CsvOperation `json:"operation"`
+	Params    DownloadImportTemplateParams
 }
 
 type DownloadImportTemplateResponseObject interface {
@@ -11872,10 +11924,11 @@ func (sh *strictHandler) ListImportTemplates(w http.ResponseWriter, r *http.Requ
 }
 
 // DownloadImportTemplate operation middleware
-func (sh *strictHandler) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation) {
+func (sh *strictHandler) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation, params DownloadImportTemplateParams) {
 	var request DownloadImportTemplateRequestObject
 
 	request.Operation = operation
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DownloadImportTemplate(ctx, request.(DownloadImportTemplateRequestObject))

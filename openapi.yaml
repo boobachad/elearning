@@ -3145,6 +3145,16 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/CsvOperation"
+        - name: tier
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: Pinned prefix tier filters in key:value format; pinned tier keys are omitted from the downloaded header row
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         "200":
           description: BOM-prefixed CSV template header file
@@ -5218,6 +5228,7 @@ components:
         - STUDENT_ONBOARDING
         - PROGRESSION
         - CORRECTION
+        - STUDENT_CONCLUDE
         - SUBJECT_CONTEXT_ASSIGNMENT
         - SPECIAL_GROUP_MEMBERSHIP
         - EMPLOYEE_ONBOARDING
@@ -5286,6 +5297,7 @@ components:
       type: string
       enum:
         - VALID
+        - SKIPPED_EXISTING
         - INVALID
 
     ImportPreflightRow:
@@ -5294,7 +5306,6 @@ components:
       required:
         - row_number
         - status
-        - values
       properties:
         row_number:
           type: integer
@@ -5317,9 +5328,12 @@ components:
       required:
         - operation
         - headers
+        - ignored_columns
         - total_rows
         - valid_rows
+        - skipped_existing_rows
         - invalid_rows
+        - preview_truncated
         - auto_create_groups
         - rows
       properties:
@@ -5329,12 +5343,20 @@ components:
           type: array
           items:
             type: string
+        ignored_columns:
+          type: array
+          items:
+            type: string
         total_rows:
           type: integer
         valid_rows:
           type: integer
+        skipped_existing_rows:
+          type: integer
         invalid_rows:
           type: integer
+        preview_truncated:
+          type: boolean
         auto_create_groups:
           type: array
           items:
@@ -5343,6 +5365,29 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ImportPreflightRow"
+
+    ImportDefaults:
+      type: object
+      additionalProperties: false
+      properties:
+        default_tiers:
+          $ref: "#/components/schemas/TierValueMap"
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        effective_at:
+          type: string
+          format: date-time
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          nullable: true
 
     PreflightImportRequest:
       type: object
@@ -5360,6 +5405,14 @@ components:
           items:
             type: string
             format: uuid
+        column_mapping:
+          type: object
+          additionalProperties:
+            type: string
+        defaults:
+          $ref: "#/components/schemas/ImportDefaults"
+        skip_already_onboarded:
+          type: boolean
 
     ExecuteImportRequest:
       type: object
@@ -5380,11 +5433,20 @@ components:
             format: uuid
         confirm_auto_create_groups:
           type: boolean
+        column_mapping:
+          type: object
+          additionalProperties:
+            type: string
+        defaults:
+          $ref: "#/components/schemas/ImportDefaults"
+        skip_already_onboarded:
+          type: boolean
 
     ImportExecuteRowStatus:
       type: string
       enum:
         - SUCCEEDED
+        - SKIPPED_EXISTING
         - FAILED
 
     ImportExecuteRow:
@@ -5393,7 +5455,6 @@ components:
       required:
         - row_number
         - status
-        - values
       properties:
         row_number:
           type: integer
@@ -5415,17 +5476,25 @@ components:
       additionalProperties: false
       required:
         - operation
+        - ignored_columns
         - total_rows
         - succeeded_rows
+        - skipped_existing_rows
         - failed_rows
         - created_groups
         - results
       properties:
         operation:
           $ref: "#/components/schemas/CsvOperation"
+        ignored_columns:
+          type: array
+          items:
+            type: string
         total_rows:
           type: integer
         succeeded_rows:
+          type: integer
+        skipped_existing_rows:
           type: integer
         failed_rows:
           type: integer
