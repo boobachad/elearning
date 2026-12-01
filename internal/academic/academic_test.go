@@ -1070,8 +1070,23 @@ func TestBulkPromoteConcludeMapAndRosterExportService(t *testing.T) {
 		}
 	}
 
-	// Negative preview: TARGET_MAPPING_MISSING when S3 is omitted from tier_value_map.
+	// Negative preview: TARGET_MAPPING_MISSING when S3 is omitted or mapped to blank "".
 	prevMissing, err := svc.PreviewBulkPromote(ctx, viewer, academic.BulkPromoteInput{
+		SourceGroupIDs: []uuid.UUID{s1.ID, s3.ID},
+		TierValueMap: &academic.TierValueMapRule{
+			TierKey: "semester",
+			Mapping: map[string]string{"S1": "", "S3": "S4"},
+		},
+		EffectiveAt: promoteAt,
+	})
+	if err != nil {
+		t.Fatalf("PreviewBulkPromote missing/blank: %v", err)
+	}
+	if prevMissing.Cohorts[0].TargetStatus != academic.BulkPromoteTargetInvalid ||
+		prevMissing.Cohorts[0].ErrorCode == nil || *prevMissing.Cohorts[0].ErrorCode != academic.ErrCodeTargetMappingMissing {
+		t.Fatalf("expected TARGET_MAPPING_MISSING on blank S1 mapping, got %+v", prevMissing.Cohorts[0])
+	}
+	prevOmitted, err := svc.PreviewBulkPromote(ctx, viewer, academic.BulkPromoteInput{
 		SourceGroupIDs: []uuid.UUID{s1.ID, s3.ID},
 		TierValueMap: &academic.TierValueMapRule{
 			TierKey: "semester",
@@ -1082,9 +1097,9 @@ func TestBulkPromoteConcludeMapAndRosterExportService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewBulkPromote missing: %v", err)
 	}
-	if prevMissing.Cohorts[1].TargetStatus != academic.BulkPromoteTargetInvalid ||
-		prevMissing.Cohorts[1].ErrorCode == nil || *prevMissing.Cohorts[1].ErrorCode != academic.ErrCodeTargetMappingMissing {
-		t.Fatalf("expected TARGET_MAPPING_MISSING on S3, got %+v", prevMissing.Cohorts[1])
+	if prevOmitted.Cohorts[1].TargetStatus != academic.BulkPromoteTargetInvalid ||
+		prevOmitted.Cohorts[1].ErrorCode == nil || *prevOmitted.Cohorts[1].ErrorCode != academic.ErrCodeTargetMappingMissing {
+		t.Fatalf("expected TARGET_MAPPING_MISSING on S3, got %+v", prevOmitted.Cohorts[1])
 	}
 
 	// Negative preview: ALREADY_IN_TARGET_GROUP when S1 maps to S1.

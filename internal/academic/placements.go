@@ -405,10 +405,17 @@ func (s *Service) BulkPromoteCohorts(ctx context.Context, viewer auth.SessionPri
 			if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
 				return fmt.Errorf("acquire hierarchy lock: %w", lockErr)
 			}
+			cfg, cfgErr := s.loadHierarchyConfig(ctx, s.queries.WithTx(tx))
+			if cfgErr != nil {
+				return cfgErr
+			}
 			for _, ac := range plan.autoCreate {
-				grp, created, ensErr := s.EnsureAcademicGroupByTiersTx(ctx, tx, plan.levels, ac.Tiers, ac.EffectiveFrom, ac.EffectiveTo)
+				grp, created, ensErr := s.EnsureAcademicGroupByTiersTx(ctx, tx, cfg.Levels, ac.Tiers, ac.EffectiveFrom, ac.EffectiveTo)
 				if ensErr != nil {
 					return ensErr
+				}
+				if !created && grp.LifecycleState != LifecycleOpen {
+					return conflictError(ErrCodeGroupNotOpen, fmt.Sprintf("Target academic group %q must be OPEN", grp.Label))
 				}
 				targetByKey[ac.CanonicalKey] = grp
 				if created {
@@ -612,9 +619,9 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 			} else {
 				mapped, ok := normMapValues[strings.ToLower(strings.TrimSpace(*curValPtr))]
 				switch {
-				case !ok:
+				case !ok || mapped == "":
 					mappingMissing = true
-				case mapped == "", strings.EqualFold(mapped, NoneTierSentinel):
+				case strings.EqualFold(mapped, NoneTierSentinel):
 					rawTarget[mapTierKey] = nil
 				default:
 					rawTarget[mapTierKey] = &mapped

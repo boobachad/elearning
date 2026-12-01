@@ -838,6 +838,8 @@ export function SelectionBasket({
   >(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
 
   const mobileSheetRef = useCallback((dialog: HTMLDialogElement | null) => {
     if (!dialog) {
@@ -909,11 +911,12 @@ export function SelectionBasket({
   };
 
   useEffect(() => {
-    if (!activeGate || items.length === 0) {
+    const currentItems = itemsRef.current;
+    if (!activeGate || currentItems.length === 0) {
       return;
     }
     let cancelled = false;
-    const ids = items.map((g) => g.id);
+    const ids = currentItems.map((g) => g.id);
     void apiClient
       .POST("/api/v1/academic-groups/resolve", {
         body: { academic_group_ids: ids },
@@ -933,7 +936,7 @@ export function SelectionBasket({
     return () => {
       cancelled = true;
     };
-  }, [activeGate, items, onRemoveItem]);
+  }, [activeGate, onRemoveItem]);
 
   return (
     <>

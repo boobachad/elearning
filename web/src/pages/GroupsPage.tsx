@@ -2015,6 +2015,11 @@ export function GroupsPage() {
           {canManage ? (
             <SelectionBasket
               items={basketItems}
+              intakeTierKey={
+                hierarchyQuery.data?.levels.find(
+                  (l) => l.tier_role === "INTAKE",
+                )?.key
+              }
               onRemoveItem={removeFromBasket}
               onClearBasket={() => basketStore.clear()}
               onBulkComplete={invalidateAcademicQueries}

@@ -256,6 +256,17 @@ export function SummaryGateModal({
     return mapping;
   }, [sourceTermValues, tierValueEdits]);
 
+  const submittedTierValueMap = useMemo(() => {
+    const mapping: Record<string, string> = {};
+    for (const [srcVal, dstVal] of Object.entries(resolvedTierValueMap)) {
+      const trimmed = dstVal.trim();
+      if (trimmed.length > 0) {
+        mapping[srcVal] = trimmed;
+      }
+    }
+    return mapping;
+  }, [resolvedTierValueMap]);
+
   const excludedStudentIds = useMemo(
     () => [...excludedStudents.keys()],
     [excludedStudents],
@@ -294,7 +305,7 @@ export function SummaryGateModal({
       "bulk-promote-preview",
       items.map((g) => g.id),
       termTier?.key ?? null,
-      resolvedTierValueMap,
+      submittedTierValueMap,
       tierOverrides,
       effectiveAt,
       targetEffectiveFrom,
@@ -307,7 +318,7 @@ export function SummaryGateModal({
       mode === "promote-cohorts" &&
       items.length > 0 &&
       !promoteResult &&
-      (!termTier || !hierarchyQuery.isPending),
+      !hierarchyQuery.isPending,
     queryFn: async (): Promise<BulkPromotePreviewResponse> => {
       const res = await apiClient.POST(
         "/api/v1/academic-groups/bulk-promote/preview",
@@ -315,7 +326,7 @@ export function SummaryGateModal({
           body: {
             source_group_ids: items.map((g) => g.id),
             tier_value_map: termTier
-              ? { tier_key: termTier.key, mapping: resolvedTierValueMap }
+              ? { tier_key: termTier.key, mapping: submittedTierValueMap }
               : undefined,
             tier_overrides:
               Object.keys(tierOverrides).length > 0 ? tierOverrides : undefined,
@@ -691,7 +702,7 @@ export function SummaryGateModal({
             body: {
               source_group_ids: groupIds,
               tier_value_map: termTier
-                ? { tier_key: termTier.key, mapping: resolvedTierValueMap }
+                ? { tier_key: termTier.key, mapping: submittedTierValueMap }
                 : undefined,
               tier_overrides:
                 Object.keys(tierOverrides).length > 0

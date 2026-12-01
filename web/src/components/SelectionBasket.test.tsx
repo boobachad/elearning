@@ -1149,6 +1149,11 @@ describe("SelectionBasket & SummaryGateModal", () => {
   });
 
   it("blocks promote-cohorts execute on TARGET_MAPPING_MISSING or INVALID_DATE_RANGE", async () => {
+    const previewBodies: Array<Record<string, unknown>> = [];
+    const customTermGroup: AcademicGroup = {
+      ...COLLEGE_A_OPEN,
+      tiers: { ...COLLEGE_A_OPEN.tiers, semester: "Spring" },
+    };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url, "http://localhost");
@@ -1163,7 +1168,7 @@ describe("SelectionBasket & SummaryGateModal", () => {
               key: "semester",
               label: "Semester",
               position: 1,
-              is_required: true,
+              is_required: false,
               tier_role: "TERM",
               in_use_count: 1,
             },
@@ -1174,12 +1179,15 @@ describe("SelectionBasket & SummaryGateModal", () => {
         url.pathname === "/api/v1/academic-groups/bulk-promote/preview" &&
         req.method === "POST"
       ) {
+        previewBodies.push(
+          JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        );
         return jsonResponse({
           cohorts: [
             {
-              source_group: COLLEGE_A_OPEN,
-              target_canonical_key: COLLEGE_A_OPEN.canonical_key,
-              target_label: COLLEGE_A_OPEN.label,
+              source_group: customTermGroup,
+              target_canonical_key: customTermGroup.canonical_key,
+              target_label: customTermGroup.label,
               target_status: "INVALID",
               active_student_count: 10,
               eligible_count: 0,
@@ -1198,7 +1206,7 @@ describe("SelectionBasket & SummaryGateModal", () => {
     renderWithQuery(
       <SummaryGateModal
         mode="promote-cohorts"
-        items={[COLLEGE_A_OPEN]}
+        items={[customTermGroup]}
         onClose={() => {}}
         onSuccess={async () => {}}
       />,
@@ -1209,6 +1217,10 @@ describe("SelectionBasket & SummaryGateModal", () => {
       expect(
         within(dialog).getByText("TARGET_MAPPING_MISSING"),
       ).toBeInTheDocument();
+    });
+    expect(previewBodies[0]?.tier_value_map).toEqual({
+      tier_key: "semester",
+      mapping: {},
     });
     expect(
       within(dialog).getByRole("button", { name: /Promote/i }),
