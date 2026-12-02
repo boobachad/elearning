@@ -101,6 +101,14 @@ const TEMPLATES: ImportTemplate[] = [
     supports_auto_create_groups: false,
   },
   {
+    operation: "STUDENT_CONCLUDE",
+    label: "Student Conclude",
+    description: "Conclude active student cohort placements at effective_at.",
+    headers: ["enrollment_number", "email", "effective_at"],
+    requires_academic_group_ids: false,
+    supports_auto_create_groups: false,
+  },
+  {
     operation: "SUBJECT_CONTEXT_ASSIGNMENT",
     label: "Subject Context Assignment",
     description: "Map global subjects to selected academic groups.",
@@ -147,7 +155,7 @@ afterEach(() => {
 });
 
 describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
-  it("renders all 7 templates, downloads BOM CSV template, steps through Stage 3 amber Summary Box, and downloads formula-safe error CSV", async () => {
+  it("renders all 8 templates across 3 tabs, downloads BOM CSV template, blocks unmapped required columns, steps through Stage 3 amber Summary Box, and downloads formula-safe error CSV", async () => {
     vi.spyOn(document, "cookie", "get").mockReturnValue(
       "elearning_csrf=csrf-imp-1",
     );
@@ -164,6 +172,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     URL.revokeObjectURL = vi.fn();
 
     try {
+      const preflightCalls: Array<Record<string, unknown>> = [];
       const executeCalls: Array<{
         csrf: string | null;
         body: Record<string, unknown>;
@@ -195,24 +204,20 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
           url.pathname === "/api/v1/imports/preflight" &&
           req.method === "POST"
         ) {
-          const parsed = JSON.parse(await req.clone().text()) as {
-            csv_text: string;
-          };
-          if (parsed.csv_text.startsWith("bad,")) {
-            return jsonResponse(
-              {
-                code: "INVALID_CSV_HEADERS",
-                message: "CSV headers mismatch",
-              },
-              400,
-            );
-          }
+          const parsed = JSON.parse(await req.clone().text()) as Record<
+            string,
+            unknown
+          >;
+          preflightCalls.push(parsed);
           return jsonResponse({
             operation: "STUDENT_ONBOARDING",
             headers: TEMPLATES[1].headers,
+            ignored_columns: [],
             total_rows: 2,
             valid_rows: 1,
+            skipped_existing_rows: 0,
             invalid_rows: 1,
+            preview_truncated: false,
             auto_create_groups: [
               {
                 canonical_key: "college=eng|batch=2026",
@@ -226,11 +231,6 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
               {
                 row_number: 1,
                 status: "VALID",
-                values: {
-                  name: "Asha",
-                  email: "asha@inst.edu",
-                  enrollment_number: "ENR-1",
-                },
                 error_code: null,
                 error_message: null,
               },
@@ -261,15 +261,16 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
           });
           return jsonResponse({
             operation: "STUDENT_ONBOARDING",
+            ignored_columns: [],
             total_rows: 2,
             succeeded_rows: 1,
+            skipped_existing_rows: 0,
             failed_rows: 1,
             created_groups: [GROUP_1],
             results: [
               {
                 row_number: 1,
                 status: "SUCCEEDED",
-                values: { name: "Asha", email: "asha@inst.edu" },
                 error_code: null,
                 error_message: null,
               },
@@ -295,17 +296,68 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("7 templates")).toBeInTheDocument();
+        expect(screen.getByText("8 templates")).toBeInTheDocument();
       });
 
       const templatesSection = screen.getByRole("region", {
         name: "1. Choose an import template",
       });
-      for (const tmpl of TEMPLATES) {
-        expect(
-          within(templatesSection).getByText(tmpl.label),
-        ).toBeInTheDocument();
-      }
+
+      // Day-0 Setup tab is active initially with 3 templates + Day-0 checklist
+      const day0Tab = within(templatesSection).getByRole("tab", {
+        name: "Day-0 Setup",
+      });
+      const termTab = within(templatesSection).getByRole("tab", {
+        name: "Term Operations",
+      });
+      const exitsTab = within(templatesSection).getByRole("tab", {
+        name: "Corrections & Exits",
+      });
+      expect(day0Tab).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(templatesSection).getByText("Day-0 setup checklist"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Academic Group Create"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Student Onboarding"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Employee Onboarding"),
+      ).toBeInTheDocument();
+
+      // Switch tabs to inspect Term Operations and Corrections & Exits
+      fireEvent.click(termTab);
+      expect(
+        within(templatesSection).getByText("Student Progression"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Subject Context Assignment"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Special Group Membership"),
+      ).toBeInTheDocument();
+
+      fireEvent.click(exitsTab);
+      expect(
+        within(templatesSection).getByText("Placement Correction"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Student Conclude"),
+      ).toBeInTheDocument();
+
+      // Return to Day-0 Setup and select Student Onboarding
+      fireEvent.click(day0Tab);
+      const studentCard = within(templatesSection)
+        .getByText("Student Onboarding")
+        .closest("article");
+      expect(studentCard).not.toBeNull();
+      fireEvent.click(
+        within(studentCard as HTMLElement).getByRole("button", {
+          name: /Select template|Active/,
+        }),
+      );
 
       // Upload stage active before preflight.
       const stepper = screen.getByRole("navigation", {
@@ -316,21 +368,25 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       ).toHaveAttribute("aria-current", "step");
 
       // Download CSV template for Student Onboarding
-      const downloadButtons = screen.getAllByRole("button", {
-        name: "Download CSV template",
-      });
-      fireEvent.click(downloadButtons[1]);
+      fireEvent.click(
+        within(studentCard as HTMLElement).getByRole("button", {
+          name: "Download CSV template",
+        }),
+      );
       await waitFor(() => {
         expect(downloadedBlobs).toHaveLength(1);
       });
 
-      // Header mismatch renders error AlertBanner
+      // Missing required columns blocks preflight inline before network POST
       const csvInput = screen.getByLabelText("CSV content");
       fireEvent.change(csvInput, { target: { value: "bad,hdr\n1,2\n" } });
       fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
       await waitFor(() => {
-        expect(screen.getByText("CSV headers mismatch")).toBeInTheDocument();
+        expect(
+          screen.getByText(/Missing required columns/i),
+        ).toBeInTheDocument();
       });
+      expect(preflightCalls).toHaveLength(0);
 
       // Valid header CSV transitions to Stage 3 amber Summary Box
       fireEvent.change(csvInput, {
@@ -346,6 +402,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
           screen.getByText("Missing academic groups will be created"),
         ).toBeInTheDocument();
       });
+      expect(preflightCalls).toHaveLength(1);
       expect(
         within(stepper).getByText("3. Review groups").closest("li"),
       ).toHaveAttribute("aria-current", "step");
@@ -535,5 +592,639 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     expect(
       screen.queryByRole("heading", { name: "CSV imports" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("deep-links ?operation=STUDENT_CONCLUDE & ?tier=college:LIT&tier=specialization:__none__, passes ?tier= to download, translates __none__ to null in default_tiers, and clears pills", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-tier-pin",
+    );
+
+    const downloadUrls: string[] = [];
+    const preflightBodies: Array<Record<string, unknown>> = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-tier-url");
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, "http://localhost");
+        if (url.pathname === "/api/v1/persons/me") {
+          return jsonResponse(makeManagementPerson());
+        }
+        if (url.pathname === "/api/v1/academic-hierarchy") {
+          return jsonResponse({
+            levels: [
+              {
+                id: "l1",
+                position: 1,
+                key: "college",
+                label: "College",
+                tier_role: "STRUCTURAL",
+                is_required: true,
+                created_at: "2026-01-01T00:00:00Z",
+              },
+              {
+                id: "l2",
+                position: 2,
+                key: "batch",
+                label: "Batch",
+                tier_role: "INTAKE",
+                is_required: true,
+                created_at: "2026-01-01T00:00:00Z",
+              },
+              {
+                id: "l3",
+                position: 3,
+                key: "specialization",
+                label: "Specialization",
+                tier_role: "STRUCTURAL",
+                is_required: false,
+                created_at: "2026-01-01T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/academic-groups/tier-options") {
+          return jsonResponse({
+            levels: [
+              {
+                key: "college",
+                label: "College",
+                values: ["LIT", "SOE"],
+                value_counts: { LIT: 3, SOE: 1 },
+                has_none: false,
+                none_count: 0,
+              },
+              {
+                key: "batch",
+                label: "Batch",
+                values: ["2026"],
+                value_counts: { "2026": 4 },
+                has_none: false,
+                none_count: 0,
+              },
+              {
+                key: "specialization",
+                label: "Specialization",
+                values: ["AI"],
+                value_counts: { AI: 1 },
+                has_none: true,
+                none_count: 3,
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/imports/templates") {
+          return jsonResponse({ items: TEMPLATES });
+        }
+        if (
+          url.pathname.startsWith("/api/v1/imports/templates/") &&
+          url.pathname.endsWith("/download")
+        ) {
+          downloadUrls.push(`${url.pathname}${url.search}`);
+          return new Response("\uFEFFname,email,enrollment_number,batch\n", {
+            status: 200,
+            headers: {
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": 'attachment; filename="template.csv"',
+            },
+          });
+        }
+        if (
+          url.pathname === "/api/v1/imports/preflight" &&
+          req.method === "POST"
+        ) {
+          preflightBodies.push(
+            JSON.parse(await req.clone().text()) as Record<string, unknown>,
+          );
+          return jsonResponse({
+            operation: "STUDENT_ONBOARDING",
+            headers: ["name", "email", "enrollment_number", "batch"],
+            ignored_columns: [],
+            total_rows: 1,
+            valid_rows: 1,
+            skipped_existing_rows: 0,
+            invalid_rows: 0,
+            preview_truncated: false,
+            auto_create_groups: [],
+            rows: [
+              {
+                row_number: 1,
+                status: "VALID",
+                error_code: null,
+                error_message: null,
+              },
+            ],
+          });
+        }
+        return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+      });
+
+      render(
+        <MemoryRouter
+          initialEntries={[
+            "/imports?operation=STUDENT_CONCLUDE&tier=college:LIT&tier=specialization:__none__",
+          ]}
+        >
+          <AppShell />
+        </MemoryRouter>,
+      );
+
+      // Owning tab Corrections & Exits and Student Conclude active automatically
+      const templatesSection = await screen.findByRole("region", {
+        name: "1. Choose an import template",
+      });
+      expect(
+        within(templatesSection).getByRole("tab", {
+          name: "Corrections & Exits",
+        }),
+      ).toHaveAttribute("aria-selected", "true");
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Selected template:/i).parentElement?.textContent,
+        ).toContain("Student Conclude");
+      });
+
+      // Pinned tier pills hydrated cleanly including (None)
+      const prefixSection = screen.getByRole("region", {
+        name: /Prefix defaults/i,
+      });
+      expect(
+        within(prefixSection).getByText("college: LIT"),
+      ).toBeInTheDocument();
+      expect(
+        within(prefixSection).getByText("specialization: (None)"),
+      ).toBeInTheDocument();
+
+      // Switch to Day-0 Setup -> Student Onboarding and download template with ?tier=
+      fireEvent.click(
+        within(templatesSection).getByRole("tab", { name: "Day-0 Setup" }),
+      );
+      const studentCard = within(templatesSection)
+        .getByText("Student Onboarding")
+        .closest("article");
+      expect(studentCard).not.toBeNull();
+      fireEvent.click(
+        within(studentCard as HTMLElement).getByRole("button", {
+          name: /Select template|Active/,
+        }),
+      );
+      fireEvent.click(
+        within(studentCard as HTMLElement).getByRole("button", {
+          name: "Download CSV template",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(downloadUrls).toHaveLength(1);
+      });
+      const dlUrl = new URL(downloadUrls[0], "http://localhost");
+      expect(dlUrl.pathname).toBe(
+        "/api/v1/imports/templates/STUDENT_ONBOARDING/download",
+      );
+      expect(dlUrl.searchParams.getAll("tier")).toEqual([
+        "college:LIT",
+        "specialization:__none__",
+      ]);
+
+      // Preflight omits pinned college requirement & translates __none__ -> null
+      fireEvent.change(screen.getByLabelText("CSV content"), {
+        target: {
+          value:
+            "name,email,enrollment_number,batch\nAsha,asha@inst.edu,ENR-1,2026\n",
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+
+      await waitFor(() => {
+        expect(preflightBodies).toHaveLength(1);
+      });
+      expect(preflightBodies[0].defaults).toEqual({
+        default_tiers: {
+          college: "LIT",
+          specialization: null,
+        },
+      });
+
+      // Clear specialization pill and verify pill bar updates
+      fireEvent.click(
+        within(prefixSection).getByRole("button", {
+          name: "Remove specialization default",
+        }),
+      );
+      expect(
+        within(prefixSection).queryByText("specialization: (None)"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(prefixSection).getByText("college: LIT"),
+      ).toBeInTheDocument();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("auto-maps messy registrar CSV headers, ignores Sr No/error columns, sends column_mapping + batch defaults + skip_already_onboarded, and blocks missing required mapping", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-mapper",
+    );
+
+    const preflightBodies: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/preflight" &&
+        req.method === "POST"
+      ) {
+        preflightBodies.push(
+          JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        );
+        return jsonResponse({
+          operation: "STUDENT_ONBOARDING",
+          headers: TEMPLATES[1].headers,
+          ignored_columns: ["Sr No", "error_code"],
+          total_rows: 1,
+          valid_rows: 0,
+          skipped_existing_rows: 1,
+          invalid_rows: 0,
+          preview_truncated: false,
+          auto_create_groups: [],
+          rows: [
+            {
+              row_number: 1,
+              status: "SKIPPED_EXISTING",
+              error_code: null,
+              error_message: null,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/imports?operation=STUDENT_ONBOARDING"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("CSV content")).toBeInTheDocument();
+    });
+
+    // Messy registrar CSV with Sr No, Roll No, Student Name, Mail, Phone No, error_code
+    fireEvent.change(screen.getByLabelText("CSV content"), {
+      target: {
+        value:
+          "\uFEFFSr No,Roll No,Student Name,Mail,Phone No,college,batch,error_code\n1,ENR-101,Rohan,rohan@inst.edu,+91-9876543210,Engineering,2026,\n",
+      },
+    });
+
+    const mapperSection = screen.getByRole("region", {
+      name: /Column mapping/i,
+    });
+    expect(within(mapperSection).getByLabelText("Map Sr No")).toHaveValue("");
+    expect(within(mapperSection).getByLabelText("Map Roll No")).toHaveValue(
+      "enrollment_number",
+    );
+    expect(
+      within(mapperSection).getByLabelText("Map Student Name"),
+    ).toHaveValue("name");
+    expect(within(mapperSection).getByLabelText("Map Mail")).toHaveValue(
+      "email",
+    );
+    expect(within(mapperSection).getByLabelText("Map Phone No")).toHaveValue(
+      "phone",
+    );
+    expect(within(mapperSection).getByLabelText("Map error_code")).toHaveValue(
+      "",
+    );
+
+    // Unmap email -> inline blocker prevents preflight network POST
+    fireEvent.change(within(mapperSection).getByLabelText("Map Mail"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Missing required columns.*email/i),
+      ).toBeInTheDocument();
+    });
+    expect(preflightBodies).toHaveLength(0);
+
+    // Remap Mail -> email, set batch defaults + skip_already_onboarded
+    fireEvent.change(within(mapperSection).getByLabelText("Map Mail"), {
+      target: { value: "email" },
+    });
+    fireEvent.change(screen.getByLabelText(/Default cohort start/i), {
+      target: { value: "2026-07-01" },
+    });
+    fireEvent.click(screen.getByLabelText(/Skip already-onboarded students/i));
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+
+    await waitFor(() => {
+      expect(preflightBodies).toHaveLength(1);
+    });
+    expect(preflightBodies[0].column_mapping).toEqual({
+      "Roll No": "enrollment_number",
+      "Student Name": "name",
+      Mail: "email",
+      "Phone No": "phone",
+    });
+    expect(preflightBodies[0].defaults).toEqual({
+      effective_from: "2026-07-01",
+    });
+    expect(preflightBodies[0].skip_already_onboarded).toBe(true);
+
+    // Ignored columns badge rendered in preview
+    expect(screen.getByText(/Ignored columns:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sr No, error_code/)).toBeInTheDocument();
+  });
+
+  it("supports SUBJECT_CONTEXT_ASSIGNMENT Inline Curriculum Mode with 0 staged groups and omits academic_group_ids", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-inline-subj",
+    );
+
+    const preflightBodies: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({
+          levels: [
+            {
+              id: "l1",
+              position: 1,
+              key: "college",
+              label: "College",
+              tier_role: "STRUCTURAL",
+              is_required: true,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: "l2",
+              position: 2,
+              key: "division",
+              label: "Division",
+              tier_role: "STRUCTURAL",
+              is_required: false,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/preflight" &&
+        req.method === "POST"
+      ) {
+        preflightBodies.push(
+          JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        );
+        return jsonResponse({
+          operation: "SUBJECT_CONTEXT_ASSIGNMENT",
+          headers: ["subject_code", "subject_name", "college", "division"],
+          ignored_columns: [],
+          total_rows: 1,
+          valid_rows: 1,
+          skipped_existing_rows: 0,
+          invalid_rows: 0,
+          preview_truncated: false,
+          auto_create_groups: [],
+          rows: [
+            {
+              row_number: 1,
+              status: "VALID",
+              error_code: null,
+              error_message: null,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter
+        initialEntries={["/imports?operation=SUBJECT_CONTEXT_ASSIGNMENT"]}
+      >
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    // Switch from Selected Basket Cohorts to Inline Curriculum Columns
+    const inlineRadio = await screen.findByRole("radio", {
+      name: /Inline Curriculum Columns/i,
+    });
+    fireEvent.click(inlineRadio);
+
+    expect(
+      screen.getByText(/blank optional tier = \(None\)/i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("CSV content"), {
+      target: {
+        value:
+          "subject_code,subject_name,college,division\nCS501,Algorithms,Engineering,\n",
+      },
+    });
+
+    const preflightBtn = screen.getByRole("button", { name: "Run preflight" });
+    expect(preflightBtn).not.toBeDisabled();
+    fireEvent.click(preflightBtn);
+
+    await waitFor(() => {
+      expect(preflightBodies).toHaveLength(1);
+    });
+    expect(preflightBodies[0].operation).toBe("SUBJECT_CONTEXT_ASSIGNMENT");
+    expect(preflightBodies[0].academic_group_ids).toBeUndefined();
+  });
+
+  it("paginates 700-row truncated preflight & execute results to 50 rows per page (<=1500 DOM nodes) with All/Valid/Skipped/Invalid tabs and PREFIX_VALUE_CONFLICT display", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-page50",
+    );
+
+    const previewRows = Array.from({ length: 130 }, (_, idx) => {
+      const rowNumber = idx + 1;
+      if (idx < 60) {
+        return {
+          row_number: rowNumber,
+          status: "VALID",
+          error_code: null,
+          error_message: null,
+        };
+      }
+      if (idx < 75) {
+        return {
+          row_number: rowNumber,
+          status: "SKIPPED_EXISTING",
+          error_code: null,
+          error_message: null,
+        };
+      }
+      return {
+        row_number: rowNumber,
+        status: "INVALID",
+        values: {
+          name: `Student ${rowNumber}`,
+          email: `s${rowNumber}@inst.edu`,
+          enrollment_number: `ENR-${rowNumber}`,
+          college: "SOE",
+        },
+        error_code: "PREFIX_VALUE_CONFLICT",
+        error_message:
+          'Column "college" has value "SOE", which conflicts with pinned default "LIT"',
+      };
+    });
+
+    const executeRows = Array.from({ length: 120 }, (_, idx) => {
+      const rowNumber = idx + 1;
+      if (idx < 65) {
+        return {
+          row_number: rowNumber,
+          status: "SUCCEEDED",
+          error_code: null,
+          error_message: null,
+        };
+      }
+      return {
+        row_number: rowNumber,
+        status: "FAILED",
+        values: { email: `s${rowNumber}@inst.edu` },
+        error_code: "PREFIX_VALUE_CONFLICT",
+        error_message: 'Column "college" conflicts with pinned default "LIT"',
+      };
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/preflight" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({
+          operation: "STUDENT_ONBOARDING",
+          headers: ["name", "email", "enrollment_number", "college"],
+          ignored_columns: [],
+          total_rows: 3000,
+          valid_rows: 2000,
+          skipped_existing_rows: 945,
+          invalid_rows: 55,
+          preview_truncated: true,
+          auto_create_groups: [],
+          rows: previewRows,
+        });
+      }
+      if (url.pathname === "/api/v1/imports/execute" && req.method === "POST") {
+        return jsonResponse({
+          operation: "STUDENT_ONBOARDING",
+          ignored_columns: [],
+          total_rows: 120,
+          succeeded_rows: 65,
+          skipped_existing_rows: 0,
+          failed_rows: 55,
+          created_groups: [],
+          results: executeRows,
+          error_csv: "\uFEFFemail,error_code,error_message\n",
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/imports?operation=STUDENT_ONBOARDING"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(await screen.findByLabelText("CSV content"), {
+      target: {
+        value:
+          "name,email,enrollment_number,college\nAsha,asha@inst.edu,ENR-1,LIT\n",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+
+    const preflightSection = await screen.findByRole("region", {
+      name: "3. Review preflight & duplicates",
+    });
+
+    expect(
+      within(preflightSection).getByText(/Preview truncated/i),
+    ).toBeInTheDocument();
+
+    // Only 50 data rows rendered in DOM table on page 1 (well under 1500 DOM nodes)
+    const preflightTable = within(preflightSection).getByRole("table");
+    expect(preflightTable.querySelectorAll("tbody tr").length).toBe(50);
+    expect(preflightTable.querySelectorAll("*").length).toBeLessThanOrEqual(
+      1500,
+    );
+    expect(
+      within(preflightSection).getByText("Page 1 of 3"),
+    ).toBeInTheDocument();
+
+    // Switch to Invalid filter tab -> shows PREFIX_VALUE_CONFLICT rows (55 rows -> 2 pages)
+    fireEvent.click(
+      within(preflightSection).getByRole("tab", { name: /Invalid \(55\)/i }),
+    );
+    expect(
+      within(preflightSection).getByRole("table").querySelectorAll("tbody tr")
+        .length,
+    ).toBe(50);
+    expect(
+      within(preflightSection).getAllByText(/PREFIX_VALUE_CONFLICT/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.click(
+      within(preflightSection).getByRole("button", { name: "Next" }),
+    );
+    expect(
+      within(preflightSection).getByRole("table").querySelectorAll("tbody tr")
+        .length,
+    ).toBe(5);
+    expect(
+      within(preflightSection).getByText("Page 2 of 2"),
+    ).toBeInTheDocument();
+
+    // Execute import and verify 50-row pagination on execute results too
+    fireEvent.click(screen.getByRole("button", { name: "Run import" }));
+    const resultsSection = await screen.findByRole("region", {
+      name: "5. Import results",
+    });
+    const resultsTable = within(resultsSection).getByRole("table");
+    expect(resultsTable.querySelectorAll("tbody tr").length).toBe(50);
+    expect(resultsTable.querySelectorAll("*").length).toBeLessThanOrEqual(1500);
+    expect(within(resultsSection).getByText("Page 1 of 3")).toBeInTheDocument();
   });
 });

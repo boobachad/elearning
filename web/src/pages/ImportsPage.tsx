@@ -1,5 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   Play,
@@ -12,14 +15,21 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
+  type AcademicHierarchyLevel,
   ApiRequestError,
   apiClient,
   type CsvOperation,
   type ImportExecuteResponse,
+  type ImportExecuteRowStatus,
   type ImportPreflightResponse,
+  type ImportPreflightRowStatus,
   type ImportTemplate,
+  NONE_TIER_VALUE,
+  type TierLevelOptions,
+  type TierValueMap,
   toApiRequestError,
 } from "../api/client";
+import type { components } from "../api/schema";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { type CsvImportStep, CsvStepper } from "../components/CsvStepper";
@@ -28,15 +38,536 @@ import {
   writeStagedBasketGroups,
 } from "../components/SelectionBasket";
 
+type ImportDefaults = components["schemas"]["ImportDefaults"];
+
+const PAGE_SIZE = 50;
+
 const VALID_OPERATIONS: ReadonlySet<CsvOperation> = new Set([
   "ACADEMIC_GROUP_CREATE",
   "STUDENT_ONBOARDING",
   "PROGRESSION",
   "CORRECTION",
+  "STUDENT_CONCLUDE",
   "SUBJECT_CONTEXT_ASSIGNMENT",
   "SPECIAL_GROUP_MEMBERSHIP",
   "EMPLOYEE_ONBOARDING",
 ]);
+
+type ImportTabKey = "day0" | "term" | "exits";
+
+interface ImportTabDef {
+  key: ImportTabKey;
+  label: string;
+  operations: readonly CsvOperation[];
+}
+
+const IMPORT_TABS: readonly ImportTabDef[] = [
+  {
+    key: "day0",
+    label: "Day-0 Setup",
+    operations: [
+      "ACADEMIC_GROUP_CREATE",
+      "STUDENT_ONBOARDING",
+      "EMPLOYEE_ONBOARDING",
+    ],
+  },
+  {
+    key: "term",
+    label: "Term Operations",
+    operations: [
+      "PROGRESSION",
+      "SUBJECT_CONTEXT_ASSIGNMENT",
+      "SPECIAL_GROUP_MEMBERSHIP",
+    ],
+  },
+  {
+    key: "exits",
+    label: "Corrections & Exits",
+    operations: ["CORRECTION", "STUDENT_CONCLUDE"],
+  },
+];
+
+type SubjectAssignmentMode = "basket" | "inline";
+type PreflightFilter = "ALL" | ImportPreflightRowStatus;
+type ExecuteFilter = "ALL" | ImportExecuteRowStatus;
+
+interface BatchDefaultsState {
+  startedAt: string;
+  effectiveAt: string;
+  effectiveFrom: string;
+  effectiveTo: string;
+}
+
+const EMPTY_BATCH_DEFAULTS: BatchDefaultsState = {
+  startedAt: "",
+  effectiveAt: "",
+  effectiveFrom: "",
+  effectiveTo: "",
+};
+
+const KNOWN_NON_TIER_HEADERS: ReadonlySet<string> = new Set([
+  "name",
+  "email",
+  "phone",
+  "enrollment_number",
+  "employee_id",
+  "role",
+  "started_at",
+  "effective_at",
+  "effective_from",
+  "effective_to",
+  "subject_code",
+  "subject_name",
+  "group_anchor_id",
+  "special_group_anchor_id",
+]);
+
+const AUTO_IGNORE_NORMALIZED: ReadonlySet<string> = new Set([
+  "srno",
+  "sno",
+  "serialno",
+  "serialnumber",
+  "slno",
+  "errorcode",
+  "errormessage",
+]);
+
+const HEADER_ALIASES: Record<string, string> = {
+  rollno: "enrollment_number",
+  rollnumber: "enrollment_number",
+  regno: "enrollment_number",
+  regnumber: "enrollment_number",
+  registrationno: "enrollment_number",
+  registrationnumber: "enrollment_number",
+  enrolno: "enrollment_number",
+  enrolmentno: "enrollment_number",
+  enrollmentno: "enrollment_number",
+  studentname: "name",
+  fullname: "name",
+  employeename: "name",
+  mail: "email",
+  emailaddress: "email",
+  emailid: "email",
+  studentemail: "email",
+  phoneno: "phone",
+  phonenumber: "phone",
+  mobile: "phone",
+  mobileno: "phone",
+  mobilenumber: "phone",
+  contact: "phone",
+  contactno: "phone",
+  empid: "employee_id",
+  staffid: "employee_id",
+  facultyid: "employee_id",
+  groupanchor: "group_anchor_id",
+  anchorid: "group_anchor_id",
+  cohortanchor: "group_anchor_id",
+  specialgroup: "special_group_anchor_id",
+  specialgroupid: "special_group_anchor_id",
+  specialgroupanchor: "special_group_anchor_id",
+  coursecode: "subject_code",
+  code: "subject_code",
+  coursename: "subject_name",
+  subject: "subject_name",
+  title: "subject_name",
+};
+
+function tabForOperation(op: CsvOperation): ImportTabKey {
+  for (const tab of IMPORT_TABS) {
+    if (tab.operations.includes(op)) {
+      return tab.key;
+    }
+  }
+  return "day0";
+}
+
+function normalizeHeaderKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+/** Extracts only the first CSV record (stripping UTF-8 BOM) without splitting large payloads. */
+function extractCsvHeaderRow(raw: string): string[] {
+  if (!raw) {
+    return [];
+  }
+  const source = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+  const headers: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  let i = 0;
+
+  while (i < source.length) {
+    const ch = source[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          current += '"';
+          i += 2;
+          continue;
+        }
+        inQuotes = false;
+        i += 1;
+        continue;
+      }
+      current += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' && current.trim() === "") {
+      inQuotes = true;
+      current = "";
+      i += 1;
+      continue;
+    }
+    if (ch === ",") {
+      headers.push(current.trim());
+      current = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "\r" || ch === "\n") {
+      break;
+    }
+    current += ch;
+    i += 1;
+  }
+
+  headers.push(current.trim());
+  if (headers.length === 1 && headers[0] === "") {
+    return [];
+  }
+  return headers.filter((h) => h.length > 0);
+}
+
+function parseTierParams(rawParams: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const entry of rawParams) {
+    const colonIdx = entry.indexOf(":");
+    if (colonIdx <= 0) {
+      continue;
+    }
+    const key = entry.slice(0, colonIdx).trim();
+    const val = entry.slice(colonIdx + 1).trim();
+    if (key && val) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function buildTierQueryPairs(
+  tiers: Record<string, string>,
+  levels: readonly AcademicHierarchyLevel[],
+): string[] {
+  const levelPos = new Map(levels.map((l) => [l.key, l.position]));
+  return Object.entries(tiers)
+    .filter(([k, v]) => k.trim() !== "" && v.trim() !== "")
+    .sort(([a], [b]) => {
+      const posA = levelPos.get(a);
+      const posB = levelPos.get(b);
+      if (posA !== undefined && posB !== undefined) {
+        return posA - posB;
+      }
+      if (posA !== undefined) {
+        return -1;
+      }
+      if (posB !== undefined) {
+        return 1;
+      }
+      return a.localeCompare(b);
+    })
+    .map(([k, v]) => `${k}:${v}`);
+}
+
+function toDefaultTiersPayload(
+  tiers: Record<string, string>,
+): TierValueMap | undefined {
+  const entries = Object.entries(tiers).filter(([k, v]) => k && v);
+  if (entries.length === 0) {
+    return undefined;
+  }
+  const out: TierValueMap = {};
+  for (const [key, value] of entries) {
+    out[key] = value === NONE_TIER_VALUE ? null : value;
+  }
+  return out;
+}
+
+function toIsoTimestamp(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return `${trimmed}T00:00:00Z`;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed;
+  }
+  return parsed.toISOString();
+}
+
+function buildImportDefaultsPayload(
+  op: CsvOperation,
+  pinnedTiers: Record<string, string>,
+  batch: BatchDefaultsState,
+): ImportDefaults | undefined {
+  const defaultTiers = toDefaultTiersPayload(pinnedTiers);
+  const startedAt =
+    op === "STUDENT_ONBOARDING" ? toIsoTimestamp(batch.startedAt) : undefined;
+  const effectiveAt =
+    op === "PROGRESSION" || op === "STUDENT_CONCLUDE"
+      ? toIsoTimestamp(batch.effectiveAt)
+      : undefined;
+  const effectiveFrom =
+    op === "ACADEMIC_GROUP_CREATE" ||
+    op === "STUDENT_ONBOARDING" ||
+    op === "PROGRESSION"
+      ? batch.effectiveFrom.trim() || undefined
+      : undefined;
+  const effectiveTo =
+    op === "ACADEMIC_GROUP_CREATE" ||
+    op === "STUDENT_ONBOARDING" ||
+    op === "PROGRESSION"
+      ? batch.effectiveTo.trim() || undefined
+      : undefined;
+
+  const out: ImportDefaults = {};
+  if (defaultTiers) {
+    out.default_tiers = defaultTiers;
+  }
+  if (startedAt) {
+    out.started_at = startedAt;
+  }
+  if (effectiveAt) {
+    out.effective_at = effectiveAt;
+  }
+  if (effectiveFrom) {
+    out.effective_from = effectiveFrom;
+  }
+  if (effectiveTo) {
+    out.effective_to = effectiveTo;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+interface OperationFieldSpec {
+  required: string[];
+  optional: string[];
+  known: string[];
+  requireOneOf?: string[];
+}
+
+function getOperationFieldSpec(
+  op: CsvOperation,
+  levels: readonly AcademicHierarchyLevel[],
+  templateHeaders: readonly string[],
+  pinnedTiers: Record<string, string>,
+  batch: BatchDefaultsState,
+): OperationFieldSpec {
+  const effectiveLevels: Array<{ key: string; isRequired: boolean }> =
+    levels.length > 0
+      ? [...levels]
+          .sort((a, b) => a.position - b.position)
+          .map((l) => ({ key: l.key, isRequired: l.is_required }))
+      : templateHeaders
+          .filter((h) => !KNOWN_NON_TIER_HEADERS.has(h))
+          .map((key) => ({ key, isRequired: false }));
+
+  const reqTiers: string[] = [];
+  const optTiers: string[] = [];
+  for (const lvl of effectiveLevels) {
+    if (lvl.key in pinnedTiers || !lvl.isRequired) {
+      optTiers.push(lvl.key);
+    } else {
+      reqTiers.push(lvl.key);
+    }
+  }
+
+  const required: string[] = [];
+  const optional: string[] = [];
+  let requireOneOf: string[] | undefined;
+
+  switch (op) {
+    case "ACADEMIC_GROUP_CREATE":
+      required.push(...reqTiers);
+      optional.push(...optTiers, "effective_to");
+      if (batch.effectiveFrom.trim()) {
+        optional.push("effective_from");
+      } else {
+        required.push("effective_from");
+      }
+      break;
+    case "STUDENT_ONBOARDING":
+      required.push("name", "email", "enrollment_number", ...reqTiers);
+      optional.push(
+        "phone",
+        "started_at",
+        "effective_from",
+        "effective_to",
+        ...optTiers,
+      );
+      break;
+    case "PROGRESSION":
+      required.push(...reqTiers);
+      optional.push(
+        "enrollment_number",
+        "email",
+        "effective_from",
+        "effective_to",
+        ...optTiers,
+      );
+      if (batch.effectiveAt.trim()) {
+        optional.push("effective_at");
+      } else {
+        required.push("effective_at");
+      }
+      requireOneOf = ["enrollment_number", "email"];
+      break;
+    case "CORRECTION":
+      required.push(...reqTiers);
+      optional.push("enrollment_number", "email", ...optTiers);
+      requireOneOf = ["enrollment_number", "email"];
+      break;
+    case "STUDENT_CONCLUDE":
+      optional.push("enrollment_number", "email");
+      if (batch.effectiveAt.trim()) {
+        optional.push("effective_at");
+      } else {
+        required.push("effective_at");
+      }
+      requireOneOf = ["enrollment_number", "email"];
+      break;
+    case "SUBJECT_CONTEXT_ASSIGNMENT":
+      required.push("subject_code", "subject_name");
+      optional.push(
+        "group_anchor_id",
+        ...effectiveLevels.map((lvl) => lvl.key),
+      );
+      break;
+    case "SPECIAL_GROUP_MEMBERSHIP":
+      required.push("special_group_anchor_id", "email");
+      break;
+    case "EMPLOYEE_ONBOARDING":
+      required.push("name", "email", "role");
+      optional.push("phone", "employee_id");
+      break;
+  }
+
+  const known = [...required, ...optional];
+  return { required, optional, known, requireOneOf };
+}
+
+function autoMapCsvHeaders(
+  csvHeaders: readonly string[],
+  knownFields: readonly string[],
+): Record<string, string> {
+  const knownByNormalized = new Map<string, string>();
+  for (const field of knownFields) {
+    knownByNormalized.set(normalizeHeaderKey(field), field);
+  }
+  const knownSet = new Set(knownFields);
+  const usedTargets = new Set<string>();
+  const mapping: Record<string, string> = {};
+
+  for (const header of csvHeaders) {
+    const norm = normalizeHeaderKey(header);
+    if (!norm || AUTO_IGNORE_NORMALIZED.has(norm)) {
+      mapping[header] = "";
+      continue;
+    }
+
+    let candidate: string | undefined = knownByNormalized.get(norm);
+    if (!candidate) {
+      const aliasTarget = HEADER_ALIASES[norm];
+      if (aliasTarget && knownSet.has(aliasTarget)) {
+        candidate = aliasTarget;
+      }
+    }
+
+    if (candidate && !usedTargets.has(candidate)) {
+      usedTargets.add(candidate);
+      mapping[header] = candidate;
+    } else {
+      mapping[header] = "";
+    }
+  }
+
+  return mapping;
+}
+
+function validateColumnMapping(
+  op: CsvOperation,
+  csvHeaders: readonly string[],
+  mapping: Record<string, string>,
+  spec: OperationFieldSpec,
+  tierKeys: readonly string[],
+  pinnedTiers: Record<string, string>,
+  subjectMode: SubjectAssignmentMode,
+): string | null {
+  if (csvHeaders.length === 0) {
+    return "CSV header row is missing.";
+  }
+
+  const mappedTargets = new Set<string>();
+  for (const header of csvHeaders) {
+    const target = mapping[header] ?? "";
+    if (!target) {
+      continue;
+    }
+    if (mappedTargets.has(target)) {
+      return `Multiple CSV columns are mapped to "${target}". Choose unique target fields or ignore duplicates.`;
+    }
+    mappedTargets.add(target);
+  }
+
+  const missingRequired = spec.required.filter(
+    (field) => !mappedTargets.has(field),
+  );
+  if (missingRequired.length > 0) {
+    return `Missing required columns: ${missingRequired.join(", ")}. Map them below or pin defaults before running preflight.`;
+  }
+
+  if (
+    spec.requireOneOf &&
+    spec.requireOneOf.length > 0 &&
+    !spec.requireOneOf.some((field) => mappedTargets.has(field))
+  ) {
+    return `Map at least one student identifier column: ${spec.requireOneOf.join(" or ")}.`;
+  }
+
+  if (op === "SUBJECT_CONTEXT_ASSIGNMENT" && subjectMode === "inline") {
+    const hasPinned = Object.keys(pinnedTiers).length > 0;
+    const hasAnchorOrTier =
+      mappedTargets.has("group_anchor_id") ||
+      tierKeys.some((k) => mappedTargets.has(k));
+    if (!hasPinned && !hasAnchorOrTier) {
+      return "Inline Curriculum Mode requires group_anchor_id, a hierarchy tier column, or pinned Prefix defaults.";
+    }
+  }
+
+  return null;
+}
+
+function buildColumnMappingPayload(
+  csvHeaders: readonly string[],
+  mapping: Record<string, string>,
+): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const header of csvHeaders) {
+    const target = mapping[header] ?? "";
+    if (target && header.trim() !== target) {
+      out[header] = target;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 function triggerCsvDownload(filename: string, blob: Blob): void {
   if (typeof URL.createObjectURL !== "function") {
@@ -66,7 +597,29 @@ function parseDownloadFilename(
   return match?.[1] ? match[1] : fallback;
 }
 
-/** 5-stage CSV bulk import workspace for all 7 institutional templates and Selection Basket integration. */
+function preflightStatusClasses(status: ImportPreflightRowStatus): string {
+  switch (status) {
+    case "VALID":
+      return "border-status-green-border bg-status-green-soft text-status-green-text";
+    case "SKIPPED_EXISTING":
+      return "border-status-slate-border bg-status-slate-soft text-status-slate-text";
+    default:
+      return "border-status-red-border bg-status-red-soft text-status-red-text";
+  }
+}
+
+function executeStatusClasses(status: ImportExecuteRowStatus): string {
+  switch (status) {
+    case "SUCCEEDED":
+      return "border-status-green-border bg-status-green-soft text-status-green-text";
+    case "SKIPPED_EXISTING":
+      return "border-status-slate-border bg-status-slate-soft text-status-slate-text";
+    default:
+      return "border-status-red-border bg-status-red-soft text-status-red-text";
+  }
+}
+
+/** 5-stage guided CSV bulk import workspace with 3 workflow tabs, prefix defaults, column mapper, and 50-row paginated preview. */
 export function ImportsPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -78,16 +631,35 @@ export function ImportsPage() {
       : "STUDENT_ONBOARDING";
 
   const [selectedOp, setSelectedOp] = useState<CsvOperation>(initialOp);
+  const [activeTab, setActiveTab] = useState<ImportTabKey>(() =>
+    tabForOperation(initialOp),
+  );
+  const [pinnedTiers, setPinnedTiers] = useState<Record<string, string>>(() =>
+    parseTierParams(searchParams.getAll("tier")),
+  );
   const [csvText, setCsvText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
+  const [manualMapping, setManualMapping] = useState<Record<string, string>>(
+    {},
+  );
+  const [batchDefaults, setBatchDefaults] =
+    useState<BatchDefaultsState>(EMPTY_BATCH_DEFAULTS);
+  const [skipAlreadyOnboarded, setSkipAlreadyOnboarded] = useState(false);
+  const [subjectMode, setSubjectMode] =
+    useState<SubjectAssignmentMode>("basket");
   const [stagedGroups, setStagedGroups] = useState<AcademicGroup[]>(() =>
     readStagedBasketGroups(),
   );
   const [groupPickerValue, setGroupPickerValue] = useState("");
   const [preflightResult, setPreflightResult] =
     useState<ImportPreflightResponse | null>(null);
+  const [preflightFilter, setPreflightFilter] =
+    useState<PreflightFilter>("ALL");
+  const [preflightPage, setPreflightPage] = useState(1);
   const [executeResult, setExecuteResult] =
     useState<ImportExecuteResponse | null>(null);
+  const [executeFilter, setExecuteFilter] = useState<ExecuteFilter>("ALL");
+  const [executePage, setExecutePage] = useState(1);
   const [confirmAutoCreate, setConfirmAutoCreate] = useState(false);
   const [preflighting, setPreflighting] = useState(false);
   const [executing, setExecuting] = useState(false);
@@ -97,8 +669,22 @@ export function ImportsPage() {
   useEffect(() => {
     const paramOp = searchParams.get("operation");
     if (paramOp && VALID_OPERATIONS.has(paramOp as CsvOperation)) {
-      setSelectedOp(paramOp as CsvOperation);
+      const op = paramOp as CsvOperation;
+      setSelectedOp(op);
+      setActiveTab(tabForOperation(op));
     }
+    const urlTiers = parseTierParams(searchParams.getAll("tier"));
+    setPinnedTiers((prev) => {
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(urlTiers);
+      if (
+        prevKeys.length === nextKeys.length &&
+        prevKeys.every((k) => prev[k] === urlTiers[k])
+      ) {
+        return prev;
+      }
+      return urlTiers;
+    });
   }, [searchParams]);
 
   const templatesQuery = useQuery({
@@ -117,6 +703,48 @@ export function ImportsPage() {
     retry: false,
   });
 
+  const hierarchyQuery = useQuery({
+    queryKey: ["imports", "academic-hierarchy"],
+    queryFn: async (): Promise<AcademicHierarchyLevel[]> => {
+      const res = await apiClient.GET("/api/v1/academic-hierarchy");
+      if (res.error || !res.data) {
+        return [];
+      }
+      return [...res.data.levels].sort((a, b) => a.position - b.position);
+    },
+    retry: false,
+  });
+
+  const hierarchyLevels = hierarchyQuery.data ?? [];
+
+  const tierQueryPairs = useMemo(
+    () => buildTierQueryPairs(pinnedTiers, hierarchyLevels),
+    [hierarchyLevels, pinnedTiers],
+  );
+
+  const tierOptionsQuery = useQuery({
+    queryKey: ["imports", "tier-options", tierQueryPairs],
+    enabled: hierarchyLevels.length > 0,
+    queryFn: async (): Promise<TierLevelOptions[]> => {
+      const res = await apiClient.GET("/api/v1/academic-groups/tier-options", {
+        params:
+          tierQueryPairs.length > 0
+            ? { query: { tier: tierQueryPairs } }
+            : undefined,
+      });
+      if (res.error || !res.data) {
+        return [];
+      }
+      return res.data.levels;
+    },
+    retry: false,
+  });
+
+  const tierOptionsByKey = useMemo(
+    () => new Map((tierOptionsQuery.data ?? []).map((opt) => [opt.key, opt])),
+    [tierOptionsQuery.data],
+  );
+
   const selectedTemplate = useMemo(
     () =>
       (templatesQuery.data ?? []).find((t) => t.operation === selectedOp) ??
@@ -125,8 +753,9 @@ export function ImportsPage() {
   );
 
   const needsGroupPicker =
-    selectedTemplate?.requires_academic_group_ids === true ||
-    selectedOp === "SUBJECT_CONTEXT_ASSIGNMENT";
+    selectedOp === "SUBJECT_CONTEXT_ASSIGNMENT"
+      ? subjectMode === "basket"
+      : selectedTemplate?.requires_academic_group_ids === true;
 
   const openGroupsQuery = useQuery({
     queryKey: ["imports", "open-academic-groups"],
@@ -157,6 +786,77 @@ export function ImportsPage() {
       }));
   }, [openGroupsQuery.data, stagedGroups]);
 
+  const csvHeaders = useMemo(() => extractCsvHeaderRow(csvText), [csvText]);
+
+  const fieldSpec = useMemo(
+    () =>
+      getOperationFieldSpec(
+        selectedOp,
+        hierarchyLevels,
+        selectedTemplate?.headers ?? [],
+        pinnedTiers,
+        batchDefaults,
+      ),
+    [
+      batchDefaults,
+      hierarchyLevels,
+      pinnedTiers,
+      selectedOp,
+      selectedTemplate?.headers,
+    ],
+  );
+
+  const effectiveMapping = useMemo(() => {
+    const auto = autoMapCsvHeaders(csvHeaders, fieldSpec.known);
+    const knownSet = new Set(fieldSpec.known);
+    const merged: Record<string, string> = {};
+    for (const header of csvHeaders) {
+      if (header in manualMapping) {
+        const manualVal = manualMapping[header];
+        merged[header] =
+          manualVal === "" || knownSet.has(manualVal)
+            ? manualVal
+            : (auto[header] ?? "");
+      } else {
+        merged[header] = auto[header] ?? "";
+      }
+    }
+    return merged;
+  }, [csvHeaders, fieldSpec.known, manualMapping]);
+
+  const tierKeys = useMemo(() => {
+    if (hierarchyLevels.length > 0) {
+      return hierarchyLevels.map((l) => l.key);
+    }
+    return (selectedTemplate?.headers ?? []).filter(
+      (h) => !KNOWN_NON_TIER_HEADERS.has(h),
+    );
+  }, [hierarchyLevels, selectedTemplate?.headers]);
+
+  const mappingError = useMemo(() => {
+    if (!csvText.trim()) {
+      return null;
+    }
+    return validateColumnMapping(
+      selectedOp,
+      csvHeaders,
+      effectiveMapping,
+      fieldSpec,
+      tierKeys,
+      pinnedTiers,
+      subjectMode,
+    );
+  }, [
+    csvHeaders,
+    csvText,
+    effectiveMapping,
+    fieldSpec,
+    pinnedTiers,
+    selectedOp,
+    subjectMode,
+    tierKeys,
+  ]);
+
   const currentStep: CsvImportStep = useMemo(() => {
     if (executeResult) {
       return 5;
@@ -170,6 +870,29 @@ export function ImportsPage() {
     return 1;
   }, [executeResult, executing, preflightResult]);
 
+  const syncUrlParams = (
+    nextOp: CsvOperation,
+    nextTiers: Record<string, string>,
+  ) => {
+    const params = new URLSearchParams();
+    params.set("operation", nextOp);
+    for (const pair of buildTierQueryPairs(nextTiers, hierarchyLevels)) {
+      params.append("tier", pair);
+    }
+    setSearchParams(params, { replace: true });
+  };
+
+  const resetValidationState = () => {
+    setPreflightResult(null);
+    setExecuteResult(null);
+    setConfirmAutoCreate(false);
+    setActionError(null);
+    setPreflightFilter("ALL");
+    setPreflightPage(1);
+    setExecuteFilter("ALL");
+    setExecutePage(1);
+  };
+
   const updateStagedGroups = (next: AcademicGroup[]) => {
     setStagedGroups(next);
     writeStagedBasketGroups(next);
@@ -177,11 +900,41 @@ export function ImportsPage() {
 
   const handleSelectOperation = (op: CsvOperation) => {
     setSelectedOp(op);
-    setPreflightResult(null);
-    setExecuteResult(null);
-    setConfirmAutoCreate(false);
-    setActionError(null);
-    setSearchParams({ operation: op }, { replace: true });
+    setActiveTab(tabForOperation(op));
+    setManualMapping({});
+    resetValidationState();
+    syncUrlParams(op, pinnedTiers);
+  };
+
+  const handleSelectTab = (tabKey: ImportTabKey) => {
+    setActiveTab(tabKey);
+    const tabDef = IMPORT_TABS.find((t) => t.key === tabKey);
+    if (tabDef && !tabDef.operations.includes(selectedOp)) {
+      handleSelectOperation(tabDef.operations[0]);
+    }
+  };
+
+  const handleUpdatePinnedTiers = (nextTiers: Record<string, string>) => {
+    setPinnedTiers(nextTiers);
+    resetValidationState();
+    syncUrlParams(selectedOp, nextTiers);
+  };
+
+  const handleTierComboboxChange = (key: string, nextValue: string) => {
+    const next = { ...pinnedTiers };
+    const trimmed = nextValue.trim();
+    if (!trimmed) {
+      delete next[key];
+    } else {
+      next[key] = trimmed;
+    }
+    handleUpdatePinnedTiers(next);
+  };
+
+  const handleRemovePinnedTier = (key: string) => {
+    const next = { ...pinnedTiers };
+    delete next[key];
+    handleUpdatePinnedTiers(next);
   };
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -189,10 +942,8 @@ export function ImportsPage() {
     if (!file) {
       return;
     }
-    setActionError(null);
-    setPreflightResult(null);
-    setExecuteResult(null);
-    setConfirmAutoCreate(false);
+    resetValidationState();
+    setManualMapping({});
     setFileName(file.name);
     const text = await file.text();
     setCsvText(text);
@@ -205,7 +956,10 @@ export function ImportsPage() {
       const res = await apiClient.GET(
         "/api/v1/imports/templates/{operation}/download",
         {
-          params: { path: { operation: op } },
+          params:
+            tierQueryPairs.length > 0
+              ? { path: { operation: op }, query: { tier: tierQueryPairs } }
+              : { path: { operation: op } },
           parseAs: "blob",
         },
       );
@@ -252,6 +1006,23 @@ export function ImportsPage() {
     updateStagedGroups(stagedGroups.filter((g) => g.id !== groupId));
   };
 
+  const buildRequestExtras = () => {
+    const columnMapping = buildColumnMappingPayload(
+      csvHeaders,
+      effectiveMapping,
+    );
+    const defaults = buildImportDefaultsPayload(
+      selectedOp,
+      pinnedTiers,
+      batchDefaults,
+    );
+    const skipFlag =
+      selectedOp === "STUDENT_ONBOARDING" && skipAlreadyOnboarded
+        ? true
+        : undefined;
+    return { columnMapping, defaults, skipFlag };
+  };
+
   const handleRunPreflight = async () => {
     setActionError(null);
     setExecuteResult(null);
@@ -266,7 +1037,12 @@ export function ImportsPage() {
       );
       return;
     }
+    if (mappingError) {
+      setActionError(mappingError);
+      return;
+    }
 
+    const { columnMapping, defaults, skipFlag } = buildRequestExtras();
     setPreflighting(true);
     try {
       const res = await apiClient.POST("/api/v1/imports/preflight", {
@@ -276,6 +1052,9 @@ export function ImportsPage() {
           academic_group_ids: needsGroupPicker
             ? stagedGroups.map((g) => g.id)
             : undefined,
+          column_mapping: columnMapping,
+          defaults,
+          skip_already_onboarded: skipFlag,
         },
       });
       if (res.error || !res.data) {
@@ -286,6 +1065,8 @@ export function ImportsPage() {
         );
       }
       setPreflightResult(res.data);
+      setPreflightFilter("ALL");
+      setPreflightPage(1);
     } catch (err) {
       setPreflightResult(null);
       setActionError(
@@ -302,6 +1083,7 @@ export function ImportsPage() {
     }
     setActionError(null);
     setExecuting(true);
+    const { columnMapping, defaults, skipFlag } = buildRequestExtras();
     try {
       const res = await apiClient.POST("/api/v1/imports/execute", {
         body: {
@@ -311,6 +1093,9 @@ export function ImportsPage() {
             ? stagedGroups.map((g) => g.id)
             : undefined,
           confirm_auto_create_groups: confirmAutoCreate,
+          column_mapping: columnMapping,
+          defaults,
+          skip_already_onboarded: skipFlag,
         },
       });
       if (res.error || !res.data) {
@@ -321,6 +1106,8 @@ export function ImportsPage() {
         );
       }
       setExecuteResult(res.data);
+      setExecuteFilter("ALL");
+      setExecutePage(1);
       toast.success(
         `Import finished: ${res.data.succeeded_rows} succeeded, ${res.data.failed_rows} failed.`,
       );
@@ -355,10 +1142,8 @@ export function ImportsPage() {
   const handleReset = () => {
     setCsvText("");
     setFileName(null);
-    setPreflightResult(null);
-    setExecuteResult(null);
-    setConfirmAutoCreate(false);
-    setActionError(null);
+    setManualMapping({});
+    resetValidationState();
   };
 
   const templatesError =
@@ -368,12 +1153,95 @@ export function ImportsPage() {
         ? "Unable to load CSV import templates."
         : null;
 
+  const activeTabDef =
+    IMPORT_TABS.find((t) => t.key === activeTab) ?? IMPORT_TABS[0];
+
+  const templatesByOp = useMemo(
+    () => new Map((templatesQuery.data ?? []).map((t) => [t.operation, t])),
+    [templatesQuery.data],
+  );
+
+  const visibleTemplates = useMemo(
+    () =>
+      activeTabDef.operations
+        .map((op) => templatesByOp.get(op))
+        .filter((t): t is ImportTemplate => Boolean(t)),
+    [activeTabDef.operations, templatesByOp],
+  );
+
+  const pinnedTierEntries = useMemo(() => {
+    const posMap = new Map(hierarchyLevels.map((l) => [l.key, l.position]));
+    return Object.entries(pinnedTiers).sort(([a], [b]) => {
+      const pa = posMap.get(a);
+      const pb = posMap.get(b);
+      if (pa !== undefined && pb !== undefined) {
+        return pa - pb;
+      }
+      if (pa !== undefined) {
+        return -1;
+      }
+      if (pb !== undefined) {
+        return 1;
+      }
+      return a.localeCompare(b);
+    });
+  }, [hierarchyLevels, pinnedTiers]);
+
+  const filteredPreflightRows = useMemo(() => {
+    if (!preflightResult) {
+      return [];
+    }
+    if (preflightFilter === "ALL") {
+      return preflightResult.rows;
+    }
+    return preflightResult.rows.filter((r) => r.status === preflightFilter);
+  }, [preflightFilter, preflightResult]);
+
+  const preflightTotalPages = Math.max(
+    1,
+    Math.ceil(filteredPreflightRows.length / PAGE_SIZE),
+  );
+  const safePreflightPage = Math.min(preflightPage, preflightTotalPages);
+  const pagedPreflightRows = useMemo(() => {
+    const start = (safePreflightPage - 1) * PAGE_SIZE;
+    return filteredPreflightRows.slice(start, start + PAGE_SIZE);
+  }, [filteredPreflightRows, safePreflightPage]);
+
+  const filteredExecuteRows = useMemo(() => {
+    if (!executeResult) {
+      return [];
+    }
+    if (executeFilter === "ALL") {
+      return executeResult.results;
+    }
+    return executeResult.results.filter((r) => r.status === executeFilter);
+  }, [executeFilter, executeResult]);
+
+  const executeTotalPages = Math.max(
+    1,
+    Math.ceil(filteredExecuteRows.length / PAGE_SIZE),
+  );
+  const safeExecutePage = Math.min(executePage, executeTotalPages);
+  const pagedExecuteRows = useMemo(() => {
+    const start = (safeExecutePage - 1) * PAGE_SIZE;
+    return filteredExecuteRows.slice(start, start + PAGE_SIZE);
+  }, [filteredExecuteRows, safeExecutePage]);
+
   const autoCreateCount = preflightResult?.auto_create_groups.length ?? 0;
   const runImportDisabled =
     executing ||
     !preflightResult ||
     preflightResult.valid_rows === 0 ||
     (autoCreateCount > 0 && !confirmAutoCreate);
+
+  const showBatchDefaults =
+    selectedOp === "ACADEMIC_GROUP_CREATE" ||
+    selectedOp === "STUDENT_ONBOARDING" ||
+    selectedOp === "PROGRESSION" ||
+    selectedOp === "STUDENT_CONCLUDE";
+
+  const showPrefixDefaults =
+    hierarchyLevels.length > 0 || pinnedTierEntries.length > 0;
 
   return (
     <div className="space-y-6">
@@ -383,8 +1251,8 @@ export function ImportsPage() {
             CSV imports
           </h1>
           <p className="text-sm text-ink-muted">
-            Download a UTF-8 CSV template, validate rows before writing, and
-            export failed rows safely.
+            Download a UTF-8 CSV template, map columns, validate rows before
+            writing, and export failed rows safely.
           </p>
         </div>
       </header>
@@ -404,7 +1272,7 @@ export function ImportsPage() {
 
       <section
         aria-labelledby="templates-heading"
-        className="space-y-3 rounded-md border border-border-hairline bg-surface p-5"
+        className="space-y-4 rounded-md border border-border-hairline bg-surface p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2
@@ -418,163 +1286,409 @@ export function ImportsPage() {
           </span>
         </div>
 
-        {templatesQuery.isPending ? (
-          <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
-            <div className="h-24 rounded-sm bg-surface-muted animate-pulse" />
-            <div className="h-24 rounded-sm bg-surface-muted animate-pulse" />
-          </div>
-        ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {(templatesQuery.data ?? []).map((tmpl) => {
-              const isSelected = tmpl.operation === selectedOp;
-              return (
-                <article
-                  key={tmpl.operation}
-                  className={`flex flex-col justify-between gap-3 rounded-sm border p-4 transition-colors duration-150 ${
-                    isSelected
-                      ? "border-primary bg-surface-tint"
-                      : "border-border-hairline bg-canvas"
-                  }`}
+        <div
+          role="tablist"
+          aria-label="Import workflow categories"
+          className="flex flex-wrap gap-2 border-b border-border-hairline pb-3"
+        >
+          {IMPORT_TABS.map((tab) => {
+            const isTabActive = tab.key === activeTab;
+            return (
+              <button
+                key={tab.key}
+                id={`import-tab-${tab.key}`}
+                type="button"
+                role="tab"
+                aria-selected={isTabActive}
+                aria-controls={`import-tabpanel-${tab.key}`}
+                onClick={() => handleSelectTab(tab.key)}
+                className={`inline-flex h-9 items-center rounded-sm px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                  isTabActive
+                    ? "bg-primary text-surface"
+                    : "border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          id={`import-tabpanel-${activeTabDef.key}`}
+          role="tabpanel"
+          aria-labelledby={`import-tab-${activeTabDef.key}`}
+          className="space-y-4"
+        >
+          {activeTab === "day0" ? (
+            <div className="rounded-sm border border-border-hairline bg-canvas p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink-strong">
+                  Day-0 setup checklist
+                </h3>
+                <Link
+                  to="/groups"
+                  className="text-xs font-medium text-primary hover:underline"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
+                  Open Academic Groups
+                </Link>
+              </div>
+              <ol className="mt-2 grid gap-2 text-xs text-ink-body sm:grid-cols-3">
+                <li className="flex items-start gap-1.5">
+                  <CheckCircle2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    1. Set hierarchy tiers and create cohorts in Academic Groups
+                    or via template.
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <CheckCircle2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    2. Onboard students with permanent enrollment numbers.
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <CheckCircle2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    3. Onboard faculty, guest instructors, and staff roles.
+                  </span>
+                </li>
+              </ol>
+            </div>
+          ) : null}
+
+          {templatesQuery.isPending ? (
+            <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
+              <div className="h-24 rounded-sm bg-surface-muted animate-pulse" />
+              <div className="h-24 rounded-sm bg-surface-muted animate-pulse" />
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {visibleTemplates.map((tmpl) => {
+                const isSelected = tmpl.operation === selectedOp;
+                return (
+                  <article
+                    key={tmpl.operation}
+                    className={`flex flex-col justify-between gap-3 rounded-sm border p-4 transition-colors duration-150 ${
+                      isSelected
+                        ? "border-primary bg-surface-tint"
+                        : "border-border-hairline bg-canvas"
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectOperation(tmpl.operation)}
+                          aria-pressed={isSelected}
+                          className="text-left text-sm font-semibold text-ink-strong hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <FileSpreadsheet
+                              className="h-4 w-4 shrink-0 text-primary"
+                              aria-hidden="true"
+                            />
+                            <span>{tmpl.label}</span>
+                          </span>
+                        </button>
+                        {isSelected ? (
+                          <span className="inline-flex shrink-0 items-center rounded-xs border border-primary bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
+                            Selected
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-xs leading-relaxed text-ink-muted">
+                        {tmpl.description}
+                      </p>
+                      <p className="break-words font-mono text-xs text-ink-body">
+                        {tmpl.headers.join(", ")}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5">
                       <button
                         type="button"
                         onClick={() => handleSelectOperation(tmpl.operation)}
-                        aria-pressed={isSelected}
-                        className="text-left text-sm font-semibold text-ink-strong hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        className={`inline-flex h-8 items-center rounded-sm px-2.5 text-xs font-medium ${
+                          isSelected
+                            ? "bg-primary text-surface"
+                            : "border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                        }`}
                       >
-                        <span className="inline-flex items-center gap-1.5">
-                          <FileSpreadsheet
-                            className="h-4 w-4 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                          <span>{tmpl.label}</span>
-                        </span>
+                        {isSelected ? "Active" : "Select template"}
                       </button>
-                      {isSelected ? (
-                        <span className="inline-flex shrink-0 items-center rounded-xs border border-primary bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
-                          Selected
-                        </span>
-                      ) : null}
+                      <button
+                        type="button"
+                        disabled={downloadingOp === tmpl.operation}
+                        onClick={() => {
+                          void handleDownloadTemplate(tmpl.operation);
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Download CSV template</span>
+                      </button>
                     </div>
-                    <p className="text-xs leading-relaxed text-ink-muted">
-                      {tmpl.description}
-                    </p>
-                    <p className="break-words font-mono text-xs text-ink-body">
-                      {tmpl.headers.join(", ")}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectOperation(tmpl.operation)}
-                      className={`inline-flex h-8 items-center rounded-sm px-2.5 text-xs font-medium ${
-                        isSelected
-                          ? "bg-primary text-surface"
-                          : "border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
-                      }`}
-                    >
-                      {isSelected ? "Active" : "Select template"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={downloadingOp === tmpl.operation}
-                      onClick={() => {
-                        void handleDownloadTemplate(tmpl.operation);
-                      }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Download CSV template</span>
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
 
-      {needsGroupPicker ? (
+      {showPrefixDefaults ? (
         <section
-          aria-labelledby="target-groups-heading"
+          aria-labelledby="prefix-defaults-heading"
           className="space-y-4 rounded-md border border-border-hairline bg-surface p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2
-                id="target-groups-heading"
+                id="prefix-defaults-heading"
                 className="text-base font-semibold text-ink-strong"
               >
-                Target academic groups ({stagedGroups.length} selected)
+                Prefix defaults
               </h2>
               <p className="text-sm text-ink-muted">
-                Subjects in the CSV will be mapped idempotently to these
-                selected academic groups.
+                Pin shared hierarchy values once to trim downloaded templates
+                and omit repeated columns in your CSV.
               </p>
             </div>
-
-            <div className="flex items-center gap-2">
-              <Link
-                to="/groups"
-                className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+            {pinnedTierEntries.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => handleUpdatePinnedTiers({})}
+                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
               >
-                Pick in Academic Groups
-              </Link>
-              {stagedGroups.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => updateStagedGroups([])}
-                  className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
-                >
-                  Clear selection
-                </button>
-              ) : null}
-            </div>
+                Clear
+              </button>
+            ) : null}
           </div>
 
-          <div className="max-w-md">
-            <Combobox
-              id="imports-add-open-group"
-              label="Add open academic group"
-              options={availableGroupOptions}
-              value={groupPickerValue}
-              onChange={handleAddGroupFromPicker}
-              placeholder="Search open academic groups..."
-            />
-          </div>
-
-          {stagedGroups.length === 0 ? (
-            <AlertBanner
-              variant="warning"
-              message="Select at least one academic group via the Selection Basket on Academic Groups or the picker above before running preflight."
-            />
-          ) : (
+          {pinnedTierEntries.length > 0 ? (
             <ul className="flex flex-wrap gap-2">
-              {stagedGroups.map((grp) => (
+              {pinnedTierEntries.map(([key, value]) => (
                 <li
-                  key={grp.id}
-                  className="inline-flex items-center gap-2 rounded-sm border border-border-hairline bg-canvas px-3 py-1.5 text-sm"
+                  key={key}
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-primary bg-primary-soft px-3 py-1 text-xs font-medium text-primary"
                 >
-                  <span className="font-medium text-ink-strong">
-                    {grp.label}
-                  </span>
-                  <span className="font-mono text-xs text-ink-muted">
-                    {grp.anchor_id}
+                  <span>
+                    {key}: {value === NONE_TIER_VALUE ? "(None)" : value}
                   </span>
                   <button
                     type="button"
-                    aria-label={`Remove ${grp.label}`}
-                    onClick={() => handleRemoveGroup(grp.id)}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                    aria-label={`Remove ${key} default`}
+                    onClick={() => handleRemovePinnedTier(key)}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-pill hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <X className="h-3 w-3" aria-hidden="true" />
                   </button>
                 </li>
               ))}
             </ul>
+          ) : null}
+
+          {hierarchyLevels.length > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {hierarchyLevels.map((lvl) => {
+                const opts = tierOptionsByKey.get(lvl.key);
+                const currentVal = pinnedTiers[lvl.key] ?? "";
+                const comboOpts: ComboboxOption[] = [
+                  { value: "", label: "Any" },
+                ];
+                if (!lvl.is_required) {
+                  comboOpts.push({
+                    value: NONE_TIER_VALUE,
+                    label: "(None)",
+                    hint:
+                      opts?.none_count !== undefined
+                        ? String(opts.none_count)
+                        : undefined,
+                  });
+                }
+                const distinct = opts?.values ?? [];
+                for (const val of distinct) {
+                  const count = opts?.value_counts?.[val];
+                  comboOpts.push({
+                    value: val,
+                    label: val,
+                    hint: count !== undefined ? String(count) : undefined,
+                  });
+                }
+                if (
+                  currentVal &&
+                  currentVal !== NONE_TIER_VALUE &&
+                  !distinct.some(
+                    (v) => v.toLowerCase() === currentVal.toLowerCase(),
+                  )
+                ) {
+                  comboOpts.push({ value: currentVal, label: currentVal });
+                }
+
+                return (
+                  <Combobox
+                    key={lvl.key}
+                    id={`imports-default-tier-${lvl.key}`}
+                    label={lvl.label}
+                    value={currentVal}
+                    options={comboOpts}
+                    allowCustomValue
+                    placeholder="Any or type value"
+                    onChange={(nextVal) =>
+                      handleTierComboboxChange(lvl.key, nextVal)
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {selectedOp === "SUBJECT_CONTEXT_ASSIGNMENT" ||
+      selectedTemplate?.requires_academic_group_ids ? (
+        <section
+          aria-labelledby="target-groups-heading"
+          className="space-y-4 rounded-md border border-border-hairline bg-surface p-5"
+        >
+          {selectedOp === "SUBJECT_CONTEXT_ASSIGNMENT" ? (
+            <fieldset className="space-y-2 border-b border-border-hairline pb-4">
+              <legend className="text-sm font-semibold text-ink-strong">
+                Subject assignment mode
+              </legend>
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-sm text-ink-strong">
+                  <input
+                    type="radio"
+                    name="subject-assignment-mode"
+                    value="basket"
+                    checked={subjectMode === "basket"}
+                    onChange={() => {
+                      setSubjectMode("basket");
+                      resetValidationState();
+                    }}
+                    className="h-4 w-4 border border-border-control"
+                  />
+                  <span>Selected Basket Cohorts</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm text-ink-strong">
+                  <input
+                    type="radio"
+                    name="subject-assignment-mode"
+                    value="inline"
+                    checked={subjectMode === "inline"}
+                    onChange={() => {
+                      setSubjectMode("inline");
+                      resetValidationState();
+                    }}
+                    className="h-4 w-4 border border-border-control"
+                  />
+                  <span>Inline Curriculum Columns</span>
+                </label>
+              </div>
+            </fieldset>
+          ) : null}
+
+          {needsGroupPicker ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2
+                    id="target-groups-heading"
+                    className="text-base font-semibold text-ink-strong"
+                  >
+                    Target academic groups ({stagedGroups.length} selected)
+                  </h2>
+                  <p className="text-sm text-ink-muted">
+                    Subjects in the CSV will be mapped idempotently to these
+                    selected academic groups.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Link
+                    to="/groups"
+                    className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                  >
+                    Pick in Academic Groups
+                  </Link>
+                  {stagedGroups.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => updateStagedGroups([])}
+                      className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                    >
+                      Clear selection
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="max-w-md">
+                <Combobox
+                  id="imports-add-open-group"
+                  label="Add open academic group"
+                  options={availableGroupOptions}
+                  value={groupPickerValue}
+                  onChange={handleAddGroupFromPicker}
+                  placeholder="Search open academic groups..."
+                />
+              </div>
+
+              {stagedGroups.length === 0 ? (
+                <AlertBanner
+                  variant="warning"
+                  message="Select at least one academic group via the Selection Basket on Academic Groups or the picker above before running preflight."
+                />
+              ) : (
+                <ul className="flex flex-wrap gap-2">
+                  {stagedGroups.map((grp) => (
+                    <li
+                      key={grp.id}
+                      className="inline-flex items-center gap-2 rounded-sm border border-border-hairline bg-canvas px-3 py-1.5 text-sm"
+                    >
+                      <span className="font-medium text-ink-strong">
+                        {grp.label}
+                      </span>
+                      <span className="font-mono text-xs text-ink-muted">
+                        {grp.anchor_id}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${grp.label}`}
+                        onClick={() => handleRemoveGroup(grp.id)}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <div className="space-y-1">
+              <h2
+                id="target-groups-heading"
+                className="text-base font-semibold text-ink-strong"
+              >
+                Inline curriculum matching
+              </h2>
+              <AlertBanner
+                variant="info"
+                message="Include group_anchor_id or hierarchy tier columns (blank optional tier = (None)) in your CSV. Basket selection is omitted."
+              />
+            </div>
           )}
         </section>
       ) : null}
@@ -640,9 +1754,8 @@ export function ImportsPage() {
               value={csvText}
               onChange={(event) => {
                 setCsvText(event.target.value);
-                setPreflightResult(null);
-                setExecuteResult(null);
-                setConfirmAutoCreate(false);
+                setManualMapping({});
+                resetValidationState();
               }}
               placeholder={
                 selectedTemplate
@@ -652,6 +1765,192 @@ export function ImportsPage() {
               className="w-full rounded-sm border border-border-control bg-surface p-3 font-mono text-xs text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             />
           </div>
+
+          {csvHeaders.length > 0 ? (
+            <section
+              aria-labelledby="column-mapping-heading"
+              className="space-y-3 rounded-sm border border-border-hairline bg-canvas p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3
+                  id="column-mapping-heading"
+                  className="text-sm font-semibold text-ink-strong"
+                >
+                  Column mapping
+                </h3>
+                <span className="text-xs text-ink-muted">
+                  Required: {fieldSpec.required.join(", ") || "None"}
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {csvHeaders.map((header) => {
+                  const mappedValue = effectiveMapping[header] ?? "";
+                  const selectId = `col-map-${normalizeHeaderKey(header) || header}`;
+                  return (
+                    <div key={header} className="space-y-1">
+                      <label
+                        htmlFor={selectId}
+                        className="block truncate font-mono text-xs font-medium text-ink-strong"
+                      >
+                        Map {header}
+                      </label>
+                      <select
+                        id={selectId}
+                        value={mappedValue}
+                        onChange={(event) => {
+                          setManualMapping((prev) => ({
+                            ...prev,
+                            [header]: event.target.value,
+                          }));
+                          resetValidationState();
+                        }}
+                        className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <option value="">Ignore column</option>
+                        {fieldSpec.required.map((field) => (
+                          <option key={field} value={field}>
+                            {field} (required)
+                          </option>
+                        ))}
+                        {fieldSpec.optional.map((field) => (
+                          <option key={field} value={field}>
+                            {field}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {showBatchDefaults ? (
+            <div className="space-y-3 rounded-sm border border-border-hairline bg-canvas p-4">
+              <h3 className="text-sm font-semibold text-ink-strong">
+                Batch defaults (optional)
+              </h3>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {selectedOp === "STUDENT_ONBOARDING" ? (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="batch-default-started-at"
+                      className="block text-xs font-medium text-ink-strong"
+                    >
+                      Default placement start (started_at)
+                    </label>
+                    <input
+                      id="batch-default-started-at"
+                      type="datetime-local"
+                      value={batchDefaults.startedAt}
+                      onChange={(event) => {
+                        setBatchDefaults((prev) => ({
+                          ...prev,
+                          startedAt: event.target.value,
+                        }));
+                        resetValidationState();
+                      }}
+                      className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                    />
+                  </div>
+                ) : null}
+
+                {selectedOp === "PROGRESSION" ||
+                selectedOp === "STUDENT_CONCLUDE" ? (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="batch-default-effective-at"
+                      className="block text-xs font-medium text-ink-strong"
+                    >
+                      Default effective timestamp (effective_at)
+                    </label>
+                    <input
+                      id="batch-default-effective-at"
+                      type="datetime-local"
+                      value={batchDefaults.effectiveAt}
+                      onChange={(event) => {
+                        setBatchDefaults((prev) => ({
+                          ...prev,
+                          effectiveAt: event.target.value,
+                        }));
+                        resetValidationState();
+                      }}
+                      className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                    />
+                  </div>
+                ) : null}
+
+                {selectedOp === "ACADEMIC_GROUP_CREATE" ||
+                selectedOp === "STUDENT_ONBOARDING" ||
+                selectedOp === "PROGRESSION" ? (
+                  <>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="batch-default-effective-from"
+                        className="block text-xs font-medium text-ink-strong"
+                      >
+                        Default cohort start (effective_from)
+                      </label>
+                      <input
+                        id="batch-default-effective-from"
+                        type="date"
+                        value={batchDefaults.effectiveFrom}
+                        onChange={(event) => {
+                          setBatchDefaults((prev) => ({
+                            ...prev,
+                            effectiveFrom: event.target.value,
+                          }));
+                          resetValidationState();
+                        }}
+                        className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="batch-default-effective-to"
+                        className="block text-xs font-medium text-ink-strong"
+                      >
+                        Default cohort end (effective_to)
+                      </label>
+                      <input
+                        id="batch-default-effective-to"
+                        type="date"
+                        value={batchDefaults.effectiveTo}
+                        onChange={(event) => {
+                          setBatchDefaults((prev) => ({
+                            ...prev,
+                            effectiveTo: event.target.value,
+                          }));
+                          resetValidationState();
+                        }}
+                        className="h-9 w-full rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                      />
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              {selectedOp === "STUDENT_ONBOARDING" ? (
+                <label className="flex items-center gap-2 text-sm text-ink-strong">
+                  <input
+                    type="checkbox"
+                    checked={skipAlreadyOnboarded}
+                    onChange={(event) => {
+                      setSkipAlreadyOnboarded(event.target.checked);
+                      resetValidationState();
+                    }}
+                    className="h-4 w-4 rounded-xs border border-border-control"
+                  />
+                  <span>
+                    Skip already-onboarded students (exact email, enrollment
+                    number, and target cohort match)
+                  </span>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -702,11 +2001,32 @@ export function ImportsPage() {
               <span className="rounded-xs border border-status-green-border bg-status-green-soft px-2.5 py-1 text-status-green-text">
                 Valid: {preflightResult.valid_rows}
               </span>
+              <span className="rounded-xs border border-status-slate-border bg-status-slate-soft px-2.5 py-1 text-status-slate-text">
+                Skipped: {preflightResult.skipped_existing_rows ?? 0}
+              </span>
               <span className="rounded-xs border border-status-red-border bg-status-red-soft px-2.5 py-1 text-status-red-text">
                 Invalid: {preflightResult.invalid_rows}
               </span>
             </div>
           </div>
+
+          {(preflightResult.ignored_columns ?? []).length > 0 ? (
+            <div className="rounded-sm border border-border-hairline bg-surface-muted px-3 py-2 text-xs text-ink-body">
+              <span className="font-semibold text-ink-strong">
+                Ignored columns:{" "}
+              </span>
+              <span className="font-mono">
+                {preflightResult.ignored_columns.join(", ")}
+              </span>
+            </div>
+          ) : null}
+
+          {preflightResult.preview_truncated ? (
+            <AlertBanner
+              variant="info"
+              message={`Preview truncated for responsiveness (${preflightResult.total_rows} total rows validated; showing up to 200 valid/skipped and 500 invalid rows).`}
+            />
+          ) : null}
 
           {preflightResult.auto_create_groups.length > 0 ? (
             <div className="space-y-3 rounded-sm border border-status-amber-border bg-status-amber-soft p-4">
@@ -755,62 +2075,158 @@ export function ImportsPage() {
             </div>
           ) : null}
 
-          {preflightResult.rows.length === 0 ? (
-            <p className="text-sm text-ink-muted">No data rows found in CSV.</p>
+          <div
+            role="tablist"
+            aria-label="Filter preflight rows"
+            className="flex flex-wrap gap-2"
+          >
+            {(
+              [
+                {
+                  key: "ALL",
+                  label: `All (${preflightResult.total_rows})`,
+                },
+                {
+                  key: "VALID",
+                  label: `Valid (${preflightResult.valid_rows})`,
+                },
+                {
+                  key: "SKIPPED_EXISTING",
+                  label: `Skipped (${preflightResult.skipped_existing_rows ?? 0})`,
+                },
+                {
+                  key: "INVALID",
+                  label: `Invalid (${preflightResult.invalid_rows})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = preflightFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setPreflightFilter(tab.key);
+                    setPreflightPage(1);
+                  }}
+                  className={`inline-flex h-8 items-center rounded-sm px-3 text-xs font-medium tabular-nums ${
+                    active
+                      ? "bg-primary text-surface"
+                      : "border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredPreflightRows.length === 0 ? (
+            <p className="text-sm text-ink-muted">
+              No matching rows in this preview filter.
+            </p>
           ) : (
-            <div className="overflow-x-auto rounded-sm border border-border-hairline">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                  <tr className="border-b border-border-hairline">
-                    <th scope="col" className="px-3 py-2.5">
-                      Row
-                    </th>
-                    {preflightResult.headers.map((h) => (
-                      <th key={h} scope="col" className="px-3 py-2.5 font-mono">
-                        {h}
+            <>
+              <div className="overflow-x-auto rounded-sm border border-border-hairline">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    <tr className="border-b border-border-hairline">
+                      <th scope="col" className="px-3 py-2.5">
+                        Row
                       </th>
-                    ))}
-                    <th scope="col" className="px-3 py-2.5">
-                      Status
-                    </th>
-                    <th scope="col" className="px-3 py-2.5">
-                      Details
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-hairline">
-                  {preflightResult.rows.map((row) => (
-                    <tr key={row.row_number} className="hover:bg-canvas">
-                      <td className="px-3 py-2 tabular-nums text-ink-muted">
-                        {row.row_number}
-                      </td>
                       {preflightResult.headers.map((h) => (
-                        <td
+                        <th
                           key={h}
-                          className="px-3 py-2 text-xs text-ink-strong"
+                          scope="col"
+                          className="px-3 py-2.5 font-mono"
                         >
-                          {row.values?.[h] ?? ""}
-                        </td>
+                          {h}
+                        </th>
                       ))}
-                      <td className="px-3 py-2">
-                        <span
-                          className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${
-                            row.status === "VALID"
-                              ? "border-status-green-border bg-status-green-soft text-status-green-text"
-                              : "border-status-red-border bg-status-red-soft text-status-red-text"
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-xs text-status-red-text">
-                        {row.error_message ?? ""}
-                      </td>
+                      <th scope="col" className="px-3 py-2.5">
+                        Status
+                      </th>
+                      <th scope="col" className="px-3 py-2.5">
+                        Details
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-border-hairline">
+                    {pagedPreflightRows.map((row) => (
+                      <tr key={row.row_number} className="hover:bg-canvas">
+                        <td className="px-3 py-2 tabular-nums text-ink-muted">
+                          {row.row_number}
+                        </td>
+                        {preflightResult.headers.map((h) => (
+                          <td
+                            key={h}
+                            className="px-3 py-2 text-xs text-ink-strong"
+                          >
+                            {row.values ? (row.values[h] ?? "") : "—"}
+                          </td>
+                        ))}
+                        <td className="px-3 py-2">
+                          <span
+                            className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${preflightStatusClasses(
+                              row.status,
+                            )}`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-xs text-status-red-text">
+                          {row.error_code ? (
+                            <span className="mr-1.5 font-mono font-semibold">
+                              {row.error_code}
+                            </span>
+                          ) : null}
+                          {row.error_message ?? ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {preflightTotalPages > 1 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span className="tabular-nums">
+                    Page {safePreflightPage} of {preflightTotalPages}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePreflightPage <= 1}
+                      onClick={() =>
+                        setPreflightPage((p) => Math.max(1, p - 1))
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePreflightPage >= preflightTotalPages}
+                      onClick={() =>
+                        setPreflightPage((p) =>
+                          Math.min(preflightTotalPages, p + 1),
+                        )
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <span>Next</span>
+                      <ChevronRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
@@ -848,11 +2264,25 @@ export function ImportsPage() {
               <span className="rounded-xs border border-status-green-border bg-status-green-soft px-2.5 py-1 text-status-green-text">
                 Succeeded: {executeResult.succeeded_rows}
               </span>
+              <span className="rounded-xs border border-status-slate-border bg-status-slate-soft px-2.5 py-1 text-status-slate-text">
+                Skipped: {executeResult.skipped_existing_rows ?? 0}
+              </span>
               <span className="rounded-xs border border-status-red-border bg-status-red-soft px-2.5 py-1 text-status-red-text">
                 Failed: {executeResult.failed_rows}
               </span>
             </div>
           </div>
+
+          {(executeResult.ignored_columns ?? []).length > 0 ? (
+            <div className="rounded-sm border border-border-hairline bg-surface-muted px-3 py-2 text-xs text-ink-body">
+              <span className="font-semibold text-ink-strong">
+                Ignored columns:{" "}
+              </span>
+              <span className="font-mono">
+                {executeResult.ignored_columns.join(", ")}
+              </span>
+            </div>
+          ) : null}
 
           {executeResult.created_groups.length > 0 ? (
             <AlertBanner
@@ -884,52 +2314,141 @@ export function ImportsPage() {
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-sm border border-border-hairline">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                <tr className="border-b border-border-hairline">
-                  <th scope="col" className="px-3 py-2.5">
-                    Row
-                  </th>
-                  <th scope="col" className="px-3 py-2.5">
-                    Status
-                  </th>
-                  <th scope="col" className="px-3 py-2.5">
-                    Error code
-                  </th>
-                  <th scope="col" className="px-3 py-2.5">
-                    Details
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border-hairline">
-                {executeResult.results.map((row) => (
-                  <tr key={row.row_number} className="hover:bg-canvas">
-                    <td className="px-3 py-2 tabular-nums text-ink-muted">
-                      {row.row_number}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span
-                        className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${
-                          row.status === "SUCCEEDED"
-                            ? "border-status-green-border bg-status-green-soft text-status-green-text"
-                            : "border-status-red-border bg-status-red-soft text-status-red-text"
-                        }`}
-                      >
-                        {row.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 font-mono text-xs text-ink-strong">
-                      {row.error_code ?? ""}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-status-red-text">
-                      {row.error_message ?? ""}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div
+            role="tablist"
+            aria-label="Filter import result rows"
+            className="flex flex-wrap gap-2"
+          >
+            {(
+              [
+                {
+                  key: "ALL",
+                  label: `All (${executeResult.total_rows})`,
+                },
+                {
+                  key: "SUCCEEDED",
+                  label: `Succeeded (${executeResult.succeeded_rows})`,
+                },
+                {
+                  key: "SKIPPED_EXISTING",
+                  label: `Skipped (${executeResult.skipped_existing_rows ?? 0})`,
+                },
+                {
+                  key: "FAILED",
+                  label: `Failed (${executeResult.failed_rows})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = executeFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setExecuteFilter(tab.key);
+                    setExecutePage(1);
+                  }}
+                  className={`inline-flex h-8 items-center rounded-sm px-3 text-xs font-medium tabular-nums ${
+                    active
+                      ? "bg-primary text-surface"
+                      : "border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
+
+          {filteredExecuteRows.length === 0 ? (
+            <p className="text-sm text-ink-muted">
+              No matching rows in this result filter.
+            </p>
+          ) : (
+            <>
+              <div className="overflow-x-auto rounded-sm border border-border-hairline">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    <tr className="border-b border-border-hairline">
+                      <th scope="col" className="px-3 py-2.5">
+                        Row
+                      </th>
+                      <th scope="col" className="px-3 py-2.5">
+                        Status
+                      </th>
+                      <th scope="col" className="px-3 py-2.5">
+                        Error code
+                      </th>
+                      <th scope="col" className="px-3 py-2.5">
+                        Details
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-hairline">
+                    {pagedExecuteRows.map((row) => (
+                      <tr key={row.row_number} className="hover:bg-canvas">
+                        <td className="px-3 py-2 tabular-nums text-ink-muted">
+                          {row.row_number}
+                        </td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${executeStatusClasses(
+                              row.status,
+                            )}`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-xs text-ink-strong">
+                          {row.error_code ?? ""}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-status-red-text">
+                          {row.error_message ?? ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {executeTotalPages > 1 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span className="tabular-nums">
+                    Page {safeExecutePage} of {executeTotalPages}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safeExecutePage <= 1}
+                      onClick={() => setExecutePage((p) => Math.max(1, p - 1))}
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeExecutePage >= executeTotalPages}
+                      onClick={() =>
+                        setExecutePage((p) =>
+                          Math.min(executeTotalPages, p + 1),
+                        )
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <span>Next</span>
+                      <ChevronRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
         </section>
       ) : null}
     </div>
