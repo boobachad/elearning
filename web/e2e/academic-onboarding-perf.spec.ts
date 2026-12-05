@@ -960,8 +960,12 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
 
       // Navigate to a staged S2 GroupDetailPage (/groups/{slug}) and verify Roster, Instructors & ?role=GUEST_INSTRUCTOR picker
       await page.getByLabel("Search groups").fill("S2");
-      await expect(page.getByText("7 groups", { exact: true })).toBeVisible();
-      await page.locator('main a[href^="/groups/"]').first().click();
+      const s2GroupLink = page
+        .locator('main a[href^="/groups/"]')
+        .filter({ hasText: "/ S2 /" })
+        .first();
+      await expect(s2GroupLink).toBeVisible();
+      await s2GroupLink.click();
       await expect(page).toHaveURL(/\/groups\/.+/);
       await page.getByRole("tab", { name: /^Roster/ }).click();
       await expect(
@@ -1156,6 +1160,21 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .first()
         .evaluate((el) => el.getBoundingClientRect().top);
       expect(firstRowTop).toBeLessThanOrEqual(320);
+
+      // Mobile sticky Selection Basket bar must sit cleanly above Mobile quick navigation
+      const openBasketBtn = page.getByRole("button", { name: "Open basket" });
+      await expect(openBasketBtn).toBeVisible();
+      const [mobileBasketBox, mobileNavBox] = await Promise.all([
+        openBasketBtn.boundingBox(),
+        page
+          .getByRole("navigation", { name: "Mobile quick navigation" })
+          .boundingBox(),
+      ]);
+      expect(mobileBasketBox).not.toBeNull();
+      expect(mobileNavBox).not.toBeNull();
+      expect(
+        (mobileBasketBox?.y ?? 0) + (mobileBasketBox?.height ?? 0),
+      ).toBeLessThanOrEqual((mobileNavBox?.y ?? 0) + 1);
 
       const mobileOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,

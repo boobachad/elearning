@@ -1246,7 +1246,7 @@ function GroupBasketCell({
       />
       {inBasket ? (
         <>
-          <span className="inline-flex items-center rounded-xs border border-status-teal-text/30 bg-status-teal-soft px-2 py-0.5 text-xs font-medium text-status-teal-text">
+          <span className="inline-flex items-center whitespace-nowrap rounded-xs border border-status-teal-text/30 bg-status-teal-soft px-2 py-0.5 text-xs font-medium text-status-teal-text">
             In basket
           </span>
           <button
@@ -1735,7 +1735,7 @@ export function GroupsPage() {
         : null;
 
   return (
-    <div className="space-y-2 pb-20 md:space-y-6 lg:pb-0">
+    <div className="space-y-2 pb-32 md:space-y-6 md:pb-20 lg:pb-0">
       <header className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border-hairline pb-2 md:gap-4 md:pb-4">
         <h1 className="text-lg font-semibold tracking-tight text-ink-strong md:text-2xl">
           {pageTitle}
@@ -1952,7 +1952,11 @@ export function GroupsPage() {
                               <th
                                 key={header.id}
                                 scope="col"
-                                className="px-3 py-1.5 font-semibold md:px-4 md:py-2.5"
+                                className={`px-2.5 py-1.5 font-semibold sm:px-4 md:py-2.5 ${
+                                  header.column.id === "window"
+                                    ? "hidden sm:table-cell"
+                                    : ""
+                                }`}
                               >
                                 {header.isPlaceholder ? null : (
                                   <table.FlexRender header={header} />
@@ -1985,9 +1989,11 @@ export function GroupsPage() {
                               {row.getAllCells().map((cell) => (
                                 <td
                                   key={cell.id}
-                                  className={`px-4 align-middle ${
-                                    density === "compact" ? "py-1.5" : "py-3"
-                                  }`}
+                                  className={`px-2.5 align-middle sm:px-4 ${
+                                    cell.column.id === "window"
+                                      ? "hidden sm:table-cell"
+                                      : ""
+                                  } ${density === "compact" ? "py-1.5" : "py-3"}`}
                                 >
                                   <table.FlexRender cell={cell} />
                                 </td>

@@ -222,7 +222,9 @@ export function Combobox({
             }
           }}
           onKeyDown={handleKeyDown}
-          className={`h-10 w-full rounded-sm border bg-surface pl-3 pr-16 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:bg-surface-muted disabled:text-ink-muted ${
+          className={`h-10 w-full rounded-sm border bg-surface pl-2.5 ${
+            clearable && value !== "" && !disabled ? "pr-14" : "pr-8"
+          } text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:bg-surface-muted disabled:text-ink-muted ${
             errorText ? "border-status-red-border" : "border-border-control"
           }`}
         />

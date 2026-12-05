@@ -250,11 +250,18 @@ export function TopBar({
               return (
                 <Fragment key={crumb.label}>
                   {index > 0 ? (
-                    <li aria-hidden="true" className="text-ink-muted">
+                    <li
+                      aria-hidden="true"
+                      className="hidden text-ink-muted sm:inline-flex"
+                    >
                       <ChevronRight className="h-3.5 w-3.5" />
                     </li>
                   ) : null}
-                  <li className="truncate">
+                  <li
+                    className={
+                      !isLast ? "hidden truncate sm:inline-flex" : "truncate"
+                    }
+                  >
                     {crumb.to && !isLast ? (
                       <Link
                         to={crumb.to}

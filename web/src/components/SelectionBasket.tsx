@@ -957,7 +957,7 @@ export function SelectionBasket({
         />
       </aside>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t border-border-hairline bg-surface px-4 py-3 shadow-popover lg:hidden">
+      <div className="fixed inset-x-0 bottom-14 z-20 flex items-center justify-between gap-3 border-t border-border-hairline bg-surface px-4 py-2.5 shadow-popover md:bottom-0 md:py-3 lg:hidden">
         <div className="flex items-center gap-2">
           <ShoppingBasket className="h-4 w-4 text-primary" aria-hidden="true" />
           <span className="text-sm font-medium tabular-nums text-ink-strong">
