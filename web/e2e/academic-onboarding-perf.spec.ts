@@ -723,7 +723,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
       await expect(allTiersFlow6).toBeHidden();
       await page
         .getByRole("group", { name: "Lifecycle" })
-        .getByRole("button", { name: "OPEN", exact: true })
+        .getByRole("button", { name: "Open", exact: true })
         .click();
 
       await expect(page.getByText("7 groups", { exact: true })).toBeVisible();

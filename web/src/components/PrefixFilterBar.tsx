@@ -36,9 +36,9 @@ const LIFECYCLE_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "ALL", label: "All" },
-  { value: "OPEN", label: "OPEN" },
-  { value: "NOT_STARTED", label: "NOT_STARTED" },
-  { value: "CLOSED", label: "CLOSED" },
+  { value: "OPEN", label: "Open" },
+  { value: "NOT_STARTED", label: "Not started" },
+  { value: "CLOSED", label: "Closed" },
 ];
 
 /** Prunes lower-tier selections (position > minPosition) that are incompatible with refreshed options. */

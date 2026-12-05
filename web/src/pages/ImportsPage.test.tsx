@@ -184,6 +184,9 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
         if (url.pathname === "/api/v1/persons/me") {
           return jsonResponse(makeManagementPerson());
         }
+        if (url.pathname === "/api/v1/academic-hierarchy") {
+          return jsonResponse({ locked: false, levels: [] });
+        }
         if (url.pathname === "/api/v1/imports/templates") {
           return jsonResponse({ items: TEMPLATES });
         }
@@ -447,6 +450,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     );
 
     let capturedPreflightBody: Record<string, unknown> | null = null;
+    const requestedGroupLimits: Array<string | null> = [];
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
@@ -481,7 +485,14 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
         return jsonResponse({ levels: [] });
       }
       if (url.pathname === "/api/v1/academic-groups") {
+        requestedGroupLimits.push(url.searchParams.get("limit"));
         return jsonResponse({ items: [GROUP_1] });
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/resolve" &&
+        req.method === "POST"
+      ) {
+        return jsonResponse({ items: [GROUP_1], missing_ids: [] });
       }
       if (url.pathname === "/api/v1/imports/templates") {
         return jsonResponse({ items: TEMPLATES });
@@ -543,7 +554,10 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
           name: "Target academic groups (1 selected)",
         }),
       ).toBeInTheDocument();
+      expect(screen.getByText(GROUP_1.label)).toBeInTheDocument();
+      expect(screen.getByText(GROUP_1.anchor_id)).toBeInTheDocument();
     });
+    expect(requestedGroupLimits).toContain("500");
 
     fireEvent.change(screen.getByLabelText("CSV content"), {
       target: { value: "subject_code,subject_name\nCS401,Compilers\n" },
@@ -556,7 +570,18 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
         csv_text: "subject_code,subject_name\nCS401,Compilers\n",
         academic_group_ids: [GROUP_1.id],
       });
+      expect(
+        screen.getByRole("button", { name: "Run import" }),
+      ).toBeInTheDocument();
     });
+
+    // Mutating stagedGroups invalidates stale preflightResult.
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove ${GROUP_1.label}` }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Run import" }),
+    ).not.toBeInTheDocument();
   });
 
   it("blocks FACULTY from accessing /imports via RequireManagementRole", async () => {

@@ -2138,7 +2138,7 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
 
     // Default lifecycle is OPEN
     expect(requestedLifecycles).toContain("OPEN");
-    expect(screen.getByRole("button", { name: "OPEN" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

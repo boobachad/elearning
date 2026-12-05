@@ -33,10 +33,7 @@ import type { components } from "../api/schema";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { type CsvImportStep, CsvStepper } from "../components/CsvStepper";
-import {
-  readStagedBasketGroups,
-  writeStagedBasketGroups,
-} from "../components/SelectionBasket";
+import { useSelectionBasketStore } from "../components/SelectionBasket";
 
 type ImportDefaults = components["schemas"]["ImportDefaults"];
 
@@ -647,9 +644,7 @@ export function ImportsPage() {
   const [skipAlreadyOnboarded, setSkipAlreadyOnboarded] = useState(false);
   const [subjectMode, setSubjectMode] =
     useState<SubjectAssignmentMode>("basket");
-  const [stagedGroups, setStagedGroups] = useState<AcademicGroup[]>(() =>
-    readStagedBasketGroups(),
-  );
+  const { store: basketStore, items: stagedGroups } = useSelectionBasketStore();
   const [groupPickerValue, setGroupPickerValue] = useState("");
   const [preflightResult, setPreflightResult] =
     useState<ImportPreflightResponse | null>(null);
@@ -708,7 +703,11 @@ export function ImportsPage() {
     queryFn: async (): Promise<AcademicHierarchyLevel[]> => {
       const res = await apiClient.GET("/api/v1/academic-hierarchy");
       if (res.error || !res.data) {
-        return [];
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load academic hierarchy.",
+        );
       }
       return [...res.data.levels].sort((a, b) => a.position - b.position);
     },
@@ -733,7 +732,11 @@ export function ImportsPage() {
             : undefined,
       });
       if (res.error || !res.data) {
-        return [];
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load hierarchy tier options.",
+        );
       }
       return res.data.levels;
     },
@@ -762,7 +765,7 @@ export function ImportsPage() {
     enabled: needsGroupPicker,
     queryFn: async (): Promise<AcademicGroup[]> => {
       const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: { query: { lifecycle: "OPEN" } },
+        params: { query: { lifecycle: "OPEN", limit: 500 } },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -893,9 +896,27 @@ export function ImportsPage() {
     setExecutePage(1);
   };
 
-  const updateStagedGroups = (next: AcademicGroup[]) => {
-    setStagedGroups(next);
-    writeStagedBasketGroups(next);
+  const handleAddGroupFromPicker = (groupId: string) => {
+    setGroupPickerValue("");
+    const found = (openGroupsQuery.data ?? []).find((g) => g.id === groupId);
+    if (!found) {
+      return;
+    }
+    if (stagedGroups.some((g) => g.id === found.id)) {
+      return;
+    }
+    basketStore.add(found);
+    resetValidationState();
+  };
+
+  const handleRemoveGroup = (groupId: string) => {
+    basketStore.remove(groupId);
+    resetValidationState();
+  };
+
+  const handleClearStagedGroups = () => {
+    basketStore.clear();
+    resetValidationState();
   };
 
   const handleSelectOperation = (op: CsvOperation) => {
@@ -988,22 +1009,6 @@ export function ImportsPage() {
     } finally {
       setDownloadingOp(null);
     }
-  };
-
-  const handleAddGroupFromPicker = (groupId: string) => {
-    setGroupPickerValue("");
-    const found = (openGroupsQuery.data ?? []).find((g) => g.id === groupId);
-    if (!found) {
-      return;
-    }
-    if (stagedGroups.some((g) => g.id === found.id)) {
-      return;
-    }
-    updateStagedGroups([...stagedGroups, found]);
-  };
-
-  const handleRemoveGroup = (groupId: string) => {
-    updateStagedGroups(stagedGroups.filter((g) => g.id !== groupId));
   };
 
   const buildRequestExtras = () => {
@@ -1153,6 +1158,17 @@ export function ImportsPage() {
         ? "Unable to load CSV import templates."
         : null;
 
+  const prefixConfigError =
+    hierarchyQuery.error instanceof ApiRequestError
+      ? hierarchyQuery.error.message
+      : hierarchyQuery.error
+        ? "Unable to load academic hierarchy."
+        : tierOptionsQuery.error instanceof ApiRequestError
+          ? tierOptionsQuery.error.message
+          : tierOptionsQuery.error
+            ? "Unable to load hierarchy tier options."
+            : null;
+
   const activeTabDef =
     IMPORT_TABS.find((t) => t.key === activeTab) ?? IMPORT_TABS[0];
 
@@ -1261,6 +1277,9 @@ export function ImportsPage() {
 
       {templatesError ? (
         <AlertBanner variant="error" message={templatesError} />
+      ) : null}
+      {prefixConfigError ? (
+        <AlertBanner variant="error" message={prefixConfigError} />
       ) : null}
       {actionError ? (
         <AlertBanner
@@ -1625,7 +1644,7 @@ export function ImportsPage() {
                   {stagedGroups.length > 0 ? (
                     <button
                       type="button"
-                      onClick={() => updateStagedGroups([])}
+                      onClick={handleClearStagedGroups}
                       className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
                     >
                       Clear selection
