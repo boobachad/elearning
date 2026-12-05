@@ -264,11 +264,19 @@ func TestPasswordLoginSwitchContextAndImmediateRevocationMiddleware(t *testing.T
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"role": string(p.ActiveRole)})
+			if err := json.NewEncoder(w).Encode(map[string]string{"role": string(p.ActiveRole)}); err != nil {
+				t.Errorf("encode protected-create response: %v", err)
+			}
 		})
 		pr.With(auth.RequireCapability(auth.CapPersonRead)).Get("/api/v1/protected-read", func(w http.ResponseWriter, r *http.Request) {
-			p, _ := auth.SessionFromContext(r.Context())
-			_ = json.NewEncoder(w).Encode(map[string]string{"role": string(p.ActiveRole)})
+			p, ok := auth.SessionFromContext(r.Context())
+			if !ok {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if err := json.NewEncoder(w).Encode(map[string]string{"role": string(p.ActiveRole)}); err != nil {
+				t.Errorf("encode protected-read response: %v", err)
+			}
 		})
 	})
 	r.Post("/api/v1/auth/login", func(w http.ResponseWriter, _ *http.Request) {

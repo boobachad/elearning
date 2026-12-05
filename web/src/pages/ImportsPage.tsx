@@ -1151,23 +1151,34 @@ export function ImportsPage() {
     resetValidationState();
   };
 
-  const templatesError =
-    templatesQuery.error instanceof ApiRequestError
-      ? templatesQuery.error.message
-      : templatesQuery.error
-        ? "Unable to load CSV import templates."
-        : null;
+  const queryErrorMessage = (err: unknown, fallback: string): string | null => {
+    if (!err) {
+      return null;
+    }
+    return err instanceof ApiRequestError ? err.message : fallback;
+  };
+
+  const templatesError = queryErrorMessage(
+    templatesQuery.error,
+    "Unable to load CSV import templates.",
+  );
 
   const prefixConfigError =
-    hierarchyQuery.error instanceof ApiRequestError
-      ? hierarchyQuery.error.message
-      : hierarchyQuery.error
-        ? "Unable to load academic hierarchy."
-        : tierOptionsQuery.error instanceof ApiRequestError
-          ? tierOptionsQuery.error.message
-          : tierOptionsQuery.error
-            ? "Unable to load hierarchy tier options."
-            : null;
+    queryErrorMessage(
+      hierarchyQuery.error,
+      "Unable to load academic hierarchy.",
+    ) ??
+    queryErrorMessage(
+      tierOptionsQuery.error,
+      "Unable to load hierarchy tier options.",
+    );
+
+  const openGroupsError = needsGroupPicker
+    ? queryErrorMessage(
+        openGroupsQuery.error,
+        "Unable to load open academic groups.",
+      )
+    : null;
 
   const activeTabDef =
     IMPORT_TABS.find((t) => t.key === activeTab) ?? IMPORT_TABS[0];
@@ -1280,6 +1291,9 @@ export function ImportsPage() {
       ) : null}
       {prefixConfigError ? (
         <AlertBanner variant="error" message={prefixConfigError} />
+      ) : null}
+      {openGroupsError ? (
+        <AlertBanner variant="error" message={openGroupsError} />
       ) : null}
       {actionError ? (
         <AlertBanner

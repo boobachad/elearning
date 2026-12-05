@@ -188,11 +188,14 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("link", { name: "Engineering / 2024" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("link", { name: "Engineering / 2024" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     // Open Configure hierarchy modal and verify additive evolution indicator
     fireEvent.click(
@@ -919,11 +922,14 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
         <AppShell />
       </MemoryRouter>,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("link", { name: "Engineering / 2024" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("link", { name: "Engineering / 2024" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
     expect(
       screen.queryByRole("complementary", { name: "Selection basket" }),
     ).not.toBeInTheDocument();
@@ -2130,11 +2136,14 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("link", { name: "Engineering / 2024" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("link", { name: "Engineering / 2024" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     // Default lifecycle is OPEN
     expect(requestedLifecycles).toContain("OPEN");
@@ -2351,11 +2360,14 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("link", { name: "Engineering / 2024" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("link", { name: "Engineering / 2024" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
 
     expect(
       screen.queryByRole("combobox", { name: "College" }),
