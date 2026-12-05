@@ -41,3 +41,111 @@ build:
 bundle-audit:
     bun run --cwd web build
     python3 -c 'import gzip, pathlib, sys; p = sorted(pathlib.Path("web/dist/assets").glob("index-*.js"))[0]; sz = len(gzip.compress(p.read_bytes())); print(f"{p.name}: {sz / 1024:.2f} KiB gzipped"); sys.exit(0 if sz <= 150 * 1024 else 1)'
+
+# Run constrained Playwright E2E suite (4x CPU, 1.5 Mbps) against ephemeral PG17, MinIO, and compiled server
+e2e-academic: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    pg_cid=""
+    minio_cid=""
+    server_pid=""
+    server_log="$(mktemp)"
+
+    cleanup() {
+        if [[ -n "$server_pid" ]] && kill -0 "$server_pid" 2>/dev/null; then
+            kill "$server_pid" >/dev/null 2>&1 || true
+            wait "$server_pid" >/dev/null 2>&1 || true
+        fi
+        if [[ -n "$pg_cid" ]]; then
+            docker rm -f "$pg_cid" >/dev/null 2>&1 || true
+        fi
+        if [[ -n "$minio_cid" ]]; then
+            docker rm -f "$minio_cid" >/dev/null 2>&1 || true
+        fi
+        rm -f "$server_log"
+    }
+    trap cleanup EXIT
+
+    pg_cid="$(docker run -d --rm \
+        -e POSTGRES_USER=elearn \
+        -e POSTGRES_PASSWORD=elearn_dev_password \
+        -e POSTGRES_DB=elearn \
+        -p 127.0.0.1:15435:5432 \
+        postgres:17-alpine)"
+
+    minio_cid="$(docker run -d --rm \
+        -e MINIO_ROOT_USER=minioadmin \
+        -e MINIO_ROOT_PASSWORD=minioadmin_dev_password \
+        -p 127.0.0.1:19000:9000 \
+        cgr.dev/chainguard/minio:latest server /data)"
+
+    pg_ready=0
+    for _ in $(seq 1 60); do
+        if docker exec "$pg_cid" pg_isready -h 127.0.0.1 -p 5432 -U elearn -d elearn >/dev/null 2>&1; then
+            pg_ready=1
+            break
+        fi
+        sleep 0.5
+    done
+    if [[ "$pg_ready" -ne 1 ]]; then
+        echo "Timed out waiting for ephemeral PostgreSQL 17" >&2
+        docker logs "$pg_cid" >&2 || true
+        exit 1
+    fi
+
+    minio_ready=0
+    for _ in $(seq 1 60); do
+        if curl -fsS http://127.0.0.1:19000/minio/health/live >/dev/null 2>&1; then
+            minio_ready=1
+            break
+        fi
+        sleep 0.5
+    done
+    if [[ "$minio_ready" -ne 1 ]]; then
+        echo "Timed out waiting for ephemeral MinIO" >&2
+        docker logs "$minio_cid" >&2 || true
+        exit 1
+    fi
+
+    export DATABASE_URL="postgres://elearn:elearn_dev_password@127.0.0.1:15435/elearn?sslmode=disable"
+    export GOOGLE_CLIENT_ID="e2e-local-client-id"
+    export S3_ENDPOINT="127.0.0.1:19000"
+    export S3_BUCKET="elearning-e2e"
+    export S3_ACCESS_KEY="minioadmin"
+    export S3_SECRET_KEY="minioadmin_dev_password"
+    export S3_REGION="us-east-1"
+    export S3_USE_SSL="false"
+    export PORT="18080"
+    export SESSION_COOKIE_SECURE="false"
+    export LOG_LEVEL="warn"
+    export BOOTSTRAP_ADMIN_NAME="E2E Admin"
+    export BOOTSTRAP_ADMIN_EMAIL="admin@elearning.local"
+    export BOOTSTRAP_ADMIN_PASSWORD="elearn-local-admin-2026"
+
+    ./bin/bootstrap-admin
+
+    ./bin/server >"$server_log" 2>&1 &
+    server_pid=$!
+
+    ready=0
+    for _ in $(seq 1 60); do
+        if curl -fsS http://127.0.0.1:18080/health/ready >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            cat "$server_log" >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+    if [[ "$ready" -ne 1 ]]; then
+        cat "$server_log" >&2
+        exit 1
+    fi
+
+    E2E_BASE_URL="http://127.0.0.1:18080" \
+    E2E_ADMIN_EMAIL="$BOOTSTRAP_ADMIN_EMAIL" \
+    E2E_ADMIN_PASSWORD="$BOOTSTRAP_ADMIN_PASSWORD" \
+    bun run --cwd web e2e e2e/academic-onboarding-perf.spec.ts --output /tmp/elearn-pw-results

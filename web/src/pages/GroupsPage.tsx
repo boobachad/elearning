@@ -1735,9 +1735,9 @@ export function GroupsPage() {
         : null;
 
   return (
-    <div className="space-y-6 pb-20 lg:pb-0">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-hairline pb-4">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
+    <div className="space-y-2 pb-20 md:space-y-6 lg:pb-0">
+      <header className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border-hairline pb-2 md:gap-4 md:pb-4">
+        <h1 className="text-lg font-semibold tracking-tight text-ink-strong md:text-2xl">
           {pageTitle}
         </h1>
 
@@ -1747,9 +1747,12 @@ export function GroupsPage() {
               type="button"
               disabled={!hierarchyQuery.data}
               onClick={() => setHierarchyModalOpen(true)}
-              className="inline-flex h-10 items-center gap-2 rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50 md:h-10 md:gap-2 md:px-4 md:text-sm"
             >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <SlidersHorizontal
+                className="h-3.5 w-3.5 md:h-4 md:w-4"
+                aria-hidden="true"
+              />
               <span>Configure hierarchy</span>
             </button>
 
@@ -1757,9 +1760,9 @@ export function GroupsPage() {
               type="button"
               disabled={!hierarchyQuery.data}
               onClick={() => setCreateGroupOpen(true)}
-              className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-primary px-2.5 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50 md:h-10 md:gap-2 md:px-4 md:text-sm"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5 md:h-4 md:w-4" aria-hidden="true" />
               <span>Create group</span>
             </button>
           </div>
@@ -1776,7 +1779,7 @@ export function GroupsPage() {
       {(hierarchyQuery.isPending && !hierarchyQuery.data) ||
       (groupsQuery.isPending && !groupsQuery.data) ? null : (
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-          <div className="min-w-0 flex-1 space-y-4">
+          <div className="min-w-0 flex-1 space-y-2 md:space-y-4">
             {hierarchyQuery.data ? (
               <PrefixFilterBar
                 levels={hierarchyQuery.data.levels}
@@ -1821,7 +1824,7 @@ export function GroupsPage() {
               aria-label="Academic groups results"
               className="rounded-md border border-border-hairline bg-surface"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline px-3 py-1.5 md:gap-3 md:px-4 md:py-3">
                 <p className="text-sm font-medium tabular-nums text-ink-strong">
                   {groupsQuery.isPending ? (
                     "Loading academic groups..."
@@ -1832,7 +1835,7 @@ export function GroupsPage() {
                         {groups.length === 1 ? "group" : "groups"}
                       </span>
                       {canManage ? (
-                        <span className="ml-2 text-xs font-normal text-ink-muted">
+                        <span className="ml-2 hidden text-xs font-normal text-ink-muted md:inline">
                           {groups.length} matching ({alreadyInBasketCount}{" "}
                           already in basket)
                         </span>
@@ -1844,7 +1847,7 @@ export function GroupsPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <fieldset
                     aria-label="Row density"
-                    className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5"
+                    className="hidden rounded-sm border border-border-control bg-surface-muted p-0.5 md:inline-flex"
                   >
                     <legend className="sr-only">Row density</legend>
                     <button
@@ -1879,7 +1882,7 @@ export function GroupsPage() {
                         <button
                           type="button"
                           onClick={addAllMatching}
-                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted md:h-8 md:px-3"
                         >
                           Add all matching
                         </button>
@@ -1888,7 +1891,7 @@ export function GroupsPage() {
                           type="button"
                           disabled={remainingCount === 0}
                           onClick={() => basketStore.addAll(remainingGroups)}
-                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
+                          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:h-8 md:px-3"
                         >
                           Add remaining {remainingCount} to basket
                         </button>
@@ -1900,7 +1903,7 @@ export function GroupsPage() {
                             basketStore.clear();
                             basketStore.addAll(groups);
                           }}
-                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                          className="hidden h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted md:inline-flex"
                         >
                           Replace basket with {groups.length}
                         </button>
@@ -1949,7 +1952,7 @@ export function GroupsPage() {
                               <th
                                 key={header.id}
                                 scope="col"
-                                className="px-4 py-3 font-semibold"
+                                className="px-3 py-1.5 font-semibold md:px-4 md:py-2.5"
                               >
                                 {header.isPlaceholder ? null : (
                                   <table.FlexRender header={header} />

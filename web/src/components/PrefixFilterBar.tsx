@@ -306,7 +306,7 @@ export function PrefixFilterBar({
       className={
         compact
           ? "space-y-3 rounded-md border border-border-hairline bg-surface p-3"
-          : "space-y-4 rounded-md border border-border-hairline bg-surface p-4"
+          : "space-y-1.5 rounded-md border border-border-hairline bg-surface p-2 md:space-y-4 md:p-4"
       }
     >
       {!compact ? (
@@ -315,14 +315,24 @@ export function PrefixFilterBar({
             type="button"
             aria-expanded={mobileFiltersOpen}
             onClick={() => setMobileFiltersOpen((prev) => !prev)}
-            className="inline-flex h-9 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="inline-flex h-8 items-center gap-2 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <SlidersHorizontal
-              className="h-4 w-4 text-ink-muted"
+              className="h-3.5 w-3.5 text-ink-muted"
               aria-hidden="true"
             />
             <span>Filters ({activeFilterCount})</span>
           </button>
+
+          {hasAnyActiveFilter ? (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              Clear all
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -445,13 +455,21 @@ export function PrefixFilterBar({
       </div>
 
       {!compact && actions ? (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3">
+        <div
+          className={`flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3 ${
+            mobileFiltersOpen || totalResults === 0 ? "flex" : "hidden md:flex"
+          }`}
+        >
           {actions}
         </div>
       ) : null}
 
       {hasAnyActiveFilter ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3">
+        <div
+          className={`flex-wrap items-center gap-2 border-t border-border-hairline pt-3 ${
+            mobileFiltersOpen ? "flex" : "hidden md:flex"
+          }`}
+        >
           {activeTierEntries.map(({ level, displayValue }) => (
             <span
               key={level.key}
