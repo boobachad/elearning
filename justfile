@@ -31,11 +31,16 @@ dev-deps:
 dev-deps-down:
     docker compose down
 
-# Build production single binary and bootstrap CLI
+# Build production single binary, bootstrap CLI, and seed CLI
 build:
     bun run --cwd web build
     go build -o bin/server ./cmd/server
     go build -o bin/bootstrap-admin ./cmd/bootstrap-admin
+    go build -o bin/seed ./cmd/seed
+
+# Populate local PostgreSQL 17 and MinIO with realistic institutional seed data (idempotent)
+seed:
+    go run ./cmd/seed
 
 # Verify main launchpad JS bundle stays under the 150 KB gzipped hard ceiling
 bundle-audit:
