@@ -29,6 +29,7 @@ import {
   SessionStatusBadge,
   SessionTimeline,
 } from "../components/SessionTimeline";
+import { fetchAllAcademicGroups } from "../lib/academicGroups";
 
 export { formatStartedAt, SessionStatusBadge };
 
@@ -134,23 +135,16 @@ function StartSessionDialog({
   const openAcademicGroupsQuery = useQuery({
     queryKey: ["academic-groups", "open-for-start-session", tierParams],
     enabled: groupType === "ACADEMIC",
-    queryFn: async (): Promise<AcademicGroup[]> => {
-      const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: {
-          query: {
-            tier: tierParams.length > 0 ? tierParams : undefined,
-            lifecycle: "OPEN",
-          },
+    queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
+      const items = await fetchAllAcademicGroups(
+        {
+          tier: tierParams.length > 0 ? tierParams : undefined,
+          lifecycle: "OPEN",
         },
-      });
-      if (res.error || !res.data) {
-        throw toApiRequestError(
-          res.response.status,
-          res.error,
-          "Unable to load OPEN academic groups.",
-        );
-      }
-      return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
+        "Unable to load OPEN academic groups.",
+        signal,
+      );
+      return items.filter((g) => g.lifecycle_state === "OPEN");
     },
     retry: false,
   });

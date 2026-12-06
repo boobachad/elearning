@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiClient, type CurrentPersonResponse } from "../api/client";
 import { canReadAuditLogs, canViewSubjects } from "../auth/roles";
+import { ACADEMIC_GROUPS_PAGE_SIZE } from "./academicGroups";
 
 export const routeLoaders = {
   home: () =>
@@ -149,13 +150,21 @@ export function prefetchRouteIntent(
       },
     });
     void queryClient.prefetchQuery({
-      queryKey: ["academic-groups", "list", [], "ALL", ""],
+      queryKey: ["academic-groups", "list", [], "OPEN", "", 0],
       staleTime: PREFETCH_STALE_TIME_MS,
       queryFn: async () => {
         const res = await apiClient.GET("/api/v1/academic-groups", {
-          params: { query: { lifecycle: "ALL" } },
+          params: {
+            query: {
+              lifecycle: "OPEN",
+              limit: ACADEMIC_GROUPS_PAGE_SIZE,
+            },
+          },
         });
-        return res.data?.items ?? [];
+        return {
+          items: res.data?.items ?? [],
+          totalCount: res.data?.total_count ?? res.data?.items.length ?? 0,
+        };
       },
     });
     return;

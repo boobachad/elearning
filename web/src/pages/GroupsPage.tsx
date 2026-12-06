@@ -9,7 +9,15 @@ import {
   useTable,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Plus, SlidersHorizontal, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import {
   type FormEvent,
   useCallback,
@@ -51,6 +59,10 @@ import {
   useSelectionBasketStore,
 } from "../components/SelectionBasket";
 import type { BulkCompletionDetails } from "../components/SummaryGateModal";
+import {
+  ACADEMIC_GROUPS_PAGE_SIZE,
+  fetchAllAcademicGroups,
+} from "../lib/academicGroups";
 
 function deriveLifecycleState(
   effectiveFrom: string,
@@ -1302,6 +1314,17 @@ function parseTiersFromSearchParams(params: URLSearchParams): TierSelectionMap {
   return result;
 }
 
+function parseOffsetParam(raw: string | null): number {
+  if (!raw) {
+    return 0;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return 0;
+  }
+  return parsed;
+}
+
 /** Academic groups directory with faceted prefix comboboxes and persistent Selection Basket. */
 export function GroupsPage() {
   const { person } = useAuth();
@@ -1316,12 +1339,17 @@ export function GroupsPage() {
     () => parseLifecycleParam(searchParams.get("lifecycle")),
     [searchParams],
   );
+  const offset = useMemo(
+    () => parseOffsetParam(searchParams.get("offset")),
+    [searchParams],
+  );
   const searchQuery = searchParams.get("q") ?? "";
   const deferredSearch = useDeferredValue(searchQuery);
   const [density, setDensity] = useState<"comfortable" | "compact">(
     "comfortable",
   );
   const [compatNotice, setCompatNotice] = useState<string | null>(null);
+  const [basketSyncing, setBasketSyncing] = useState(false);
   const [pendingReconcile, setPendingReconcile] = useState<{
     position: number;
     expectedTierParamsKey: string;
@@ -1338,10 +1366,15 @@ export function GroupsPage() {
       tiers?: TierSelectionMap;
       lifecycle?: GroupLifecycleFilter;
       q?: string;
+      offset?: number;
     }) => {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
+          const filterChanged =
+            patch.tiers !== undefined ||
+            patch.lifecycle !== undefined ||
+            patch.q !== undefined;
           if (patch.tiers !== undefined) {
             next.delete("tier");
             for (const pair of toTierParams(patch.tiers)) {
@@ -1357,6 +1390,15 @@ export function GroupsPage() {
             } else {
               next.set("q", patch.q);
             }
+          }
+          if (patch.offset !== undefined) {
+            if (patch.offset <= 0) {
+              next.delete("offset");
+            } else {
+              next.set("offset", String(patch.offset));
+            }
+          } else if (filterChanged) {
+            next.delete("offset");
           }
           return next;
         },
@@ -1435,7 +1477,14 @@ export function GroupsPage() {
   });
 
   const groupsQuery = useQuery({
-    queryKey: ["academic-groups", "list", tierParams, lifecycle, trimmedSearch],
+    queryKey: [
+      "academic-groups",
+      "list",
+      tierParams,
+      lifecycle,
+      trimmedSearch,
+      offset,
+    ],
     queryFn: async (): Promise<{
       items: AcademicGroup[];
       totalCount: number;
@@ -1446,6 +1495,8 @@ export function GroupsPage() {
             tier: tierParams.length > 0 ? tierParams : undefined,
             lifecycle: lifecycle === "ALL" ? undefined : lifecycle,
             q: trimmedSearch || undefined,
+            limit: ACADEMIC_GROUPS_PAGE_SIZE,
+            offset: offset > 0 ? offset : undefined,
           },
         },
       });
@@ -1464,6 +1515,30 @@ export function GroupsPage() {
     placeholderData: keepPreviousData,
     retry: false,
   });
+
+  useEffect(() => {
+    if (
+      !groupsQuery.isPending &&
+      !groupsQuery.isPlaceholderData &&
+      groupsQuery.data &&
+      offset > 0 &&
+      offset >= groupsQuery.data.totalCount
+    ) {
+      const total = groupsQuery.data.totalCount;
+      const lastOffset =
+        total > 0
+          ? Math.floor((total - 1) / ACADEMIC_GROUPS_PAGE_SIZE) *
+            ACADEMIC_GROUPS_PAGE_SIZE
+          : 0;
+      updateUrlFilters({ offset: lastOffset });
+    }
+  }, [
+    groupsQuery.data,
+    groupsQuery.isPending,
+    groupsQuery.isPlaceholderData,
+    offset,
+    updateUrlFilters,
+  ]);
 
   useEffect(() => {
     if (
@@ -1546,6 +1621,20 @@ export function GroupsPage() {
   );
 
   const groups = groupsQuery.data?.items ?? EMPTY_GROUPS;
+  const totalCount = groupsQuery.data?.totalCount ?? groups.length;
+  const isPaginated = totalCount > ACADEMIC_GROUPS_PAGE_SIZE || offset > 0;
+  const totalPages = Math.max(
+    1,
+    Math.ceil(totalCount / ACADEMIC_GROUPS_PAGE_SIZE),
+  );
+  const currentPage = Math.min(
+    totalPages,
+    Math.floor(offset / ACADEMIC_GROUPS_PAGE_SIZE) + 1,
+  );
+  const rangeStart = groups.length === 0 ? 0 : offset + 1;
+  const rangeEnd = offset + groups.length;
+  const canGoPrev = offset > 0;
+  const canGoNext = offset + groups.length < totalCount;
 
   const basketIdSet = useMemo(
     () => new Set(basketItems.map((item) => item.id)),
@@ -1561,8 +1650,60 @@ export function GroupsPage() {
   );
   const remainingCount = remainingGroups.length;
 
-  const addAllMatching = () => {
-    basketStore.addAll(groups);
+  const resolveAllMatchingGroups = async (): Promise<AcademicGroup[]> => {
+    if (!isPaginated && groups.length >= totalCount) {
+      return groups;
+    }
+    return fetchAllAcademicGroups(
+      {
+        tier: tierParams,
+        lifecycle,
+        q: trimmedSearch || undefined,
+      },
+      "Unable to load all matching academic groups.",
+    );
+  };
+
+  const addAllMatching = async () => {
+    if (!isPaginated && groups.length >= totalCount) {
+      basketStore.addAll(groups);
+      return;
+    }
+    setBasketSyncing(true);
+    try {
+      const all = await resolveAllMatchingGroups();
+      basketStore.addAll(all);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to add all matching academic groups to basket.",
+      );
+    } finally {
+      setBasketSyncing(false);
+    }
+  };
+
+  const replaceBasketWithMatching = async () => {
+    if (!isPaginated && groups.length >= totalCount) {
+      basketStore.clear();
+      basketStore.addAll(groups);
+      return;
+    }
+    setBasketSyncing(true);
+    try {
+      const all = await resolveAllMatchingGroups();
+      basketStore.clear();
+      basketStore.addAll(all);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to replace basket with matching academic groups.",
+      );
+    } finally {
+      setBasketSyncing(false);
+    }
   };
 
   const handleResetFilters = () => {
@@ -1790,7 +1931,7 @@ export function GroupsPage() {
                 onLifecycleChange={setLifecycle}
                 searchQuery={searchQuery}
                 onSearchQueryChange={setSearchQuery}
-                totalResults={groupsQuery.isPending ? undefined : groups.length}
+                totalResults={groupsQuery.isPending ? undefined : totalCount}
                 isLoading={groupsQuery.isPending}
                 noticeMessage={compatNotice}
                 onDismissNotice={() => setCompatNotice(null)}
@@ -1831,13 +1972,17 @@ export function GroupsPage() {
                   ) : (
                     <>
                       <span>
-                        {groups.length}{" "}
-                        {groups.length === 1 ? "group" : "groups"}
+                        {totalCount} {totalCount === 1 ? "group" : "groups"}
                       </span>
                       {canManage ? (
                         <span className="ml-2 hidden text-xs font-normal text-ink-muted md:inline">
-                          {groups.length} matching ({alreadyInBasketCount}{" "}
-                          already in basket)
+                          {isPaginated
+                            ? `Showing ${rangeStart}–${rangeEnd} (${alreadyInBasketCount} on this page in basket)`
+                            : `${groups.length} matching (${alreadyInBasketCount} already in basket)`}
+                        </span>
+                      ) : isPaginated ? (
+                        <span className="ml-2 hidden text-xs font-normal text-ink-muted md:inline">
+                          Showing {rangeStart}–{rangeEnd}
                         </span>
                       ) : null}
                     </>
@@ -1881,10 +2026,22 @@ export function GroupsPage() {
                       {alreadyInBasketCount === 0 ? (
                         <button
                           type="button"
-                          onClick={addAllMatching}
-                          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted md:h-8 md:px-3"
+                          disabled={basketSyncing}
+                          onClick={() => void addAllMatching()}
+                          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:h-8 md:px-3"
                         >
-                          Add all matching
+                          {basketSyncing ? "Adding all..." : "Add all matching"}
+                        </button>
+                      ) : isPaginated ? (
+                        <button
+                          type="button"
+                          disabled={basketSyncing}
+                          onClick={() => void addAllMatching()}
+                          className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:h-8 md:px-3"
+                        >
+                          {basketSyncing
+                            ? "Adding all..."
+                            : `Add all ${totalCount} matching`}
                         </button>
                       ) : (
                         <button
@@ -1899,13 +2056,11 @@ export function GroupsPage() {
                       {alreadyInBasketCount > 0 || basketItems.length > 0 ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            basketStore.clear();
-                            basketStore.addAll(groups);
-                          }}
-                          className="hidden h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted md:inline-flex"
+                          disabled={basketSyncing}
+                          onClick={() => void replaceBasketWithMatching()}
+                          className="hidden h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:inline-flex"
                         >
-                          Replace basket with {groups.length}
+                          Replace basket with {totalCount}
                         </button>
                       ) : null}
                     </>
@@ -2018,6 +2173,57 @@ export function GroupsPage() {
                   />
                 </div>
               )}
+
+              {!groupsQuery.isPending &&
+              groups.length > 0 &&
+              (totalCount > ACADEMIC_GROUPS_PAGE_SIZE || offset > 0) ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-3 py-2.5 md:px-4 md:py-3">
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    Showing {rangeStart}–{rangeEnd} of {totalCount} groups (Page{" "}
+                    {currentPage} of {totalPages})
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canGoPrev || groupsQuery.isFetching}
+                      onClick={() => {
+                        updateUrlFilters({
+                          offset: Math.max(
+                            0,
+                            offset - ACADEMIC_GROUPS_PAGE_SIZE,
+                          ),
+                        });
+                        if (scrollParentRef.current) {
+                          scrollParentRef.current.scrollTop = 0;
+                        }
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGoNext || groupsQuery.isFetching}
+                      onClick={() => {
+                        updateUrlFilters({
+                          offset: offset + ACADEMIC_GROUPS_PAGE_SIZE,
+                        });
+                        if (scrollParentRef.current) {
+                          scrollParentRef.current.scrollTop = 0;
+                        }
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                    >
+                      <span>Next</span>
+                      <ChevronRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </section>
           </div>
 

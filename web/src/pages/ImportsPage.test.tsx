@@ -1252,4 +1252,98 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     expect(resultsTable.querySelectorAll("*").length).toBeLessThanOrEqual(1500);
     expect(within(resultsSection).getByText("Page 1 of 3")).toBeInTheDocument();
   });
+
+  it("paginates openGroupsQuery beyond 500 OPEN cohorts in SUBJECT_CONTEXT_ASSIGNMENT picker", async () => {
+    window.sessionStorage.clear();
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-imp-pag",
+    );
+    const allOpenGroups: AcademicGroup[] = Array.from(
+      { length: 505 },
+      (_, idx) => ({
+        id: `11111111-1111-1111-1111-${String(idx + 1).padStart(12, "0")}`,
+        anchor_id: `ag${String(idx + 1).padStart(6, "0")}`,
+        slug: `eng-cohort-${idx + 1}`,
+        label: `Demo Cohort ${String(idx + 1).padStart(3, "0")}`,
+        canonical_key: `college=demo|batch=${idx + 1}`,
+        tiers: { college: "Demo", batch: String(idx + 1) },
+        effective_from: "2026-07-01",
+        effective_to: null,
+        lifecycle_state: "OPEN",
+        created_at: "2026-07-01T00:00:00Z",
+        updated_at: "2026-07-01T00:00:00Z",
+      }),
+    );
+
+    const requestedGroupPages: Array<{ limit: number; offset: number }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({
+          locked: true,
+          levels: [
+            {
+              id: "lvl-1",
+              position: 1,
+              key: "college",
+              label: "College",
+              tier_role: "STRUCTURAL",
+              is_required: true,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: "lvl-2",
+              position: 2,
+              key: "batch",
+              label: "Batch",
+              tier_role: "INTAKE",
+              is_required: true,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        const limit = Number(url.searchParams.get("limit") ?? "200");
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        requestedGroupPages.push({ limit, offset });
+        return jsonResponse({
+          items: allOpenGroups.slice(offset, offset + limit),
+          total_count: allOpenGroups.length,
+        });
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter
+        initialEntries={["/imports?operation=SUBJECT_CONTEXT_ASSIGNMENT"]}
+      >
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const groupPicker = await screen.findByLabelText("Add open academic group");
+    fireEvent.focus(groupPicker);
+    fireEvent.change(groupPicker, { target: { value: "Demo Cohort 505" } });
+
+    expect(
+      await screen.findByText(/Demo Cohort 505 \(ag000505\)/),
+    ).toBeInTheDocument();
+    expect(requestedGroupPages).toEqual([
+      { limit: 500, offset: 0 },
+      { limit: 500, offset: 500 },
+    ]);
+  });
 });

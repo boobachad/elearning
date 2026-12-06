@@ -212,7 +212,7 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
           )
       )
   )
-ORDER BY ag.search_text ASC, ag.created_at ASC
+ORDER BY ag.search_text ASC, ag.created_at ASC, ag.id ASC
 LIMIT sqlc.arg(page_limit)::int OFFSET sqlc.arg(page_offset)::int;
 
 -- name: CountFilteredAcademicGroups :one

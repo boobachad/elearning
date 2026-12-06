@@ -31,6 +31,7 @@ import { DelayedSkeleton } from "../components/DelayedSkeleton";
 import { MaterialSectionAccordion } from "../components/MaterialSectionAccordion";
 import { ParticipatingGroups } from "../components/ParticipatingGroups";
 import { PreflightUploader } from "../components/PreflightUploader";
+import { fetchAllAcademicGroups } from "../lib/academicGroups";
 
 const TextBlockEditor = lazy(() =>
   import("../components/TextBlockEditor").then((m) => ({
@@ -142,18 +143,13 @@ export function SessionDetailPage() {
     enabled: Boolean(
       canEdit && addingGroupOpen && session?.group_type === "ACADEMIC",
     ),
-    queryFn: async (): Promise<AcademicGroup[]> => {
-      const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: { query: { lifecycle: "OPEN" } },
-      });
-      if (res.error || !res.data) {
-        throw toApiRequestError(
-          res.response.status,
-          res.error,
-          "Unable to load OPEN academic groups.",
-        );
-      }
-      return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
+    queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
+      const items = await fetchAllAcademicGroups(
+        { lifecycle: "OPEN" },
+        "Unable to load OPEN academic groups.",
+        signal,
+      );
+      return items.filter((g) => g.lifecycle_state === "OPEN");
     },
     retry: false,
   });

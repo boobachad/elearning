@@ -34,6 +34,7 @@ import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { type CsvImportStep, CsvStepper } from "../components/CsvStepper";
 import { useSelectionBasketStore } from "../components/SelectionBasket";
+import { fetchAllAcademicGroups } from "../lib/academicGroups";
 
 type ImportDefaults = components["schemas"]["ImportDefaults"];
 
@@ -763,19 +764,12 @@ export function ImportsPage() {
   const openGroupsQuery = useQuery({
     queryKey: ["imports", "open-academic-groups"],
     enabled: needsGroupPicker,
-    queryFn: async (): Promise<AcademicGroup[]> => {
-      const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: { query: { lifecycle: "OPEN", limit: 500 } },
-      });
-      if (res.error || !res.data) {
-        throw toApiRequestError(
-          res.response.status,
-          res.error,
-          "Unable to load open academic groups.",
-        );
-      }
-      return res.data.items;
-    },
+    queryFn: ({ signal }): Promise<AcademicGroup[]> =>
+      fetchAllAcademicGroups(
+        { lifecycle: "OPEN" },
+        "Unable to load open academic groups.",
+        signal,
+      ),
     retry: false,
   });
 

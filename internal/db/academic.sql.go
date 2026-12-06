@@ -1412,7 +1412,7 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
           )
       )
   )
-ORDER BY ag.search_text ASC, ag.created_at ASC
+ORDER BY ag.search_text ASC, ag.created_at ASC, ag.id ASC
 LIMIT $8::int OFFSET $7::int
 `
 

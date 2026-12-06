@@ -2607,4 +2607,108 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
 
     vi.unstubAllGlobals();
   });
+
+  it("paginates /groups past 200 cohorts and fetches all pages for Add all matching", async () => {
+    window.sessionStorage.clear();
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-pag",
+    );
+    const admin = makeAdmin();
+    const allGroups: AcademicGroup[] = Array.from({ length: 245 }, (_, i) => ({
+      id: `grp-pag-${i + 1}`,
+      anchor_id: `ag-pag-${i + 1}`,
+      slug: `eng-2026-ag-pag-${i + 1}`,
+      label: `Engineering / Cohort ${String(i + 1).padStart(3, "0")}`,
+      canonical_key: `engineering|${i + 1}`,
+      tiers: { college: "Engineering", batch: "2026" },
+      effective_from: "2026-07-01",
+      effective_to: null,
+      lifecycle_state: "OPEN",
+      created_at: "2026-07-01T00:00:00Z",
+      updated_at: "2026-07-01T00:00:00Z",
+    }));
+
+    const requestedOffsets: number[] = [];
+    const requestedLimits: number[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(admin);
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({
+          levels: [
+            {
+              key: "college",
+              label: "College",
+              position: 1,
+              is_required: true,
+              has_none: false,
+              values: ["Engineering"],
+            },
+            {
+              key: "batch",
+              label: "Batch",
+              position: 2,
+              is_required: true,
+              has_none: false,
+              values: ["2026"],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        const limit = Number(url.searchParams.get("limit") ?? "200");
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        requestedLimits.push(limit);
+        requestedOffsets.push(offset);
+        return jsonResponse({
+          items: allGroups.slice(offset, offset + limit),
+          total_count: allGroups.length,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("245 groups")).toBeInTheDocument();
+    expect(
+      screen.getByText("Showing 1–200 of 245 groups (Page 1 of 2)"),
+    ).toBeInTheDocument();
+    expect(requestedLimits).toContain(200);
+    expect(requestedOffsets).toContain(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(
+      await screen.findByText("Showing 201–245 of 245 groups (Page 2 of 2)"),
+    ).toBeInTheDocument();
+    expect(requestedOffsets).toContain(200);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add all matching" }));
+
+    await waitFor(() => {
+      expect(requestedLimits).toContain(500);
+      expect(
+        within(
+          screen.getByRole("complementary", { name: "Selection basket" }),
+        ).getAllByText("245").length,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getByRole("button", { name: "Replace basket with 245" }),
+      ).toBeInTheDocument();
+    });
+
+    window.sessionStorage.clear();
+  });
 });

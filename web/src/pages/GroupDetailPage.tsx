@@ -22,6 +22,7 @@ import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { writeStagedBasketGroups } from "../components/SelectionBasket";
 import { SessionTimeline } from "../components/SessionTimeline";
 import { SummaryGateModal } from "../components/SummaryGateModal";
+import { fetchAllAcademicGroups } from "../lib/academicGroups";
 
 function triggerCsvDownload(filename: string, blob: Blob): void {
   if (typeof URL.createObjectURL !== "function") {
@@ -156,18 +157,13 @@ function PlacementDialog({
   const openGroupsQuery = useQuery({
     queryKey: ["academic-groups", "open-targets"],
     enabled: needsTargetGroup,
-    queryFn: async (): Promise<AcademicGroup[]> => {
-      const res = await apiClient.GET("/api/v1/academic-groups", {
-        params: { query: { lifecycle: "OPEN" } },
-      });
-      if (res.error || !res.data) {
-        throw toApiRequestError(
-          res.response.status,
-          res.error,
-          "Unable to load OPEN academic groups.",
-        );
-      }
-      return res.data.items.filter((g) => g.id !== group.id);
+    queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
+      const items = await fetchAllAcademicGroups(
+        { lifecycle: "OPEN" },
+        "Unable to load OPEN academic groups.",
+        signal,
+      );
+      return items.filter((g) => g.id !== group.id);
     },
     retry: false,
   });
