@@ -21,10 +21,10 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 		return SpecialGroup{}, badRequestError(ErrCodeBadRequest, "Special group name is required")
 	}
 	desc := trimOptionalString(input.Description)
-	effFrom := NormalizeDate(input.EffectiveFrom.In(s.loc))
+	effFrom := NormalizeDate(input.EffectiveFrom)
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := NormalizeDate(input.EffectiveTo.In(s.loc))
+		d := NormalizeDate(*input.EffectiveTo)
 		if d.Before(effFrom) {
 			return SpecialGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -167,14 +167,14 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 
 		effFrom := existing.EffectiveFrom
 		if input.EffectiveFrom != nil {
-			effFrom = NormalizeDate(input.EffectiveFrom.In(s.loc))
+			effFrom = NormalizeDate(*input.EffectiveFrom)
 		}
 
 		effTo := existing.EffectiveTo
 		if input.ClearEffectiveTo {
 			effTo = nil
 		} else if input.EffectiveTo != nil {
-			d := NormalizeDate(input.EffectiveTo.In(s.loc))
+			d := NormalizeDate(*input.EffectiveTo)
 			effTo = &d
 		}
 
@@ -182,7 +182,7 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 			return badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
 		if input.CloseNow && effTo != nil && effTo.After(s.businessToday()) {
-			return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be in the future when close_now is true")
+			return badRequestError(ErrCodeBadRequest, "effective_to cannot be in the future when close_now is true")
 		}
 
 		row, updErr := qtx.UpdateSpecialGroup(ctx, db.UpdateSpecialGroupParams{

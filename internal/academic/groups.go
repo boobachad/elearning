@@ -18,10 +18,10 @@ import (
 
 // CreateAcademicGroup validates tier values against academic_hierarchy_levels and creates a cohort.
 func (s *Service) CreateAcademicGroup(ctx context.Context, input CreateAcademicGroupInput) (AcademicGroup, error) {
-	effFrom := NormalizeDate(input.EffectiveFrom.In(s.loc))
+	effFrom := NormalizeDate(input.EffectiveFrom)
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := NormalizeDate(input.EffectiveTo.In(s.loc))
+		d := NormalizeDate(*input.EffectiveTo)
 		if d.Before(effFrom) {
 			return AcademicGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -102,10 +102,10 @@ const maxBatchCreateCombinations = 200
 
 // BatchCreateAcademicGroups idempotently creates a Cartesian matrix of AcademicGroups under a single advisory lock.
 func (s *Service) BatchCreateAcademicGroups(ctx context.Context, input BatchCreateAcademicGroupsInput) (BatchCreateAcademicGroupsResult, error) {
-	effFrom := NormalizeDate(input.EffectiveFrom.In(s.loc))
+	effFrom := NormalizeDate(input.EffectiveFrom)
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := NormalizeDate(input.EffectiveTo.In(s.loc))
+		d := NormalizeDate(*input.EffectiveTo)
 		if d.Before(effFrom) {
 			return BatchCreateAcademicGroupsResult{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -350,10 +350,10 @@ func (s *Service) EnsureAcademicGroupByTiersTx(
 		return AcademicGroup{}, false, fmt.Errorf("lookup academic group by canonical_key: %w", err)
 	}
 
-	effFrom := NormalizeDate(effectiveFrom.In(s.loc))
+	effFrom := NormalizeDate(effectiveFrom)
 	var effTo *time.Time
 	if effectiveTo != nil {
-		d := NormalizeDate(effectiveTo.In(s.loc))
+		d := NormalizeDate(*effectiveTo)
 		if d.Before(effFrom) {
 			return AcademicGroup{}, false, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -764,9 +764,12 @@ func (s *Service) BulkCloseAcademicGroups(ctx context.Context, groupIDs []uuid.U
 	today := s.businessToday()
 	var effTo *time.Time
 	if effectiveTo != nil {
-		d := NormalizeDate(effectiveTo.In(s.loc))
+		d := NormalizeDate(*effectiveTo)
+		if !closeNow && !d.After(today) {
+			return BulkCloseResult{}, badRequestError(ErrCodeBadRequest, "effective_to must be in the future when close_now is false")
+		}
 		if closeNow && d.After(today) {
-			return BulkCloseResult{}, badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be in the future when close_now is true")
+			return BulkCloseResult{}, badRequestError(ErrCodeBadRequest, "effective_to cannot be in the future when close_now is true")
 		}
 		effTo = &d
 	}
@@ -865,14 +868,14 @@ func (s *Service) UpdateAcademicGroup(ctx context.Context, slug string, input Up
 
 		effFrom := existing.EffectiveFrom
 		if input.EffectiveFrom != nil {
-			effFrom = NormalizeDate(input.EffectiveFrom.In(s.loc))
+			effFrom = NormalizeDate(*input.EffectiveFrom)
 		}
 
 		effTo := existing.EffectiveTo
 		if input.ClearEffectiveTo {
 			effTo = nil
 		} else if input.EffectiveTo != nil {
-			d := NormalizeDate(input.EffectiveTo.In(s.loc))
+			d := NormalizeDate(*input.EffectiveTo)
 			effTo = &d
 		}
 
@@ -880,7 +883,7 @@ func (s *Service) UpdateAcademicGroup(ctx context.Context, slug string, input Up
 			return badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
 		if input.CloseNow && effTo != nil && effTo.After(s.businessToday()) {
-			return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be in the future when close_now is true")
+			return badRequestError(ErrCodeBadRequest, "effective_to cannot be in the future when close_now is true")
 		}
 
 		row, updErr := qtx.UpdateAcademicGroup(ctx, db.UpdateAcademicGroupParams{

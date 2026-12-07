@@ -563,11 +563,11 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 
 	targetFrom := NormalizeDate(input.EffectiveAt.In(s.loc))
 	if input.TargetEffectiveFrom != nil {
-		targetFrom = NormalizeDate(input.TargetEffectiveFrom.In(s.loc))
+		targetFrom = NormalizeDate(*input.TargetEffectiveFrom)
 	}
 	var targetTo *time.Time
 	if input.TargetEffectiveTo != nil {
-		d := NormalizeDate(input.TargetEffectiveTo.In(s.loc))
+		d := NormalizeDate(*input.TargetEffectiveTo)
 		targetTo = &d
 	}
 	targetRangeInvalid := targetTo != nil && targetTo.Before(targetFrom)
@@ -576,7 +576,7 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 	if input.CloseSourceGroups {
 		d := NormalizeDate(input.EffectiveAt.In(s.loc))
 		if input.SourceCloseDate != nil {
-			d = NormalizeDate(input.SourceCloseDate.In(s.loc))
+			d = NormalizeDate(*input.SourceCloseDate)
 		}
 		sourceCloseDate = &d
 	}
@@ -1018,7 +1018,7 @@ func (s *Service) buildBulkConcludePlan(ctx context.Context, viewer auth.Session
 	if input.CloseSourceGroups {
 		d := NormalizeDate(input.EffectiveAt.In(s.loc))
 		if input.SourceCloseDate != nil {
-			d = NormalizeDate(input.SourceCloseDate.In(s.loc))
+			d = NormalizeDate(*input.SourceCloseDate)
 		}
 		sourceCloseDate = &d
 	}

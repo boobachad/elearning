@@ -327,7 +327,33 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 	}
 
 	// Bulk close g1 (OPEN), gClosed (CLOSED), gFuture (NOT_STARTED) -> updates 1, skips 2.
-	bulkRes, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID, gClosed.ID, gFuture.ID}, false, &today)
+	todayNorm := academic.NormalizeDate(today)
+	tomorrow := todayNorm.AddDate(0, 0, 1)
+	yesterday := todayNorm.AddDate(0, 0, -1)
+	beforeG1From := academic.NormalizeDate(g1.EffectiveFrom).AddDate(0, 0, -1)
+
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID}, false, &todayNorm); err == nil {
+		t.Fatalf("expected 400 BAD_REQUEST when close_now=false with today")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected 400 BAD_REQUEST, got %v", err)
+	}
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID}, false, &yesterday); err == nil {
+		t.Fatalf("expected 400 BAD_REQUEST when close_now=false with yesterday")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected 400 BAD_REQUEST, got %v", err)
+	}
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID}, true, &tomorrow); err == nil {
+		t.Fatalf("expected 400 BAD_REQUEST when close_now=true with future effective_to")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected 400 BAD_REQUEST, got %v", err)
+	}
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID}, true, &beforeG1From); err == nil {
+		t.Fatalf("expected 400 INVALID_DATE_RANGE when effective_to < effective_from")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeInvalidDateRange {
+		t.Fatalf("expected 400 INVALID_DATE_RANGE, got %v", err)
+	}
+
+	bulkRes, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID, gClosed.ID, gFuture.ID}, false, &tomorrow)
 	if err != nil {
 		t.Fatalf("BulkCloseAcademicGroups failed: %v", err)
 	}
@@ -1377,9 +1403,13 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 	// Reject close_now=true with future effective_to, and close_now=false without effective_to.
 	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gSameDay.ID}, true, &tomorrow); err == nil {
 		t.Fatalf("expected 400 for close_now=true with future effective_to")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected BAD_REQUEST for BulkCloseAcademicGroups close_now=true with future effective_to, got %v", err)
 	}
 	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gSameDay.ID}, false, nil); err == nil {
 		t.Fatalf("expected 400 for close_now=false without effective_to")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected BAD_REQUEST for BulkCloseAcademicGroups close_now=false without effective_to, got %v", err)
 	}
 
 	// Close gSameDay on effective_from == today with close_now=true and nil effective_to.
@@ -1420,24 +1450,31 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 	} else if aErr, ok := academic.AsError(err); !ok || aErr.Code != academic.ErrCodeInvalidDateRange {
 		t.Fatalf("expected INVALID_DATE_RANGE, got %v", err)
 	}
+	if _, err := svc.UpdateAcademicGroup(ctx, gFuture.Slug, academic.UpdateAcademicGroupInput{
+		CloseNow: true, EffectiveTo: &tomorrow,
+	}); err == nil {
+		t.Fatalf("expected 400 BAD_REQUEST when close_now=true and effective_to is in the future")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Code != academic.ErrCodeBadRequest {
+		t.Fatalf("expected BAD_REQUEST for close_now + future effective_to, got %v", err)
+	}
 	closedFuture, err := svc.UpdateAcademicGroup(ctx, gFuture.Slug, academic.UpdateAcademicGroupInput{CloseNow: true})
 	if err != nil || closedFuture.LifecycleState != academic.LifecycleClosed || closedFuture.ClosedAt == nil {
 		t.Fatalf("expected gFuture closed via UpdateAcademicGroup, got %+v err=%v", closedFuture, err)
 	}
 
-	// Reopen gSameDay, then close again so BulkPromoteCohorts from CLOSED source can be tested.
+	// Reopen gSameDay, then close again with EffectiveTo=nil so BulkPromoteCohorts preservation is verified.
 	reopened, err := svc.UpdateAcademicGroup(ctx, gSameDay.Slug, academic.UpdateAcademicGroupInput{ClearClosedAt: true})
 	if err != nil || reopened.LifecycleState != academic.LifecycleOpen || reopened.ClosedAt != nil {
 		t.Fatalf("expected gSameDay reopened, got %+v err=%v", reopened, err)
 	}
 	if _, err := svc.UpdateAcademicGroup(ctx, gSameDay.Slug, academic.UpdateAcademicGroupInput{
-		EffectiveTo: &today, CloseNow: true,
+		ClearEffectiveTo: true, CloseNow: true,
 	}); err != nil {
-		t.Fatalf("re-close gSameDay with effective_to=today: %v", err)
+		t.Fatalf("re-close gSameDay with effective_to=nil: %v", err)
 	}
 
 	// BulkPromoteCohorts from CLOSED gSameDay into OPEN gTarget (batch 2025-2029 -> 2026-2030) with CloseSourceGroups=true
-	// must succeed and preserve gSameDay's existing effective_to.
+	// must succeed and preserve gSameDay's existing nil effective_to.
 	promRes, err := svc.BulkPromoteCohorts(ctx, viewer, academic.BulkPromoteInput{
 		SourceGroupIDs:    []uuid.UUID{gSameDay.ID},
 		TierOverrides:     map[string]*string{"batch": strPtr("2026-2030")},
@@ -1447,6 +1484,51 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 	})
 	if err != nil || promRes.PromotedCount != 1 {
 		t.Fatalf("expected BulkPromoteCohorts from CLOSED source to promote 1 detained student, got %+v err=%v", promRes, err)
+	}
+	gSameDayAfter, err := svc.GetAcademicGroupBySlug(ctx, viewer, gSameDay.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupBySlug(gSameDay) after promote: %v", err)
+	}
+	if gSameDayAfter.EffectiveTo != nil {
+		t.Fatalf("expected CLOSED gSameDay effective_to to remain nil after BulkPromoteCohorts, got %v", gSameDayAfter.EffectiveTo)
+	}
+
+	// Verify CloseAcademicGroupsEffectiveToBatch preservation on BulkConcludeCohorts when source cohort is already CLOSED.
+	gConcClosed, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2024-2028"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: yesterday.AddDate(0, 0, -5),
+	})
+	if err != nil {
+		t.Fatalf("create gConcClosed: %v", err)
+	}
+	concStu := seedPerson(t, pSvc, "Conclude Closed Stu", "conc-closed@test.edu", auth.RoleStudent, "ENR-CONC-1")
+	if _, err := svc.CreateInitialPlacement(ctx, concStu.ID, gConcClosed.ID, time.Now().UTC().Add(-2*time.Hour)); err != nil {
+		t.Fatalf("place concStu: %v", err)
+	}
+	if _, err := svc.UpdateAcademicGroup(ctx, gConcClosed.Slug, academic.UpdateAcademicGroupInput{
+		EffectiveTo: &yesterday, CloseNow: true,
+	}); err != nil {
+		t.Fatalf("close gConcClosed with effective_to=yesterday: %v", err)
+	}
+	concRes, err := svc.BulkConcludeCohorts(ctx, viewer, academic.BulkConcludeInput{
+		SourceGroupIDs:    []uuid.UUID{gConcClosed.ID},
+		EffectiveAt:       time.Now().UTC().Add(-30 * time.Minute),
+		CloseSourceGroups: true,
+		SourceCloseDate:   &today,
+	})
+	if err != nil || concRes.ConcludedCount != 1 {
+		t.Fatalf("expected BulkConcludeCohorts to conclude 1 student, got %+v err=%v", concRes, err)
+	}
+	gConcClosedAfter, err := svc.GetAcademicGroupBySlug(ctx, viewer, gConcClosed.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupBySlug(gConcClosed) after conclude: %v", err)
+	}
+	if gConcClosedAfter.EffectiveTo == nil || !gConcClosedAfter.EffectiveTo.Equal(yesterday) {
+		t.Fatalf("expected CLOSED gConcClosed effective_to preserved as %s, got %v", yesterday.Format("2006-01-02"), gConcClosedAfter.EffectiveTo)
 	}
 
 	// Check origin_intake on gTarget roster: detainedStu -> "2025-2029", sameIntakeStu -> nil.
@@ -1495,5 +1577,36 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 	}
 	if gEdgeFromMinus11.LifecycleState != academic.LifecycleNotStarted {
 		t.Fatalf("expected gEdge NOT_STARTED in Pacific/Niue, got %s", gEdgeFromMinus11.LifecycleState)
+	}
+
+	// Pure calendar DATE inputs parsed at midnight UTC must not shift backward 1 day in negative-UTC-offset timezones.
+	exactFrom := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	exactTo := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	gNegTZ, err := svcMinus11.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2029-2033"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: exactFrom,
+		EffectiveTo:   &exactTo,
+	})
+	if err != nil {
+		t.Fatalf("create gNegTZ in Pacific/Niue: %v", err)
+	}
+	if gNegTZ.EffectiveFrom.Format("2006-01-02") != "2026-06-15" || gNegTZ.EffectiveTo == nil || gNegTZ.EffectiveTo.Format("2006-01-02") != "2026-06-20" {
+		t.Fatalf("expected exact YYYY-MM-DD preserved in Pacific/Niue create, got from=%s to=%v", gNegTZ.EffectiveFrom.Format("2006-01-02"), gNegTZ.EffectiveTo)
+	}
+	updatedFrom := time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)
+	updatedTo := time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC)
+	gNegTZUpd, err := svcMinus11.UpdateAcademicGroup(ctx, gNegTZ.Slug, academic.UpdateAcademicGroupInput{
+		EffectiveFrom: &updatedFrom,
+		EffectiveTo:   &updatedTo,
+	})
+	if err != nil {
+		t.Fatalf("update gNegTZ in Pacific/Niue: %v", err)
+	}
+	if gNegTZUpd.EffectiveFrom.Format("2006-01-02") != "2026-06-16" || gNegTZUpd.EffectiveTo == nil || gNegTZUpd.EffectiveTo.Format("2006-01-02") != "2026-06-25" {
+		t.Fatalf("expected exact YYYY-MM-DD preserved in Pacific/Niue update, got from=%s to=%v", gNegTZUpd.EffectiveFrom.Format("2006-01-02"), gNegTZUpd.EffectiveTo)
 	}
 }

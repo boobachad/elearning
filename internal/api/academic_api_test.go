@@ -402,11 +402,49 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 		t.Fatalf("expected 403 after immediate special group removal, got %d (%s)", res.status, res.body)
 	}
 
-	// Bulk close g1 -> updated_count == 1, and revoke guest instructor -> 403 on g1 detail.
+	// Bulk close negative cases and scheduled future close on g1 -> updated_count == 1, plus audit log check.
+	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
+	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
+	for _, tc := range []struct {
+		name     string
+		body     map[string]any
+		wantCode string
+	}{
+		{
+			name:     "close_now=false with today",
+			body:     map[string]any{"academic_group_ids": []string{uuid.UUID(g1.Id).String()}, "close_now": false, "effective_to": today},
+			wantCode: academic.ErrCodeBadRequest,
+		},
+		{
+			name:     "close_now=false with yesterday",
+			body:     map[string]any{"academic_group_ids": []string{uuid.UUID(g1.Id).String()}, "close_now": false, "effective_to": yesterday},
+			wantCode: academic.ErrCodeBadRequest,
+		},
+		{
+			name:     "close_now=true with tomorrow",
+			body:     map[string]any{"academic_group_ids": []string{uuid.UUID(g1.Id).String()}, "close_now": true, "effective_to": tomorrow},
+			wantCode: academic.ErrCodeBadRequest,
+		},
+		{
+			name:     "effective_to before effective_from",
+			body:     map[string]any{"academic_group_ids": []string{uuid.UUID(g1.Id).String()}, "close_now": true, "effective_to": yesterday},
+			wantCode: academic.ErrCodeInvalidDateRange,
+		},
+	} {
+		negRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-close", tc.body, &mgmtCookies)
+		if negRes.status != http.StatusBadRequest {
+			t.Fatalf("bulk-close %s: expected 400, got %d (%s)", tc.name, negRes.status, negRes.body)
+		}
+		if errBody := decodeJSON[api.ErrorResponse](t, negRes.body); errBody.Code != tc.wantCode {
+			t.Fatalf("bulk-close %s: expected code %s, got %s", tc.name, tc.wantCode, negRes.body)
+		}
+	}
+
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-close", map[string]any{
 		"academic_group_ids": []string{uuid.UUID(g1.Id).String()},
 		"close_now":          false,
-		"effective_to":       today,
+		"effective_to":       tomorrow,
 	}, &mgmtCookies)
 	if res.status != http.StatusOK {
 		t.Fatalf("expected 200 bulk-close, got %d (%s)", res.status, res.body)
@@ -414,6 +452,13 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	closeResp := decodeJSON[api.BulkCloseAcademicGroupsResponse](t, res.body)
 	if closeResp.UpdatedCount != 1 {
 		t.Fatalf("expected updated_count=1, got %+v", closeResp)
+	}
+	var bulkCloseAuditCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE operation = 'academic_group.bulk_close' AND target_type = 'academic_group' AND outcome = 'SUCCESS'`).Scan(&bulkCloseAuditCount); err != nil {
+		t.Fatalf("query bulk_close audit_logs: %v", err)
+	}
+	if bulkCloseAuditCount != 1 {
+		t.Fatalf("expected 1 academic_group.bulk_close audit log, got %d", bulkCloseAuditCount)
 	}
 
 	res = doJSONRequest(t, http.MethodDelete, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/instructors/"+guest.ID.String(), nil, &mgmtCookies)
@@ -925,6 +970,11 @@ func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
 	pSvc := person.NewService(pool, time.UTC)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt WS", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
 	empFac := "FAC-WS-1"
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Faculty WS", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
@@ -940,17 +990,26 @@ func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T
 	}
 
 	adminCookies := signInRole(t, srv.URL, "admin-tok")
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
 	facCookies := signInRole(t, srv.URL, "faculty-tok")
 	stuCookies := signInRole(t, srv.URL, "student-tok")
 
-	// Day-0 workspace summary before hierarchy configured.
-	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, &adminCookies)
-	if res.status != http.StatusOK {
-		t.Fatalf("workspace-summary admin: %d (%s)", res.status, res.body)
+	// Unauthenticated workspace-summary -> 401.
+	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, nil)
+	if res.status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated workspace-summary, got %d (%s)", res.status, res.body)
 	}
-	adminSum := decodeJSON[api.WorkspaceSummaryResponse](t, res.body)
-	if adminSum.HierarchyConfigured || adminSum.SubjectCount == nil || adminSum.PersonCount == nil || *adminSum.PersonCount < 3 {
-		t.Fatalf("unexpected admin workspace summary: %+v", adminSum)
+
+	// Day-0 workspace summary for ADMIN and MANAGEMENT before hierarchy configured.
+	for _, cookies := range []authCookies{adminCookies, mgmtCookies} {
+		wsRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, &cookies)
+		if wsRes.status != http.StatusOK {
+			t.Fatalf("workspace-summary admin/mgmt: %d (%s)", wsRes.status, wsRes.body)
+		}
+		sum := decodeJSON[api.WorkspaceSummaryResponse](t, wsRes.body)
+		if sum.HierarchyConfigured || sum.SubjectCount == nil || sum.PersonCount == nil || *sum.PersonCount < 4 {
+			t.Fatalf("unexpected admin/mgmt workspace summary: %+v", sum)
+		}
 	}
 
 	// Non-management role gets explicit JSON subject_count: null and person_count: null.
@@ -1006,6 +1065,29 @@ func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T
 	}, &facCookies)
 	if res.status != http.StatusForbidden {
 		t.Fatalf("expected 403 for FACULTY PATCH academic group, got %d (%s)", res.status, res.body)
+	}
+
+	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
+	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
+	// Negative 400 cases for PATCH /academic-groups/{slug}.
+	for _, tc := range []struct {
+		name     string
+		body     map[string]any
+		wantCode string
+	}{
+		{"close_now + clear_closed_at", map[string]any{"close_now": true, "clear_closed_at": true}, academic.ErrCodeBadRequest},
+		{"effective_to + clear_effective_to", map[string]any{"effective_to": today, "clear_effective_to": true}, academic.ErrCodeBadRequest},
+		{"close_now + future effective_to", map[string]any{"close_now": true, "effective_to": tomorrow}, academic.ErrCodeBadRequest},
+		{"effective_to < effective_from", map[string]any{"effective_to": yesterday}, academic.ErrCodeInvalidDateRange},
+	} {
+		negRes := doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/academic-groups/"+ag.Slug, tc.body, &adminCookies)
+		if negRes.status != http.StatusBadRequest {
+			t.Fatalf("PATCH academic group %s: expected 400, got %d (%s)", tc.name, negRes.status, negRes.body)
+		}
+		if errBody := decodeJSON[api.ErrorResponse](t, negRes.body); errBody.Code != tc.wantCode {
+			t.Fatalf("PATCH academic group %s: expected code %s, got %s", tc.name, tc.wantCode, negRes.body)
+		}
 	}
 
 	// ADMIN closes via PATCH /academic-groups/{slug}, verifies active_student_count=1 and has_active_students=true, then reopens.
@@ -1077,5 +1159,50 @@ func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T
 	reopenedSG := decodeJSON[api.SpecialGroup](t, res.body)
 	if reopenedSG.LifecycleState != api.GroupLifecycleStateOPEN || reopenedSG.ClosedAt != nil {
 		t.Fatalf("unexpected reopened special group: %+v", reopenedSG)
+	}
+
+	// Non-admin/mgmt roles cannot PATCH /special-groups/{slug} -> 403.
+	for _, cookies := range []authCookies{facCookies, stuCookies} {
+		forbRes := doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/special-groups/"+sg.Slug, map[string]any{
+			"close_now": true,
+		}, &cookies)
+		if forbRes.status != http.StatusForbidden {
+			t.Fatalf("expected 403 for non-admin/mgmt PATCH special group, got %d (%s)", forbRes.status, forbRes.body)
+		}
+	}
+
+	// Negative 400 cases for PATCH /special-groups/{slug}.
+	for _, tc := range []struct {
+		name     string
+		body     map[string]any
+		wantCode string
+	}{
+		{"close_now + clear_closed_at", map[string]any{"close_now": true, "clear_closed_at": true}, academic.ErrCodeBadRequest},
+		{"close_now + future effective_to", map[string]any{"close_now": true, "effective_to": tomorrow}, academic.ErrCodeBadRequest},
+		{"effective_to + clear_effective_to", map[string]any{"effective_to": today, "clear_effective_to": true}, academic.ErrCodeBadRequest},
+		{"effective_to < effective_from", map[string]any{"effective_to": yesterday}, academic.ErrCodeInvalidDateRange},
+	} {
+		negRes := doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/special-groups/"+sg.Slug, tc.body, &adminCookies)
+		if negRes.status != http.StatusBadRequest {
+			t.Fatalf("PATCH special group %s: expected 400, got %d (%s)", tc.name, negRes.status, negRes.body)
+		}
+		if errBody := decodeJSON[api.ErrorResponse](t, negRes.body); errBody.Code != tc.wantCode {
+			t.Fatalf("PATCH special group %s: expected code %s, got %s", tc.name, tc.wantCode, negRes.body)
+		}
+	}
+
+	// Audit logs emitted for academic_group.update and special_group.update.
+	var agUpdateAudit, sgUpdateAudit int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE operation = 'academic_group.update' AND target_id = $1 AND outcome = 'SUCCESS'`, uuid.UUID(ag.Id).String()).Scan(&agUpdateAudit); err != nil {
+		t.Fatalf("query academic_group.update audit_logs: %v", err)
+	}
+	if agUpdateAudit != 2 {
+		t.Fatalf("expected 2 academic_group.update audit logs (close + reopen), got %d", agUpdateAudit)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE operation = 'special_group.update' AND target_id = $1 AND outcome = 'SUCCESS'`, uuid.UUID(sg.Id).String()).Scan(&sgUpdateAudit); err != nil {
+		t.Fatalf("query special_group.update audit_logs: %v", err)
+	}
+	if sgUpdateAudit != 2 {
+		t.Fatalf("expected 2 special_group.update audit logs (close + reopen), got %d", sgUpdateAudit)
 	}
 }
