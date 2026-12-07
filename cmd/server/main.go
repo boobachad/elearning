@@ -64,7 +64,7 @@ func run() error {
 	if err := storageSvc.EnsureBucket(ctx); err != nil {
 		return fmt.Errorf("ensure s3 bucket: %w", err)
 	}
-	sessionSvc := session.NewService(pool, storageSvc)
+	sessionSvc := session.NewService(pool, storageSvc, cfg.InstitutionLocation)
 
 	workerDone := make(chan struct{})
 	go func() {
@@ -72,23 +72,24 @@ func run() error {
 		storageSvc.StartOrphanCleanupWorker(ctx, time.Hour, 24*time.Hour, logger)
 	}()
 
-	academicSvc := academic.NewService(pool)
-	csvImportSvc := csvimport.NewService(pool, academicSvc)
+	academicSvc := academic.NewService(pool, cfg.InstitutionLocation)
+	csvImportSvc := csvimport.NewService(pool, academicSvc, cfg.InstitutionLocation)
 	auditRecorder := audit.NewRecorder(pool)
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:             pool,
-		WebFS:            web.DistFS,
-		Logger:           logger,
-		S3Endpoint:       cfg.S3Endpoint,
-		S3UseSSL:         cfg.S3UseSSL,
-		AuthService:      auth.NewService(pool, auth.Config{
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              logger,
+		InstitutionLocation: cfg.InstitutionLocation,
+		S3Endpoint:          cfg.S3Endpoint,
+		S3UseSSL:            cfg.S3UseSSL,
+		AuthService: auth.NewService(pool, auth.Config{
 			GoogleClientID:      cfg.GoogleClientID,
 			SessionCookieSecure: cfg.SessionCookieSecure,
 			SessionIdleTTL:      cfg.SessionIdleTTL,
 			SessionMaxTTL:       cfg.SessionMaxTTL,
 		}),
-		PersonService:    person.NewService(pool),
+		PersonService:    person.NewService(pool, cfg.InstitutionLocation),
 		AcademicService:  academicSvc,
 		StorageService:   storageSvc,
 		SessionService:   sessionSvc,

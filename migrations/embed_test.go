@@ -234,7 +234,58 @@ func TestMigration0005TaxonomyBackfillAndRoundTrip(t *testing.T) {
 	if err := migrations.Down(ctx, connStr); err != nil {
 		t.Fatalf("Down failed: %v", err)
 	}
+	verifyMigration0006Schema(t, ctx, db, false)
 	if err := migrations.Up(ctx, connStr); err != nil {
 		t.Fatalf("re-apply Up failed: %v", err)
+	}
+
+	verifyMigration0006Schema(t, ctx, db, true)
+}
+
+func verifyMigration0006Schema(t *testing.T, ctx context.Context, db *sql.DB, expected bool) {
+	t.Helper()
+	for _, tbl := range []string{"academic_sub_batches", "academic_sub_batch_memberships"} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+tbl).Scan(&exists); err != nil {
+			t.Fatalf("check table %s: %v", tbl, err)
+		}
+		if exists != expected {
+			t.Fatalf("table %s exists=%v, expected=%v", tbl, exists, expected)
+		}
+	}
+	for _, col := range []struct{ tbl, col string }{
+		{"academic_groups", "closed_at"},
+		{"special_groups", "closed_at"},
+		{"teaching_sessions", "sub_batch_id"},
+	} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
+			)`, col.tbl, col.col).Scan(&exists); err != nil {
+			t.Fatalf("check column %s.%s: %v", col.tbl, col.col, err)
+		}
+		if exists != expected {
+			t.Fatalf("column %s.%s exists=%v, expected=%v", col.tbl, col.col, exists, expected)
+		}
+	}
+	for _, idxName := range []string{
+		"idx_academic_group_memberships_active_group",
+		"uq_academic_sub_batches_group_name_lower",
+		"uq_academic_sub_batch_memberships_active",
+		"idx_academic_sub_batch_memberships_tenure",
+		"idx_academic_sub_batch_memberships_parent",
+		"idx_teaching_sessions_sub_batch",
+		"idx_teaching_sessions_started_at",
+		"idx_teaching_sessions_ended_at",
+	} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1)`, idxName).Scan(&exists); err != nil {
+			t.Fatalf("check index %s: %v", idxName, err)
+		}
+		if exists != expected {
+			t.Fatalf("index %s exists=%v, expected=%v", idxName, exists, expected)
+		}
 	}
 }

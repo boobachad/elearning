@@ -78,6 +78,26 @@ func (s *Server) GetHealth(_ context.Context, _ GetHealthRequestObject) (GetHeal
 	}, nil
 }
 
+func (s *Server) GetWorkspaceSummary(ctx context.Context, _ GetWorkspaceSummaryRequestObject) (GetWorkspaceSummaryResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetWorkspaceSummary401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	summary, err := s.academic.GetWorkspaceSummary(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	return GetWorkspaceSummary200JSONResponse{
+		HierarchyConfigured: summary.HierarchyConfigured,
+		BusinessToday:       openapi_types.Date{Time: summary.BusinessToday},
+		AcademicGroupCount:  summary.AcademicGroupCount,
+		SpecialGroupCount:   summary.SpecialGroupCount,
+		SessionCount:        summary.SessionCount,
+		SubjectCount:        summary.SubjectCount,
+		PersonCount:         summary.PersonCount,
+	}, nil
+}
+
 func (s *Server) GetHealthLive(_ context.Context, _ GetHealthLiveRequestObject) (GetHealthLiveResponseObject, error) {
 	return GetHealthLive200JSONResponse{
 		Status:    HealthResponseStatusOk,
@@ -669,10 +689,13 @@ func toAPIAcademicGroups(groups []person.AcademicGroupSummary) []AcademicGroupSu
 	out := make([]AcademicGroupSummary, 0, len(groups))
 	for _, g := range groups {
 		out = append(out, AcademicGroupSummary{
-			Id:             openapi_types.UUID(g.ID),
-			AnchorId:       g.AnchorID,
-			Label:          g.Label,
-			LifecycleState: g.LifecycleState,
+			Id:                  openapi_types.UUID(g.ID),
+			AnchorId:            g.AnchorID,
+			Label:               g.Label,
+			LifecycleState:      g.LifecycleState,
+			MembershipStartedAt: g.MembershipStartedAt,
+			MembershipEndedAt:   g.MembershipEndedAt,
+			MembershipIsActive:  g.MembershipIsActive,
 		})
 	}
 	return out

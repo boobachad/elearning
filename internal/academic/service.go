@@ -34,14 +34,27 @@ var (
 type Service struct {
 	pool    *pgxpool.Pool
 	queries *db.Queries
+	loc     *time.Location
 }
 
-// NewService constructs a concrete academic Service backed by PostgreSQL.
-func NewService(pool *pgxpool.Pool) *Service {
+// NewService constructs a concrete academic Service backed by PostgreSQL and an explicit institution location.
+func NewService(pool *pgxpool.Pool, loc *time.Location) *Service {
+	if loc == nil {
+		panic("academic.NewService: institution location is required")
+	}
 	return &Service{
 		pool:    pool,
 		queries: db.New(pool),
+		loc:     loc,
 	}
+}
+
+func (s *Service) businessToday() time.Time {
+	return NormalizeDate(time.Now().In(s.loc))
+}
+
+func (s *Service) institutionTZ() string {
+	return s.loc.String()
 }
 
 // FormatGroupLabel builds the canonical display label for an AcademicGroup from ordered hierarchy levels and tiers JSON.

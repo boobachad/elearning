@@ -63,6 +63,8 @@ function toMinimalStubGroup(id: string): AcademicGroup {
     tiers: {},
     effective_from: "",
     effective_to: null,
+    closed_at: null,
+    active_student_count: 0,
     lifecycle_state: "OPEN",
     created_at: "",
     updated_at: "",

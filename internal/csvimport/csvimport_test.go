@@ -34,9 +34,9 @@ func TestCSVTemplatesBOMAndHeaderValidation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	templates, err := svc.ListTemplates(ctx, auth.RoleManagement)
 	if err != nil {
@@ -80,10 +80,10 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	today := time.Now().UTC().Format("2006-01-02")
 
@@ -207,10 +207,10 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	enr := "ENR-DUAL-1"
 	stu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
@@ -316,10 +316,10 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	// Exceeding 5 MiB raw csv_text -> 400 CSV_LIMIT_EXCEEDED.
 	oversized := "name,email,enrollment_number,college,batch,semester\n" + strings.Repeat("a", 5*1024*1024+1)
@@ -442,10 +442,10 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	today := time.Now().UTC().Format("2006-01-02")
 	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
@@ -560,9 +560,9 @@ func TestDualModeSubjectContextAssignment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	eng := "ENG"
 	batch := "2026"
@@ -657,10 +657,10 @@ func TestStatelessStage2DriftAndMidChunkRaceFallback(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	today := time.Now().UTC().Format("2006-01-02")
 	eng := "ENG"
@@ -793,9 +793,9 @@ func TestPreflightPreviewCapsAndOmittedValues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	acadSvc := academic.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, acadSvc)
-	svc := csvimport.NewService(pool, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
 
 	eng := "ENG"
 	batch := "2029"

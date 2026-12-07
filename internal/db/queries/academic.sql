@@ -74,9 +74,12 @@ RETURNING
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
+    0::int AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -84,60 +87,84 @@ RETURNING
 
 -- name: GetAcademicGroupByAnchorID :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE anchor_id = $1;
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.anchor_id = $1;
 
 -- name: GetAcademicGroupByID :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE id = $1;
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.id = $1;
 
 -- name: GetAcademicGroupByCanonicalKey :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE canonical_key = $1;
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.canonical_key = $1;
 
 -- name: ListAcademicGroups :many
 SELECT
@@ -148,14 +175,21 @@ SELECT
     ag.tiers_lower,
     ag.effective_from,
     ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
-    ag.updated_at,
-    COUNT(*) OVER()::bigint AS total_count
+    ag.updated_at
 FROM academic_groups ag
 WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(tiers_contain)::jsonb)
   AND (
@@ -171,19 +205,47 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       OR sqlc.narg(lifecycle)::text = 'ALL'
       OR (
           sqlc.narg(lifecycle)::text = 'OPEN'
+          AND ag.closed_at IS NULL
           AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date AND ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
           )
       )
       OR (
           sqlc.narg(lifecycle)::text = 'NOT_STARTED'
-          AND ag.effective_from > CURRENT_DATE
+          AND ag.closed_at IS NULL
+          AND ag.effective_from > (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
       )
       OR (
           sqlc.narg(lifecycle)::text = 'CLOSED'
-          AND ag.effective_to IS NOT NULL
-          AND ag.effective_to < CURRENT_DATE
+          AND (
+              ag.closed_at IS NOT NULL
+              OR (
+                  ag.effective_to IS NOT NULL
+                  AND ag.effective_to < (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+              )
+          )
+      )
+  )
+  AND (
+      sqlc.narg(has_active_students)::boolean IS NULL
+      OR (
+          sqlc.narg(has_active_students)::boolean = true
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
+      OR (
+          sqlc.narg(has_active_students)::boolean = false
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
       )
   )
   AND (
@@ -232,19 +294,47 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       OR sqlc.narg(lifecycle)::text = 'ALL'
       OR (
           sqlc.narg(lifecycle)::text = 'OPEN'
+          AND ag.closed_at IS NULL
           AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date AND ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
           )
       )
       OR (
           sqlc.narg(lifecycle)::text = 'NOT_STARTED'
-          AND ag.effective_from > CURRENT_DATE
+          AND ag.closed_at IS NULL
+          AND ag.effective_from > (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
       )
       OR (
           sqlc.narg(lifecycle)::text = 'CLOSED'
-          AND ag.effective_to IS NOT NULL
-          AND ag.effective_to < CURRENT_DATE
+          AND (
+              ag.closed_at IS NOT NULL
+              OR (
+                  ag.effective_to IS NOT NULL
+                  AND ag.effective_to < (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+              )
+          )
+      )
+  )
+  AND (
+      sqlc.narg(has_active_students)::boolean IS NULL
+      OR (
+          sqlc.narg(has_active_students)::boolean = true
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
+      OR (
+          sqlc.narg(has_active_students)::boolean = false
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
       )
   )
   AND (
@@ -282,17 +372,24 @@ WHERE (
     OR sqlc.narg(lifecycle)::text = 'ALL'
     OR (
         sqlc.narg(lifecycle)::text = 'OPEN'
-        AND ag.effective_from <= CURRENT_DATE
-        AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+        AND ag.closed_at IS NULL
+        AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+        AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
     )
     OR (
         sqlc.narg(lifecycle)::text = 'CLOSED'
-        AND ag.effective_to IS NOT NULL
-        AND ag.effective_to < CURRENT_DATE
+        AND (
+            ag.closed_at IS NOT NULL
+            OR (
+                ag.effective_to IS NOT NULL
+                AND ag.effective_to < (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+            )
+        )
     )
     OR (
         sqlc.narg(lifecycle)::text = 'NOT_STARTED'
-        AND ag.effective_from > CURRENT_DATE
+        AND ag.closed_at IS NULL
+        AND ag.effective_from > (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
     )
 )
 AND (
@@ -325,9 +422,17 @@ SELECT
     ag.tiers_lower,
     ag.effective_from,
     ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
@@ -363,20 +468,62 @@ SELECT
     id,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM academic_groups
 WHERE id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY id ASC
 FOR UPDATE;
 
--- name: UpdateAcademicGroupEffectiveTo :exec
+-- name: CloseAcademicGroup :exec
 UPDATE academic_groups
-SET effective_to = $2,
+SET effective_to = COALESCE(sqlc.narg(effective_to)::date, effective_to),
+    closed_at = CASE
+        WHEN sqlc.arg(set_closed_at)::boolean THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
     updated_at = now()
 WHERE id = $1;
+
+-- name: UpdateAcademicGroup :one
+UPDATE academic_groups ag
+SET effective_from = sqlc.arg(effective_from)::date,
+    effective_to = sqlc.narg(effective_to)::date,
+    closed_at = CASE
+        WHEN sqlc.arg(clear_closed_at)::boolean THEN NULL
+        WHEN sqlc.arg(set_closed_at)::boolean THEN COALESCE(ag.closed_at, now())
+        ELSE ag.closed_at
+    END,
+    updated_at = now()
+WHERE ag.id = sqlc.arg(id)::uuid
+RETURNING
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
+    CASE
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    ag.created_at,
+    ag.updated_at;
 
 -- name: HasActiveAcademicInstructorAllocation :one
 SELECT EXISTS (
@@ -429,10 +576,30 @@ SELECT
     COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
     agm.started_at,
     agm.ended_at,
-    (agm.ended_at IS NULL)::boolean AS is_active
+    (agm.ended_at IS NULL)::boolean AS is_active,
+    COALESCE(
+        CASE
+            WHEN intake_lvl.key IS NULL THEN NULL
+            WHEN NULLIF(btrim(origin.origin_intake), '') IS NULL THEN NULL
+            WHEN lower(btrim(origin.origin_intake)) = COALESCE(lower(btrim(cur_ag.tiers ->> intake_lvl.key)), '') THEN NULL
+            ELSE btrim(origin.origin_intake)
+        END,
+        ''
+    )::text AS origin_intake
 FROM academic_group_memberships agm
+JOIN academic_groups cur_ag ON cur_ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_hierarchy_levels intake_lvl ON intake_lvl.tier_role = 'INTAKE'
+LEFT JOIN LATERAL (
+    SELECT first_ag.tiers ->> intake_lvl.key AS origin_intake
+    FROM academic_group_memberships first_agm
+    JOIN academic_groups first_ag ON first_ag.id = first_agm.academic_group_id
+    WHERE first_agm.student_id = agm.student_id
+      AND intake_lvl.key IS NOT NULL
+    ORDER BY first_agm.started_at ASC, first_agm.created_at ASC, first_agm.id ASC
+    LIMIT 1
+) origin ON true
 WHERE agm.academic_group_id = $1
 ORDER BY (agm.ended_at IS NULL) DESC, agm.started_at DESC, lower(p.name) ASC;
 
@@ -472,9 +639,11 @@ RETURNING
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -488,9 +657,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -506,9 +677,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -524,9 +697,11 @@ SELECT
     sg.description,
     sg.effective_from,
     sg.effective_to,
+    sg.closed_at,
     CASE
-        WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < sg.effective_from THEN 'NOT_STARTED'
+        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > sg.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     sg.created_at,
@@ -537,8 +712,9 @@ WHERE (
       OR sqlc.narg(lifecycle)::text = 'ALL'
       OR (
           CASE
-              WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-              WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+              WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+              WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < sg.effective_from THEN 'NOT_STARTED'
+              WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > sg.effective_to THEN 'CLOSED'
               ELSE 'OPEN'
           END
       ) = sqlc.narg(lifecycle)::text
@@ -578,6 +754,11 @@ SET name = $2,
     description = $3,
     effective_from = $4,
     effective_to = $5,
+    closed_at = CASE
+        WHEN sqlc.arg(clear_closed_at)::boolean THEN NULL
+        WHEN sqlc.arg(set_closed_at)::boolean THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
     updated_at = now()
 WHERE id = $1
 RETURNING
@@ -587,29 +768,11 @@ RETURNING
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
-    created_at,
-    updated_at;
-
--- name: CloseSpecialGroup :one
-UPDATE special_groups
-SET effective_to = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING
-    id,
-    anchor_id,
-    name,
-    description,
-    effective_from,
-    effective_to,
-    CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -816,21 +979,32 @@ SELECT
     ag.tiers,
     ag.canonical_key,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
-    END::text AS lifecycle_state
+    END::text AS lifecycle_state,
+    m.started_at AS membership_started_at,
+    m.ended_at AS membership_ended_at,
+    COALESCE(m.is_active, false)::boolean AS membership_is_active
 FROM academic_groups ag
-WHERE EXISTS (
-    SELECT 1
+LEFT JOIN LATERAL (
+    SELECT
+        agm.started_at,
+        agm.ended_at,
+        (agm.ended_at IS NULL)::boolean AS is_active
     FROM academic_group_memberships agm
     WHERE agm.academic_group_id = ag.id
-      AND agm.student_id = $1
-) OR EXISTS (
+      AND agm.student_id = sqlc.arg(person_id)::uuid
+    ORDER BY (agm.ended_at IS NULL) DESC, agm.started_at DESC, agm.created_at DESC, agm.id DESC
+    LIMIT 1
+) m ON true
+WHERE m.started_at IS NOT NULL
+   OR EXISTS (
     SELECT 1
     FROM academic_group_instructor_allocations agia
     WHERE agia.academic_group_id = ag.id
-      AND agia.instructor_id = $1
+      AND agia.instructor_id = sqlc.arg(person_id)::uuid
       AND agia.revoked_at IS NULL
 )
 ORDER BY ag.search_text ASC, ag.created_at ASC;
@@ -841,24 +1015,26 @@ SELECT
     sg.anchor_id,
     sg.name,
     CASE
-        WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < sg.effective_from THEN 'NOT_STARTED'
+        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > sg.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM special_groups sg
-WHERE sg.effective_from <= CURRENT_DATE
-  AND (sg.effective_to IS NULL OR CURRENT_DATE <= sg.effective_to)
+WHERE sg.closed_at IS NULL
+  AND sg.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+  AND (sg.effective_to IS NULL OR (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date <= sg.effective_to)
   AND (
     EXISTS (
         SELECT 1
         FROM special_group_memberships sgm
         WHERE sgm.special_group_id = sg.id
-          AND sgm.person_id = $1
+          AND sgm.person_id = sqlc.arg(person_id)::uuid
     ) OR EXISTS (
         SELECT 1
         FROM special_group_instructor_allocations sgia
         WHERE sgia.special_group_id = sg.id
-          AND sgia.instructor_id = $1
+          AND sgia.instructor_id = sqlc.arg(person_id)::uuid
           AND sgia.revoked_at IS NULL
     )
 )
@@ -866,22 +1042,30 @@ ORDER BY lower(sg.name) ASC;
 
 -- name: GetAcademicGroupsByCanonicalKeys :many
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE canonical_key = ANY(sqlc.arg(canonical_keys)::text[]);
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.canonical_key = ANY(sqlc.arg(canonical_keys)::text[]);
 
 -- name: ListActiveMembershipsByGroupIDs :many
 SELECT
@@ -914,7 +1098,17 @@ JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS b(id, ord) USING (
 
 -- name: CloseAcademicGroupsEffectiveToBatch :execrows
 UPDATE academic_groups
-SET effective_to = sqlc.arg(effective_to)::date,
+SET effective_to = CASE
+        WHEN closed_at IS NOT NULL
+          OR (effective_to IS NOT NULL AND effective_to < (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
+        THEN effective_to
+        ELSE sqlc.arg(effective_to)::date
+    END,
+    closed_at = CASE
+        WHEN sqlc.arg(effective_to)::date <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+        THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
     updated_at = now()
 WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -945,3 +1139,147 @@ LEFT JOIN student_affiliations sa ON sa.person_id = p.id
 WHERE agm.academic_group_id = ANY(sqlc.arg(group_ids)::uuid[])
   AND agm.ended_at IS NULL
 ORDER BY ag.search_text ASC, lower(p.name) ASC;
+
+-- name: GetWorkspaceSummary :one
+SELECT
+    EXISTS (SELECT 1 FROM academic_hierarchy_levels)::boolean AS hierarchy_configured,
+    (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date AS business_today,
+    (
+        SELECT count(*)::int
+        FROM academic_groups ag
+        WHERE sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+           OR (
+               sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+               AND EXISTS (
+                   SELECT 1 FROM academic_group_instructor_allocations agia
+                   WHERE agia.academic_group_id = ag.id
+                     AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                     AND agia.revoked_at IS NULL
+               )
+           )
+           OR (
+               sqlc.arg(viewer_role)::text = 'STUDENT'
+               AND EXISTS (
+                   SELECT 1 FROM academic_group_memberships agm
+                   WHERE agm.academic_group_id = ag.id
+                     AND agm.student_id = sqlc.arg(viewer_id)::uuid
+               )
+           )
+    ) AS academic_group_count,
+    (
+        SELECT count(*)::int
+        FROM special_groups sg
+        WHERE sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+           OR (
+               sqlc.arg(viewer_role)::text IN ('FACULTY', 'GUEST_INSTRUCTOR')
+               AND EXISTS (
+                   SELECT 1 FROM special_group_instructor_allocations sgia
+                   WHERE sgia.special_group_id = sg.id
+                     AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                     AND sgia.revoked_at IS NULL
+               )
+           )
+           OR (
+               sqlc.arg(viewer_role)::text = 'STUDENT'
+               AND EXISTS (
+                   SELECT 1 FROM special_group_memberships sgm
+                   WHERE sgm.special_group_id = sg.id
+                     AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+               )
+           )
+    ) AS special_group_count,
+    (
+        SELECT count(*)::int
+        FROM teaching_sessions ts
+        WHERE sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+           OR (
+               sqlc.arg(viewer_role)::text = 'FACULTY'
+               AND (
+                   ts.instructor_id = sqlc.arg(viewer_id)::uuid
+                   OR ts.group_type = 'ACADEMIC'
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_instructor_allocations sgia
+                             ON sgia.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                             AND sgia.revoked_at IS NULL
+                       )
+                   )
+               )
+           )
+           OR (
+               sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+               AND (
+                   (
+                       ts.group_type = 'ACADEMIC'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN academic_group_instructor_allocations agia
+                             ON agia.academic_group_id = sg.academic_group_id
+                           WHERE sg.session_id = ts.id
+                             AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                             AND agia.revoked_at IS NULL
+                       )
+                   )
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_instructor_allocations sgia
+                             ON sgia.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                             AND sgia.revoked_at IS NULL
+                       )
+                   )
+               )
+           )
+           OR (
+               sqlc.arg(viewer_role)::text = 'STUDENT'
+               AND (
+                   (
+                       ts.group_type = 'ACADEMIC'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN academic_group_memberships agm
+                             ON agm.academic_group_id = sg.academic_group_id
+                           WHERE sg.session_id = ts.id
+                             AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                             AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                       )
+                   )
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_memberships sgm
+                             ON sgm.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                       )
+                   )
+               )
+           )
+    ) AS session_count,
+    (
+        CASE
+            WHEN sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+            THEN (SELECT count(*)::int FROM subjects)
+            ELSE -1
+        END
+    )::int AS subject_count,
+    (
+        CASE
+            WHEN sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+            THEN (SELECT count(*)::int FROM persons)
+            ELSE -1
+        END
+    )::int AS person_count;

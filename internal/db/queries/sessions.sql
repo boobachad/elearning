@@ -3,9 +3,11 @@ SELECT
     id,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM special_groups

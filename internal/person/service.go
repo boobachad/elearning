@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
@@ -22,13 +23,18 @@ import (
 type Service struct {
 	pool    *pgxpool.Pool
 	queries *db.Queries
+	loc     *time.Location
 }
 
-// NewService constructs a concrete person Service backed by PostgreSQL.
-func NewService(pool *pgxpool.Pool) *Service {
+// NewService constructs a concrete person Service backed by PostgreSQL and an explicit institution location.
+func NewService(pool *pgxpool.Pool, loc *time.Location) *Service {
+	if loc == nil {
+		panic("person.NewService: institution location is required")
+	}
 	return &Service{
 		pool:    pool,
 		queries: db.New(pool),
+		loc:     loc,
 	}
 }
 
@@ -524,7 +530,10 @@ func (s *Service) loadPersonSummary(ctx context.Context, q *db.Queries, personID
 }
 
 func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]AcademicGroupSummary, []SpecialGroupSummary, error) {
-	agRows, err := s.queries.ListPersonDashboardAcademicGroups(ctx, pgUUID(personID))
+	agRows, err := s.queries.ListPersonDashboardAcademicGroups(ctx, db.ListPersonDashboardAcademicGroupsParams{
+		InstitutionTz: s.loc.String(),
+		PersonID:      pgUUID(personID),
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list person academic groups: %w", err)
 	}
@@ -562,15 +571,34 @@ func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]A
 		if label == "" {
 			label = row.CanonicalKey
 		}
+		var membershipStartedAt *time.Time
+		var membershipEndedAt *time.Time
+		var membershipIsActive *bool
+		if row.MembershipStartedAt.Valid {
+			t := row.MembershipStartedAt.Time.UTC()
+			membershipStartedAt = &t
+			if row.MembershipEndedAt.Valid {
+				e := row.MembershipEndedAt.Time.UTC()
+				membershipEndedAt = &e
+			}
+			active := row.MembershipIsActive
+			membershipIsActive = &active
+		}
 		academicGroups = append(academicGroups, AcademicGroupSummary{
-			ID:             id,
-			AnchorID:       row.AnchorID,
-			Label:          label,
-			LifecycleState: row.LifecycleState,
+			ID:                  id,
+			AnchorID:            row.AnchorID,
+			Label:               label,
+			LifecycleState:      row.LifecycleState,
+			MembershipStartedAt: membershipStartedAt,
+			MembershipEndedAt:   membershipEndedAt,
+			MembershipIsActive:  membershipIsActive,
 		})
 	}
 
-	sgRows, err := s.queries.ListPersonDashboardSpecialGroups(ctx, pgUUID(personID))
+	sgRows, err := s.queries.ListPersonDashboardSpecialGroups(ctx, db.ListPersonDashboardSpecialGroupsParams{
+		InstitutionTz: s.loc.String(),
+		PersonID:      pgUUID(personID),
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list person special groups: %w", err)
 	}

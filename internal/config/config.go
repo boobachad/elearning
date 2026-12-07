@@ -8,17 +8,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/joho/godotenv"
 )
 
 const (
-	defaultPort            = 8080
-	defaultS3Region        = "us-east-1"
-	defaultSessionIdleTTL  = 14 * 24 * time.Hour
-	defaultSessionMaxTTL   = 30 * 24 * time.Hour
-	defaultLogLevel        = slog.LevelInfo
-	dotEnvFile             = ".env"
+	defaultPort                = 8080
+	defaultS3Region            = "us-east-1"
+	defaultSessionIdleTTL      = 14 * 24 * time.Hour
+	defaultSessionMaxTTL       = 30 * 24 * time.Hour
+	defaultLogLevel            = slog.LevelInfo
+	defaultInstitutionTimezone = "UTC"
+	dotEnvFile                 = ".env"
 )
 
 // Config holds validated runtime configuration loaded from process environment and optional .env.
@@ -36,6 +38,8 @@ type Config struct {
 	SessionIdleTTL      time.Duration
 	SessionMaxTTL       time.Duration
 	LogLevel            slog.Level
+	InstitutionTimezone string
+	InstitutionLocation *time.Location
 }
 
 // LogValue redacts credentials and connection strings when Config is logged with slog.
@@ -52,6 +56,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Duration("session_idle_ttl", c.SessionIdleTTL),
 		slog.Duration("session_max_ttl", c.SessionMaxTTL),
 		slog.String("log_level", c.LogLevel.String()),
+		slog.String("institution_timezone", c.InstitutionTimezone),
 	)
 }
 
@@ -129,6 +134,13 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	tz, loc, err := parseInstitutionTimezone(lookup("INSTITUTION_TIMEZONE"))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.InstitutionTimezone = tz
+	cfg.InstitutionLocation = loc
+
 	return cfg, nil
 }
 
@@ -200,4 +212,19 @@ func parseLogLevel(raw string) (slog.Level, error) {
 	default:
 		return defaultLogLevel, fmt.Errorf("invalid LOG_LEVEL %q: must be debug, info, warn, or error", raw)
 	}
+}
+
+func parseInstitutionTimezone(raw string) (string, *time.Location, error) {
+	tz := raw
+	if tz == "" {
+		tz = defaultInstitutionTimezone
+	}
+	if strings.EqualFold(tz, "Local") {
+		return "", nil, fmt.Errorf("invalid INSTITUTION_TIMEZONE %q: Local is not permitted; specify an explicit IANA timezone", raw)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid INSTITUTION_TIMEZONE %q: %w", tz, err)
+	}
+	return tz, loc, nil
 }

@@ -412,34 +412,38 @@ func (e StatusResponseStatus) Valid() bool {
 
 // AcademicGroup defines model for AcademicGroup.
 type AcademicGroup struct {
-	AnchorId       string              `json:"anchor_id"`
-	CanonicalKey   string              `json:"canonical_key"`
-	CreatedAt      time.Time           `json:"created_at"`
-	EffectiveFrom  openapi_types.Date  `json:"effective_from"`
-	EffectiveTo    *openapi_types.Date `json:"effective_to"`
-	Id             openapi_types.UUID  `json:"id"`
-	Label          string              `json:"label"`
-	LifecycleState GroupLifecycleState `json:"lifecycle_state"`
-	Slug           string              `json:"slug"`
-	Tiers          TierValueMap        `json:"tiers"`
-	UpdatedAt      time.Time           `json:"updated_at"`
+	ActiveStudentCount int                 `json:"active_student_count"`
+	AnchorId           string              `json:"anchor_id"`
+	CanonicalKey       string              `json:"canonical_key"`
+	ClosedAt           *time.Time          `json:"closed_at"`
+	CreatedAt          time.Time           `json:"created_at"`
+	EffectiveFrom      openapi_types.Date  `json:"effective_from"`
+	EffectiveTo        *openapi_types.Date `json:"effective_to"`
+	Id                 openapi_types.UUID  `json:"id"`
+	Label              string              `json:"label"`
+	LifecycleState     GroupLifecycleState `json:"lifecycle_state"`
+	Slug               string              `json:"slug"`
+	Tiers              TierValueMap        `json:"tiers"`
+	UpdatedAt          time.Time           `json:"updated_at"`
 }
 
 // AcademicGroupDetail defines model for AcademicGroupDetail.
 type AcademicGroupDetail struct {
-	AnchorId       string                `json:"anchor_id"`
-	CanonicalKey   string                `json:"canonical_key"`
-	CreatedAt      time.Time             `json:"created_at"`
-	EffectiveFrom  openapi_types.Date    `json:"effective_from"`
-	EffectiveTo    *openapi_types.Date   `json:"effective_to"`
-	Id             openapi_types.UUID    `json:"id"`
-	Instructors    []AllocatedInstructor `json:"instructors"`
-	Label          string                `json:"label"`
-	LifecycleState GroupLifecycleState   `json:"lifecycle_state"`
-	Slug           string                `json:"slug"`
-	Subjects       []GroupSubjectSummary `json:"subjects"`
-	Tiers          TierValueMap          `json:"tiers"`
-	UpdatedAt      time.Time             `json:"updated_at"`
+	ActiveStudentCount int                   `json:"active_student_count"`
+	AnchorId           string                `json:"anchor_id"`
+	CanonicalKey       string                `json:"canonical_key"`
+	ClosedAt           *time.Time            `json:"closed_at"`
+	CreatedAt          time.Time             `json:"created_at"`
+	EffectiveFrom      openapi_types.Date    `json:"effective_from"`
+	EffectiveTo        *openapi_types.Date   `json:"effective_to"`
+	Id                 openapi_types.UUID    `json:"id"`
+	Instructors        []AllocatedInstructor `json:"instructors"`
+	Label              string                `json:"label"`
+	LifecycleState     GroupLifecycleState   `json:"lifecycle_state"`
+	Slug               string                `json:"slug"`
+	Subjects           []GroupSubjectSummary `json:"subjects"`
+	Tiers              TierValueMap          `json:"tiers"`
+	UpdatedAt          time.Time             `json:"updated_at"`
 }
 
 // AcademicGroupListResponse defines model for AcademicGroupListResponse.
@@ -456,10 +460,13 @@ type AcademicGroupRosterResponse struct {
 
 // AcademicGroupSummary defines model for AcademicGroupSummary.
 type AcademicGroupSummary struct {
-	AnchorId       string             `json:"anchor_id"`
-	Id             openapi_types.UUID `json:"id"`
-	Label          string             `json:"label"`
-	LifecycleState string             `json:"lifecycle_state"`
+	AnchorId            string             `json:"anchor_id"`
+	Id                  openapi_types.UUID `json:"id"`
+	Label               string             `json:"label"`
+	LifecycleState      string             `json:"lifecycle_state"`
+	MembershipEndedAt   *time.Time         `json:"membership_ended_at"`
+	MembershipIsActive  *bool              `json:"membership_is_active"`
+	MembershipStartedAt *time.Time         `json:"membership_started_at"`
 }
 
 // AcademicHierarchyLevel defines model for AcademicHierarchyLevel.
@@ -598,7 +605,8 @@ type BulkAssignInstructorsResponse struct {
 // BulkCloseAcademicGroupsRequest defines model for BulkCloseAcademicGroupsRequest.
 type BulkCloseAcademicGroupsRequest struct {
 	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
-	EffectiveTo      openapi_types.Date   `json:"effective_to"`
+	CloseNow         bool                 `json:"close_now"`
+	EffectiveTo      *openapi_types.Date  `json:"effective_to"`
 }
 
 // BulkCloseAcademicGroupsResponse defines model for BulkCloseAcademicGroupsResponse.
@@ -731,11 +739,6 @@ type BulkPromoteTargetStatus string
 type BulkPromoteTierValueMap struct {
 	Mapping map[string]string `json:"mapping"`
 	TierKey string            `json:"tier_key"`
-}
-
-// CloseSpecialGroupRequest defines model for CloseSpecialGroupRequest.
-type CloseSpecialGroupRequest struct {
-	EffectiveTo openapi_types.Date `json:"effective_to"`
 }
 
 // CompleteUploadRequest defines model for CompleteUploadRequest.
@@ -1143,6 +1146,7 @@ type RosterMember struct {
 	IsActive         bool                `json:"is_active"`
 	MembershipId     openapi_types.UUID  `json:"membership_id"`
 	Name             string              `json:"name"`
+	OriginIntake     *string             `json:"origin_intake"`
 	StartedAt        time.Time           `json:"started_at"`
 	StudentId        openapi_types.UUID  `json:"student_id"`
 }
@@ -1194,6 +1198,7 @@ type SessionTextBlockListResponse struct {
 // SpecialGroup defines model for SpecialGroup.
 type SpecialGroup struct {
 	AnchorId       string              `json:"anchor_id"`
+	ClosedAt       *time.Time          `json:"closed_at"`
 	CreatedAt      time.Time           `json:"created_at"`
 	Description    *string             `json:"description"`
 	EffectiveFrom  openapi_types.Date  `json:"effective_from"`
@@ -1208,6 +1213,7 @@ type SpecialGroup struct {
 // SpecialGroupDetail defines model for SpecialGroupDetail.
 type SpecialGroupDetail struct {
 	AnchorId       string                `json:"anchor_id"`
+	ClosedAt       *time.Time            `json:"closed_at"`
 	CreatedAt      time.Time             `json:"created_at"`
 	Description    *string               `json:"description"`
 	EffectiveFrom  openapi_types.Date    `json:"effective_from"`
@@ -1352,6 +1358,15 @@ type TierOptionsResponse struct {
 // TierValueMap defines model for TierValueMap.
 type TierValueMap map[string]*string
 
+// UpdateAcademicGroupRequest defines model for UpdateAcademicGroupRequest.
+type UpdateAcademicGroupRequest struct {
+	ClearClosedAt    *bool               `json:"clear_closed_at,omitempty"`
+	ClearEffectiveTo *bool               `json:"clear_effective_to,omitempty"`
+	CloseNow         *bool               `json:"close_now,omitempty"`
+	EffectiveFrom    *openapi_types.Date `json:"effective_from"`
+	EffectiveTo      *openapi_types.Date `json:"effective_to"`
+}
+
 // UpdateAcademicHierarchyRequest defines model for UpdateAcademicHierarchyRequest.
 type UpdateAcademicHierarchyRequest struct {
 	Levels []AcademicHierarchyLevelInput `json:"levels"`
@@ -1381,8 +1396,10 @@ type UpdateSessionRequest struct {
 
 // UpdateSpecialGroupRequest defines model for UpdateSpecialGroupRequest.
 type UpdateSpecialGroupRequest struct {
+	ClearClosedAt    *bool               `json:"clear_closed_at,omitempty"`
 	ClearDescription *bool               `json:"clear_description,omitempty"`
 	ClearEffectiveTo *bool               `json:"clear_effective_to,omitempty"`
+	CloseNow         *bool               `json:"close_now,omitempty"`
 	Description      *string             `json:"description"`
 	EffectiveFrom    *openapi_types.Date `json:"effective_from"`
 	EffectiveTo      *openapi_types.Date `json:"effective_to"`
@@ -1399,14 +1416,26 @@ type UpdateTextBlockRequest struct {
 	Content string `json:"content"`
 }
 
+// WorkspaceSummaryResponse defines model for WorkspaceSummaryResponse.
+type WorkspaceSummaryResponse struct {
+	AcademicGroupCount  int                `json:"academic_group_count"`
+	BusinessToday       openapi_types.Date `json:"business_today"`
+	HierarchyConfigured bool               `json:"hierarchy_configured"`
+	PersonCount         *int               `json:"person_count"`
+	SessionCount        int                `json:"session_count"`
+	SpecialGroupCount   int                `json:"special_group_count"`
+	SubjectCount        *int               `json:"subject_count"`
+}
+
 // ListAcademicGroupsParams defines parameters for ListAcademicGroups.
 type ListAcademicGroupsParams struct {
 	// Tier Tier filters in key:value format (use __none__ or (None) for omitted optional tiers)
-	Tier      *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
-	Lifecycle *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
-	Q         *string               `form:"q,omitempty" json:"q,omitempty"`
-	Limit     *int                  `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int                  `form:"offset,omitempty" json:"offset,omitempty"`
+	Tier              *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
+	Lifecycle         *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
+	HasActiveStudents *bool                 `form:"has_active_students,omitempty" json:"has_active_students,omitempty"`
+	Q                 *string               `form:"q,omitempty" json:"q,omitempty"`
+	Limit             *int                  `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset            *int                  `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetAcademicGroupTierOptionsParams defines parameters for GetAcademicGroupTierOptions.
@@ -1507,6 +1536,9 @@ type ResolveAcademicGroupsJSONRequestBody = ResolveAcademicGroupsRequest
 // ExportCombinedRostersCsvJSONRequestBody defines body for ExportCombinedRostersCsv for application/json ContentType.
 type ExportCombinedRostersCsvJSONRequestBody = RosterExportRequest
 
+// UpdateAcademicGroupJSONRequestBody defines body for UpdateAcademicGroup for application/json ContentType.
+type UpdateAcademicGroupJSONRequestBody = UpdateAcademicGroupRequest
+
 // AddAcademicGroupRosterMemberJSONRequestBody defines body for AddAcademicGroupRosterMember for application/json ContentType.
 type AddAcademicGroupRosterMemberJSONRequestBody = AddRosterMemberRequest
 
@@ -1575,9 +1607,6 @@ type CreateSpecialGroupJSONRequestBody = CreateSpecialGroupRequest
 
 // UpdateSpecialGroupJSONRequestBody defines body for UpdateSpecialGroup for application/json ContentType.
 type UpdateSpecialGroupJSONRequestBody = UpdateSpecialGroupRequest
-
-// CloseSpecialGroupJSONRequestBody defines body for CloseSpecialGroup for application/json ContentType.
-type CloseSpecialGroupJSONRequestBody = CloseSpecialGroupRequest
 
 // AddSpecialGroupInstructorsJSONRequestBody defines body for AddSpecialGroupInstructors for application/json ContentType.
 type AddSpecialGroupInstructorsJSONRequestBody = AddSpecialGroupInstructorsRequest
@@ -1650,6 +1679,9 @@ type ServerInterface interface {
 	// GetAcademicGroupBySlug Get academic group detail by canonical slug or anchor_id
 	// (GET /api/v1/academic-groups/{slug})
 	GetAcademicGroupBySlug(w http.ResponseWriter, r *http.Request, slug string)
+	// UpdateAcademicGroup Update academic group lifecycle dates or close/reopen status
+	// (PATCH /api/v1/academic-groups/{slug})
+	UpdateAcademicGroup(w http.ResponseWriter, r *http.Request, slug string)
 	// RevokeAcademicGroupInstructor Revoke an instructor allocation from an academic group
 	// (DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId})
 	RevokeAcademicGroupInstructor(w http.ResponseWriter, r *http.Request, slug string, instructorId openapi_types.UUID)
@@ -1800,9 +1832,6 @@ type ServerInterface interface {
 	// UpdateSpecialGroup Update special group metadata or lifecycle dates
 	// (PATCH /api/v1/special-groups/{slug})
 	UpdateSpecialGroup(w http.ResponseWriter, r *http.Request, slug string)
-	// CloseSpecialGroup Close a special group by setting effective_to
-	// (POST /api/v1/special-groups/{slug}/close)
-	CloseSpecialGroup(w http.ResponseWriter, r *http.Request, slug string)
 	// AddSpecialGroupInstructors Allocate active FACULTY or GUEST_INSTRUCTOR persons to a special group
 	// (POST /api/v1/special-groups/{slug}/instructors)
 	AddSpecialGroupInstructors(w http.ResponseWriter, r *http.Request, slug string)
@@ -1827,6 +1856,9 @@ type ServerInterface interface {
 	// MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
 	// (POST /api/v1/subjects/{id}/map-groups)
 	MapSubjectToGroups(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
+	// (GET /api/v1/workspace-summary)
+	GetWorkspaceSummary(w http.ResponseWriter, r *http.Request)
 	// GetHealth Process liveness summary
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -1946,6 +1978,12 @@ func (_ Unimplemented) GetAcademicGroupTierOptions(w http.ResponseWriter, r *htt
 // GetAcademicGroupBySlug Get academic group detail by canonical slug or anchor_id
 // (GET /api/v1/academic-groups/{slug})
 func (_ Unimplemented) GetAcademicGroupBySlug(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateAcademicGroup Update academic group lifecycle dates or close/reopen status
+// (PATCH /api/v1/academic-groups/{slug})
+func (_ Unimplemented) UpdateAcademicGroup(w http.ResponseWriter, r *http.Request, slug string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2249,12 +2287,6 @@ func (_ Unimplemented) UpdateSpecialGroup(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// CloseSpecialGroup Close a special group by setting effective_to
-// (POST /api/v1/special-groups/{slug}/close)
-func (_ Unimplemented) CloseSpecialGroup(w http.ResponseWriter, r *http.Request, slug string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // AddSpecialGroupInstructors Allocate active FACULTY or GUEST_INSTRUCTOR persons to a special group
 // (POST /api/v1/special-groups/{slug}/instructors)
 func (_ Unimplemented) AddSpecialGroupInstructors(w http.ResponseWriter, r *http.Request, slug string) {
@@ -2300,6 +2332,12 @@ func (_ Unimplemented) UpdateSubject(w http.ResponseWriter, r *http.Request, id 
 // MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
 // (POST /api/v1/subjects/{id}/map-groups)
 func (_ Unimplemented) MapSubjectToGroups(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
+// (GET /api/v1/workspace-summary)
+func (_ Unimplemented) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2361,6 +2399,19 @@ func (siw *ServerInterfaceWrapper) ListAcademicGroups(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lifecycle"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lifecycle", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "has_active_students" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "has_active_students", r.URL.Query(), &params.HasActiveStudents, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "has_active_students"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "has_active_students", Err: err})
 		}
 		return
 	}
@@ -2688,6 +2739,32 @@ func (siw *ServerInterfaceWrapper) GetAcademicGroupBySlug(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAcademicGroupBySlug(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAcademicGroup operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAcademicGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAcademicGroup(w, r, slug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4070,32 +4147,6 @@ func (siw *ServerInterfaceWrapper) UpdateSpecialGroup(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// CloseSpecialGroup operation middleware
-func (siw *ServerInterfaceWrapper) CloseSpecialGroup(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "slug" -------------
-	var slug string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CloseSpecialGroup(w, r, slug)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // AddSpecialGroupInstructors operation middleware
 func (siw *ServerInterfaceWrapper) AddSpecialGroupInstructors(w http.ResponseWriter, r *http.Request) {
 
@@ -4343,6 +4394,20 @@ func (siw *ServerInterfaceWrapper) MapSubjectToGroups(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetWorkspaceSummary operation middleware
+func (siw *ServerInterfaceWrapper) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWorkspaceSummary(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -4512,6 +4577,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/health", wrapper.GetAPIHealth)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/workspace-summary", wrapper.GetWorkspaceSummary)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/auth/config", wrapper.GetAuthConfig)
 	})
 	r.Group(func(r chi.Router) {
@@ -4614,6 +4682,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}", wrapper.GetAcademicGroupBySlug)
 	})
 	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/academic-groups/{slug}", wrapper.UpdateAcademicGroup)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}/roster.csv", wrapper.ExportAcademicGroupRosterCsv)
 	})
 	r.Group(func(r chi.Router) {
@@ -4636,9 +4707,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/special-groups/{slug}", wrapper.UpdateSpecialGroup)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/special-groups/{slug}/close", wrapper.CloseSpecialGroup)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/special-groups/{slug}/members", wrapper.AddSpecialGroupMembers)
@@ -6114,6 +6182,85 @@ func (response GetAcademicGroupBySlug403JSONResponse) VisitGetAcademicGroupBySlu
 type GetAcademicGroupBySlug404JSONResponse ErrorResponse
 
 func (response GetAcademicGroupBySlug404JSONResponse) VisitGetAcademicGroupBySlugResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupRequestObject struct {
+	Slug string `json:"slug"`
+	Body *UpdateAcademicGroupJSONRequestBody
+}
+
+type UpdateAcademicGroupResponseObject interface {
+	VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error
+}
+
+type UpdateAcademicGroup200JSONResponse AcademicGroup
+
+func (response UpdateAcademicGroup200JSONResponse) VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroup400JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroup400JSONResponse) VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroup401JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroup401JSONResponse) VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroup403JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroup403JSONResponse) VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroup404JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroup404JSONResponse) VisitUpdateAcademicGroupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -9714,85 +9861,6 @@ func (response UpdateSpecialGroup409JSONResponse) VisitUpdateSpecialGroupRespons
 	return err
 }
 
-type CloseSpecialGroupRequestObject struct {
-	Slug string `json:"slug"`
-	Body *CloseSpecialGroupJSONRequestBody
-}
-
-type CloseSpecialGroupResponseObject interface {
-	VisitCloseSpecialGroupResponse(w http.ResponseWriter) error
-}
-
-type CloseSpecialGroup200JSONResponse SpecialGroup
-
-func (response CloseSpecialGroup200JSONResponse) VisitCloseSpecialGroupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CloseSpecialGroup400JSONResponse ErrorResponse
-
-func (response CloseSpecialGroup400JSONResponse) VisitCloseSpecialGroupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CloseSpecialGroup401JSONResponse ErrorResponse
-
-func (response CloseSpecialGroup401JSONResponse) VisitCloseSpecialGroupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CloseSpecialGroup403JSONResponse ErrorResponse
-
-func (response CloseSpecialGroup403JSONResponse) VisitCloseSpecialGroupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CloseSpecialGroup404JSONResponse ErrorResponse
-
-func (response CloseSpecialGroup404JSONResponse) VisitCloseSpecialGroupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type AddSpecialGroupInstructorsRequestObject struct {
 	Slug string `json:"slug"`
 	Body *AddSpecialGroupInstructorsJSONRequestBody
@@ -10395,6 +10463,41 @@ func (response MapSubjectToGroups404JSONResponse) VisitMapSubjectToGroupsRespons
 	return err
 }
 
+type GetWorkspaceSummaryRequestObject struct {
+}
+
+type GetWorkspaceSummaryResponseObject interface {
+	VisitGetWorkspaceSummaryResponse(w http.ResponseWriter) error
+}
+
+type GetWorkspaceSummary200JSONResponse WorkspaceSummaryResponse
+
+func (response GetWorkspaceSummary200JSONResponse) VisitGetWorkspaceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWorkspaceSummary401JSONResponse ErrorResponse
+
+func (response GetWorkspaceSummary401JSONResponse) VisitGetWorkspaceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetHealthRequestObject struct {
 }
 
@@ -10528,6 +10631,9 @@ type StrictServerInterface interface {
 	// GetAcademicGroupBySlug Get academic group detail by canonical slug or anchor_id
 	// (GET /api/v1/academic-groups/{slug})
 	GetAcademicGroupBySlug(ctx context.Context, request GetAcademicGroupBySlugRequestObject) (GetAcademicGroupBySlugResponseObject, error)
+	// UpdateAcademicGroup Update academic group lifecycle dates or close/reopen status
+	// (PATCH /api/v1/academic-groups/{slug})
+	UpdateAcademicGroup(ctx context.Context, request UpdateAcademicGroupRequestObject) (UpdateAcademicGroupResponseObject, error)
 	// RevokeAcademicGroupInstructor Revoke an instructor allocation from an academic group
 	// (DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId})
 	RevokeAcademicGroupInstructor(ctx context.Context, request RevokeAcademicGroupInstructorRequestObject) (RevokeAcademicGroupInstructorResponseObject, error)
@@ -10678,9 +10784,6 @@ type StrictServerInterface interface {
 	// UpdateSpecialGroup Update special group metadata or lifecycle dates
 	// (PATCH /api/v1/special-groups/{slug})
 	UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGroupRequestObject) (UpdateSpecialGroupResponseObject, error)
-	// CloseSpecialGroup Close a special group by setting effective_to
-	// (POST /api/v1/special-groups/{slug}/close)
-	CloseSpecialGroup(ctx context.Context, request CloseSpecialGroupRequestObject) (CloseSpecialGroupResponseObject, error)
 	// AddSpecialGroupInstructors Allocate active FACULTY or GUEST_INSTRUCTOR persons to a special group
 	// (POST /api/v1/special-groups/{slug}/instructors)
 	AddSpecialGroupInstructors(ctx context.Context, request AddSpecialGroupInstructorsRequestObject) (AddSpecialGroupInstructorsResponseObject, error)
@@ -10705,6 +10808,9 @@ type StrictServerInterface interface {
 	// MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
 	// (POST /api/v1/subjects/{id}/map-groups)
 	MapSubjectToGroups(ctx context.Context, request MapSubjectToGroupsRequestObject) (MapSubjectToGroupsResponseObject, error)
+	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
+	// (GET /api/v1/workspace-summary)
+	GetWorkspaceSummary(ctx context.Context, request GetWorkspaceSummaryRequestObject) (GetWorkspaceSummaryResponseObject, error)
 	// GetHealth Process liveness summary
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -11294,6 +11400,39 @@ func (sh *strictHandler) GetAcademicGroupBySlug(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAcademicGroupBySlugResponseObject); ok {
 		if err := validResponse.VisitGetAcademicGroupBySlugResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAcademicGroup operation middleware
+func (sh *strictHandler) UpdateAcademicGroup(w http.ResponseWriter, r *http.Request, slug string) {
+	var request UpdateAcademicGroupRequestObject
+
+	request.Slug = slug
+
+	var body UpdateAcademicGroupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateAcademicGroup(ctx, request.(UpdateAcademicGroupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAcademicGroup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAcademicGroupResponseObject); ok {
+		if err := validResponse.VisitUpdateAcademicGroupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -12734,39 +12873,6 @@ func (sh *strictHandler) UpdateSpecialGroup(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// CloseSpecialGroup operation middleware
-func (sh *strictHandler) CloseSpecialGroup(w http.ResponseWriter, r *http.Request, slug string) {
-	var request CloseSpecialGroupRequestObject
-
-	request.Slug = slug
-
-	var body CloseSpecialGroupJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.CloseSpecialGroup(ctx, request.(CloseSpecialGroupRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "CloseSpecialGroup")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(CloseSpecialGroupResponseObject); ok {
-		if err := validResponse.VisitCloseSpecialGroupResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // AddSpecialGroupInstructors operation middleware
 func (sh *strictHandler) AddSpecialGroupInstructors(w http.ResponseWriter, r *http.Request, slug string) {
 	var request AddSpecialGroupInstructorsRequestObject
@@ -13003,6 +13109,30 @@ func (sh *strictHandler) MapSubjectToGroups(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MapSubjectToGroupsResponseObject); ok {
 		if err := validResponse.VisitMapSubjectToGroupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetWorkspaceSummary operation middleware
+func (sh *strictHandler) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
+	var request GetWorkspaceSummaryRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetWorkspaceSummary(ctx, request.(GetWorkspaceSummaryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetWorkspaceSummary")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetWorkspaceSummaryResponseObject); ok {
+		if err := validResponse.VisitGetWorkspaceSummaryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

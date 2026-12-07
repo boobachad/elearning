@@ -53,12 +53,13 @@ func newAcademicTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	}
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:            pool,
-		WebFS:           web.DistFS,
-		Logger:          logger,
-		AuthService:     authSvc,
-		PersonService:   person.NewService(pool),
-		AcademicService: academic.NewService(pool),
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              logger,
+		InstitutionLocation: time.UTC,
+		AuthService:         authSvc,
+		PersonService:       person.NewService(pool, time.UTC),
+		AcademicService:     academic.NewService(pool, time.UTC),
 	})
 
 	srv := httptest.NewServer(router)
@@ -92,7 +93,7 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 
 	mgmt, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
@@ -404,6 +405,7 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	// Bulk close g1 -> updated_count == 1, and revoke guest instructor -> 403 on g1 detail.
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-close", map[string]any{
 		"academic_group_ids": []string{uuid.UUID(g1.Id).String()},
+		"close_now":          false,
 		"effective_to":       today,
 	}, &mgmtCookies)
 	if res.status != http.StatusOK {
@@ -432,7 +434,7 @@ func TestAcademicGroupsBatchCreateAndSearchHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
 	}); err != nil {
@@ -559,7 +561,7 @@ func TestAcademicGroupsResolvePaginationTierCountsAndSubjectsAPI(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
 	}); err != nil {
@@ -723,8 +725,8 @@ func TestBulkPromoteConcludeMapAndRosterExportAPI(t *testing.T) {
 	}
 	adminCookies := signInRole(t, srv.URL, "admin-tok")
 
-	pSvc := person.NewService(pool)
-	aSvc := academic.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
+	aSvc := academic.NewService(pool, time.UTC)
 
 	// Configure hierarchy with INTAKE + TERM.
 	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
@@ -911,5 +913,169 @@ func TestBulkPromoteConcludeMapAndRosterExportAPI(t *testing.T) {
 	execConc := decodeJSON[api.BulkConcludeResponse](t, res.body)
 	if execConc.ConcludedCount != 1 || execConc.ClosedSourceCount != 1 {
 		t.Fatalf("unexpected bulk-conclude result: %+v", execConc)
+	}
+}
+
+func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool, time.UTC)
+	empFac := "FAC-WS-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Faculty WS", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	}); err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	enrStu := "ENR-WS-1"
+	stu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student WS", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	adminCookies := signInRole(t, srv.URL, "admin-tok")
+	facCookies := signInRole(t, srv.URL, "faculty-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	// Day-0 workspace summary before hierarchy configured.
+	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("workspace-summary admin: %d (%s)", res.status, res.body)
+	}
+	adminSum := decodeJSON[api.WorkspaceSummaryResponse](t, res.body)
+	if adminSum.HierarchyConfigured || adminSum.SubjectCount == nil || adminSum.PersonCount == nil || *adminSum.PersonCount < 3 {
+		t.Fatalf("unexpected admin workspace summary: %+v", adminSum)
+	}
+
+	// Non-management role gets explicit JSON subject_count: null and person_count: null.
+	for _, cookies := range []authCookies{facCookies, stuCookies} {
+		wsRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, &cookies)
+		if wsRes.status != http.StatusOK {
+			t.Fatalf("workspace-summary non-mgmt: %d (%s)", wsRes.status, wsRes.body)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(wsRes.body, &raw); err != nil {
+			t.Fatalf("decode raw workspace summary: %v", err)
+		}
+		subjVal, hasSubj := raw["subject_count"]
+		persVal, hasPers := raw["person_count"]
+		if !hasSubj || subjVal != nil || !hasPers || persVal != nil {
+			t.Fatalf("expected explicit null subject_count/person_count in JSON, got %s", wsRes.body)
+		}
+	}
+
+	// Configure hierarchy, create group & special group, place student.
+	res = doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true, "tier_role": "STRUCTURAL"},
+			{"position": 2, "key": "batch", "label": "Batch", "is_required": true, "tier_role": "INTAKE"},
+			{"position": 3, "key": "semester", "label": "Semester", "is_required": true, "tier_role": "TERM"},
+		},
+	}, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("put hierarchy: %d (%s)", res.status, res.body)
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups", map[string]any{
+		"tiers":          map[string]string{"college": "LIT", "batch": "2026", "semester": "S1"},
+		"effective_from": today,
+	}, &adminCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create academic group: %d (%s)", res.status, res.body)
+	}
+	ag := decodeJSON[api.AcademicGroup](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/placements", map[string]any{
+		"student_id":        stu.ID.String(),
+		"academic_group_id": uuid.UUID(ag.Id).String(),
+	}, &adminCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("place student: %d (%s)", res.status, res.body)
+	}
+
+	// FACULTY cannot PATCH /academic-groups/{slug}.
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/academic-groups/"+ag.Slug, map[string]any{
+		"close_now": true,
+	}, &facCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for FACULTY PATCH academic group, got %d (%s)", res.status, res.body)
+	}
+
+	// ADMIN closes via PATCH /academic-groups/{slug}, verifies active_student_count=1 and has_active_students=true, then reopens.
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/academic-groups/"+ag.Slug, map[string]any{
+		"close_now": true,
+	}, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PATCH academic group close_now: %d (%s)", res.status, res.body)
+	}
+	closedAG := decodeJSON[api.AcademicGroup](t, res.body)
+	if closedAG.LifecycleState != api.GroupLifecycleStateCLOSED || closedAG.ClosedAt == nil || closedAG.EffectiveTo != nil || closedAG.ActiveStudentCount != 1 {
+		t.Fatalf("unexpected closed academic group: %+v", closedAG)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups?lifecycle=CLOSED&has_active_students=true", nil, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("list closed with active students: %d (%s)", res.status, res.body)
+	}
+	listResp := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if listResp.TotalCount != 1 || len(listResp.Items) != 1 || listResp.Items[0].ActiveStudentCount != 1 {
+		t.Fatalf("unexpected has_active_students=true response: %+v", listResp)
+	}
+
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/academic-groups/"+ag.Slug, map[string]any{
+		"clear_closed_at": true,
+	}, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PATCH academic group reopen: %d (%s)", res.status, res.body)
+	}
+	reopenedAG := decodeJSON[api.AcademicGroup](t, res.body)
+	if reopenedAG.LifecycleState != api.GroupLifecycleStateOPEN || reopenedAG.ClosedAt != nil {
+		t.Fatalf("unexpected reopened academic group: %+v", reopenedAG)
+	}
+
+	// Special group close_now + clear_closed_at via PATCH, and legacy POST .../close is gone.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups", map[string]any{
+		"name":           "Patch Close Guild",
+		"effective_from": today,
+	}, &adminCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create sg: %d (%s)", res.status, res.body)
+	}
+	sg := decodeJSON[api.SpecialGroup](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/"+sg.Slug+"/close", map[string]any{
+		"effective_to": today,
+	}, &adminCookies)
+	if res.status != http.StatusNotFound && res.status != http.StatusMethodNotAllowed {
+		t.Fatalf("expected legacy POST /special-groups/{slug}/close removed (404/405), got %d", res.status)
+	}
+
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/special-groups/"+sg.Slug, map[string]any{
+		"close_now": true,
+	}, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PATCH special group close_now: %d (%s)", res.status, res.body)
+	}
+	closedSG := decodeJSON[api.SpecialGroup](t, res.body)
+	if closedSG.LifecycleState != api.GroupLifecycleStateCLOSED || closedSG.ClosedAt == nil {
+		t.Fatalf("unexpected closed special group: %+v", closedSG)
+	}
+
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/special-groups/"+sg.Slug, map[string]any{
+		"clear_closed_at": true,
+	}, &adminCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PATCH special group reopen: %d (%s)", res.status, res.body)
+	}
+	reopenedSG := decodeJSON[api.SpecialGroup](t, res.body)
+	if reopenedSG.LifecycleState != api.GroupLifecycleStateOPEN || reopenedSG.ClosedAt != nil {
+		t.Fatalf("unexpected reopened special group: %+v", reopenedSG)
 	}
 }

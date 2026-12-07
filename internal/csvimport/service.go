@@ -26,14 +26,19 @@ type Service struct {
 	pool     *pgxpool.Pool
 	queries  *db.Queries
 	academic *academic.Service
+	loc      *time.Location
 }
 
-// NewService constructs a concrete CSV import Service.
-func NewService(pool *pgxpool.Pool, academicSvc *academic.Service) *Service {
+// NewService constructs a concrete CSV import Service with an explicit institution location.
+func NewService(pool *pgxpool.Pool, academicSvc *academic.Service, loc *time.Location) *Service {
+	if loc == nil {
+		panic("csvimport.NewService: institution location is required")
+	}
 	return &Service{
 		pool:     pool,
 		queries:  db.New(pool),
 		academic: academicSvc,
+		loc:      loc,
 	}
 }
 
@@ -375,7 +380,10 @@ func (s *Service) runStages1To3(
 	if op == OpSubjectContextAssignment {
 		targetGroupIDs = deduplicateUUIDs(academicGroupIDs)
 		if len(targetGroupIDs) > 0 {
-			existingGroups, grpErr := s.queries.GetAcademicGroupsByIDs(ctx, pgUUIDSlice(targetGroupIDs))
+			existingGroups, grpErr := s.queries.GetAcademicGroupsByIDs(ctx, db.GetAcademicGroupsByIDsParams{
+				InstitutionTz: s.loc.String(),
+				Ids:           pgUUIDSlice(targetGroupIDs),
+			})
 			if grpErr != nil {
 				return stage1To3Output{}, fmt.Errorf("lookup target academic groups: %w", grpErr)
 			}
@@ -708,7 +716,10 @@ func (s *Service) prefetchValidationCache(
 	}
 
 	if len(sgAnchors) > 0 {
-		rows, err := s.queries.GetSpecialGroupsByAnchorIDs(ctx, sgAnchors)
+		rows, err := s.queries.GetSpecialGroupsByAnchorIDs(ctx, db.GetSpecialGroupsByAnchorIDsParams{
+			InstitutionTz: s.loc.String(),
+			AnchorIds:     sgAnchors,
+		})
 		if err != nil {
 			return validationCache{}, fmt.Errorf("batch lookup special groups by anchor: %w", err)
 		}
@@ -718,7 +729,10 @@ func (s *Service) prefetchValidationCache(
 	}
 
 	if len(sgUUIDs) > 0 {
-		rows, err := s.queries.GetSpecialGroupsByIDs(ctx, sgUUIDs)
+		rows, err := s.queries.GetSpecialGroupsByIDs(ctx, db.GetSpecialGroupsByIDsParams{
+			InstitutionTz: s.loc.String(),
+			Ids:           sgUUIDs,
+		})
 		if err != nil {
 			return validationCache{}, fmt.Errorf("batch lookup special groups by id: %w", err)
 		}
@@ -732,7 +746,10 @@ func (s *Service) prefetchValidationCache(
 	}
 
 	if len(groupAnchors) > 0 {
-		rows, err := s.queries.GetAcademicGroupsByAnchorIDs(ctx, groupAnchors)
+		rows, err := s.queries.GetAcademicGroupsByAnchorIDs(ctx, db.GetAcademicGroupsByAnchorIDsParams{
+			InstitutionTz: s.loc.String(),
+			AnchorIds:     groupAnchors,
+		})
 		if err != nil {
 			return validationCache{}, fmt.Errorf("batch lookup academic groups by anchor: %w", err)
 		}
@@ -742,7 +759,10 @@ func (s *Service) prefetchValidationCache(
 	}
 
 	if len(canonicalKeys) > 0 {
-		rows, err := s.queries.GetAcademicGroupsByCanonicalKeys(ctx, canonicalKeys)
+		rows, err := s.queries.GetAcademicGroupsByCanonicalKeys(ctx, db.GetAcademicGroupsByCanonicalKeysParams{
+			InstitutionTz: s.loc.String(),
+			CanonicalKeys: canonicalKeys,
+		})
 		if err != nil {
 			return validationCache{}, fmt.Errorf("batch lookup academic groups by canonical_key: %w", err)
 		}
@@ -771,14 +791,14 @@ func (s *Service) validateRowsStage2And3(
 
 	resolvedByKey := make(map[string]academic.AcademicGroup, len(cache.academicGroupsByKey))
 	for k, row := range cache.academicGroupsByKey {
-		grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+		grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		if mapErr != nil {
 			return nil, nil, nil, mapErr
 		}
 		resolvedByKey[k] = grp
 	}
 
-	today := academic.NormalizeDate(time.Now().UTC())
+	today := academic.NormalizeDate(time.Now().In(s.loc))
 	seenStrings := make(map[string]struct{})
 	seenSecondary := make(map[string]struct{})
 	seenSubjectNames := make(map[string]string)
@@ -1640,12 +1660,15 @@ func (s *Service) executeStage4A(
 		}
 		qtx := s.queries.WithTx(tx)
 
-		existingRows, lookupErr := qtx.GetAcademicGroupsByCanonicalKeys(ctx, missingKeys)
+		existingRows, lookupErr := qtx.GetAcademicGroupsByCanonicalKeys(ctx, db.GetAcademicGroupsByCanonicalKeysParams{
+			InstitutionTz: s.loc.String(),
+			CanonicalKeys: missingKeys,
+		})
 		if lookupErr != nil {
 			return fmt.Errorf("lookup missing academic groups in Stage 4A: %w", lookupErr)
 		}
 		for _, row := range existingRows {
-			grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return mapErr
 			}
@@ -1694,6 +1717,7 @@ func (s *Service) executeStage4A(
 					TiersLower:    tiersLowerJSON,
 					EffectiveFrom: pgDate(effFrom),
 					EffectiveTo:   pgOptionalDate(effTo),
+					InstitutionTz: s.loc.String(),
 				})
 				if insErr != nil {
 					var pgErr *pgconn.PgError
@@ -1702,11 +1726,14 @@ func (s *Service) executeStage4A(
 							continue
 						}
 						if pgErr.ConstraintName == "academic_groups_canonical_key_key" {
-							existingRow, raceErr := qtx.GetAcademicGroupByCanonicalKey(ctx, canonicalKey)
+							existingRow, raceErr := qtx.GetAcademicGroupByCanonicalKey(ctx, db.GetAcademicGroupByCanonicalKeyParams{
+								CanonicalKey:  canonicalKey,
+								InstitutionTz: s.loc.String(),
+							})
 							if raceErr != nil {
 								return fmt.Errorf("lookup academic group after race: %w", raceErr)
 							}
-							grp, mapErr := academic.ToAcademicGroup(levels, existingRow.ID, existingRow.AnchorID, existingRow.CanonicalKey, existingRow.Tiers, existingRow.EffectiveFrom, existingRow.EffectiveTo, existingRow.LifecycleState, existingRow.CreatedAt, existingRow.UpdatedAt)
+							grp, mapErr := academic.ToAcademicGroup(levels, existingRow.ID, existingRow.AnchorID, existingRow.CanonicalKey, existingRow.Tiers, existingRow.EffectiveFrom, existingRow.EffectiveTo, existingRow.ClosedAt, existingRow.ActiveStudentCount, existingRow.LifecycleState, existingRow.CreatedAt, existingRow.UpdatedAt)
 							if mapErr != nil {
 								return mapErr
 							}
@@ -1718,7 +1745,7 @@ func (s *Service) executeStage4A(
 					return fmt.Errorf("auto-create academic group: %w", insErr)
 				}
 
-				grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+				grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 				if mapErr != nil {
 					return mapErr
 				}
@@ -1901,6 +1928,7 @@ func (s *Service) executeAcademicGroupCreateChunk(
 			TiersLowerList: tiersLowerList,
 			EffectiveFroms: effFroms,
 			EffectiveTos:   effTos,
+			InstitutionTz:  s.loc.String(),
 		})
 		return err
 	})
@@ -2039,6 +2067,7 @@ func (s *Service) executeCorrectionChunk(
 			MembershipIds:  memIDs,
 			StudentIds:     studentIDs,
 			TargetGroupIds: targetIDs,
+			InstitutionTz:  s.loc.String(),
 		})
 		if err != nil {
 			return err
@@ -2107,7 +2136,10 @@ func (s *Service) executeSubjectContextChunk(
 			subjectIDByCode[codeKey] = sub.ID
 		}
 
-		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(distinctGroupIDs))
+		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+		InstitutionTz: s.loc.String(),
+		Ids:           pgUUIDSlice(distinctGroupIDs),
+	})
 		if lockErr != nil {
 			return fmt.Errorf("lock academic groups: %w", lockErr)
 		}
@@ -2170,7 +2202,10 @@ func (s *Service) executeSpecialGroupChunk(
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		lockedSG, err := qtx.LockSpecialGroupsByIDs(ctx, pgUUIDSlice(distinctGroups))
+		lockedSG, err := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+			InstitutionTz: s.loc.String(),
+			Ids:           pgUUIDSlice(distinctGroups),
+		})
 		if err != nil {
 			return fmt.Errorf("lock special groups: %w", err)
 		}
@@ -2477,7 +2512,10 @@ func (s *Service) executeSubjectContextRow(ctx context.Context, effectiveGroupID
 			return fmt.Errorf("lookup subject: %w", lookupErr)
 		}
 
-		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(effectiveGroupIDs))
+		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+		InstitutionTz: s.loc.String(),
+		Ids:           pgUUIDSlice(effectiveGroupIDs),
+	})
 		if lockErr != nil {
 			return fmt.Errorf("lock academic groups: %w", lockErr)
 		}
@@ -2499,7 +2537,10 @@ func (s *Service) executeSubjectContextRow(ctx context.Context, effectiveGroupID
 func (s *Service) executeSpecialGroupRow(ctx context.Context, data specialGroupMembershipData) error {
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		if _, sgErr := qtx.GetSpecialGroupByID(ctx, pgUUID(data.specialGroupID)); sgErr != nil {
+		if _, sgErr := qtx.GetSpecialGroupByID(ctx, db.GetSpecialGroupByIDParams{
+		InstitutionTz: s.loc.String(),
+		ID:            pgUUID(data.specialGroupID),
+	}); sgErr != nil {
 			if errors.Is(sgErr, pgx.ErrNoRows) {
 				return &rowFailureError{code: ErrCodeSpecialGroupNotFound, message: "Special group not found"}
 			}

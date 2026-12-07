@@ -68,6 +68,24 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/workspace-summary:
+    get:
+      operationId: getWorkspaceSummary
+      summary: Get role-scoped workspace counts and institution business date
+      responses:
+        "200":
+          description: Workspace summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceSummaryResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/v1/auth/config:
     get:
       operationId: getAuthConfig
@@ -656,6 +674,11 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/GroupLifecycleFilter"
+        - name: has_active_students
+          in: query
+          required: false
+          schema:
+            type: boolean
         - name: q
           in: query
           required: false
@@ -1412,6 +1435,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateAcademicGroup
+      summary: Update academic group lifecycle dates or close/reopen status
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAcademicGroupRequest"
+      responses:
+        "200":
+          description: Academic group updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicGroup"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/v1/academic-groups/{slug}/roster.csv:
     get:
@@ -1747,54 +1816,6 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: Special group name already exists
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/special-groups/{slug}/close:
-    post:
-      operationId: closeSpecialGroup
-      summary: Close a special group by setting effective_to
-      parameters:
-        - name: slug
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CloseSpecialGroupRequest"
-      responses:
-        "200":
-          description: Special group closed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SpecialGroup"
-        "400":
-          description: Invalid effective_to date
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Insufficient capability
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Special group not found
           content:
             application/json:
               schema:
@@ -3539,6 +3560,9 @@ components:
         - anchor_id
         - label
         - lifecycle_state
+        - membership_started_at
+        - membership_ended_at
+        - membership_is_active
       properties:
         id:
           type: string
@@ -3549,6 +3573,17 @@ components:
           type: string
         lifecycle_state:
           type: string
+        membership_started_at:
+          type: string
+          format: date-time
+          nullable: true
+        membership_ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        membership_is_active:
+          type: boolean
+          nullable: true
 
     SpecialGroupSummary:
       type: object
@@ -3765,6 +3800,41 @@ components:
           type: string
           format: date-time
 
+    WorkspaceSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - hierarchy_configured
+        - business_today
+        - academic_group_count
+        - special_group_count
+        - session_count
+        - subject_count
+        - person_count
+      properties:
+        hierarchy_configured:
+          type: boolean
+        business_today:
+          type: string
+          format: date
+        academic_group_count:
+          type: integer
+          minimum: 0
+        special_group_count:
+          type: integer
+          minimum: 0
+        session_count:
+          type: integer
+          minimum: 0
+        subject_count:
+          type: integer
+          minimum: 0
+          nullable: true
+        person_count:
+          type: integer
+          minimum: 0
+          nullable: true
+
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -3898,6 +3968,8 @@ components:
         - canonical_key
         - tiers
         - effective_from
+        - closed_at
+        - active_student_count
         - lifecycle_state
         - created_at
         - updated_at
@@ -3922,6 +3994,13 @@ components:
           type: string
           format: date
           nullable: true
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+        active_student_count:
+          type: integer
+          minimum: 0
         lifecycle_state:
           $ref: "#/components/schemas/GroupLifecycleState"
         created_at:
@@ -4132,6 +4211,8 @@ components:
         - canonical_key
         - tiers
         - effective_from
+        - closed_at
+        - active_student_count
         - lifecycle_state
         - created_at
         - updated_at
@@ -4158,6 +4239,13 @@ components:
           type: string
           format: date
           nullable: true
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+        active_student_count:
+          type: integer
+          minimum: 0
         lifecycle_state:
           $ref: "#/components/schemas/GroupLifecycleState"
         created_at:
@@ -4175,12 +4263,31 @@ components:
           items:
             $ref: "#/components/schemas/GroupSubjectSummary"
 
+    UpdateAcademicGroupRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        effective_from:
+          type: string
+          format: date
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        clear_effective_to:
+          type: boolean
+        clear_closed_at:
+          type: boolean
+        close_now:
+          type: boolean
+
     BulkCloseAcademicGroupsRequest:
       type: object
       additionalProperties: false
       required:
         - academic_group_ids
-        - effective_to
+        - close_now
       properties:
         academic_group_ids:
           type: array
@@ -4188,9 +4295,12 @@ components:
           items:
             type: string
             format: uuid
+        close_now:
+          type: boolean
         effective_to:
           type: string
           format: date
+          nullable: true
 
     BulkCloseAcademicGroupsResponse:
       type: object
@@ -4270,6 +4380,9 @@ components:
           nullable: true
         is_active:
           type: boolean
+        origin_intake:
+          type: string
+          nullable: true
 
     AcademicGroupRosterResponse:
       type: object
@@ -4402,6 +4515,7 @@ components:
         - slug
         - name
         - effective_from
+        - closed_at
         - lifecycle_state
         - created_at
         - updated_at
@@ -4424,6 +4538,10 @@ components:
         effective_to:
           type: string
           format: date
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
           nullable: true
         lifecycle_state:
           $ref: "#/components/schemas/GroupLifecycleState"
@@ -4481,6 +4599,7 @@ components:
         - slug
         - name
         - effective_from
+        - closed_at
         - lifecycle_state
         - created_at
         - updated_at
@@ -4505,6 +4624,10 @@ components:
         effective_to:
           type: string
           format: date
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
           nullable: true
         lifecycle_state:
           $ref: "#/components/schemas/GroupLifecycleState"
@@ -4565,16 +4688,10 @@ components:
           nullable: true
         clear_effective_to:
           type: boolean
-
-    CloseSpecialGroupRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - effective_to
-      properties:
-        effective_to:
-          type: string
-          format: date
+        clear_closed_at:
+          type: boolean
+        close_now:
+          type: boolean
 
     AddSpecialGroupMembersRequest:
       type: object

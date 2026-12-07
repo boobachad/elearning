@@ -85,7 +85,6 @@ const (
 	CapAcademicGroupUpdate           Capability = "academic_group.update"
 	CapSpecialGroupCreate            Capability = "special_group.create"
 	CapSpecialGroupUpdate            Capability = "special_group.update"
-	CapSpecialGroupClose             Capability = "special_group.close"
 	CapSubjectCreate                 Capability = "subject.create"
 	CapSubjectUpdate                 Capability = "subject.update"
 	CapSubjectContextAssignmentAdd   Capability = "subject.context_assignment.add"
@@ -121,7 +120,6 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapAcademicGroupUpdate:            true,
 		CapSpecialGroupCreate:             true,
 		CapSpecialGroupUpdate:             true,
-		CapSpecialGroupClose:              true,
 		CapSubjectCreate:                  true,
 		CapSubjectUpdate:                  true,
 		CapSubjectContextAssignmentAdd:    true,
@@ -154,7 +152,6 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 		CapAcademicGroupUpdate:            true,
 		CapSpecialGroupCreate:             true,
 		CapSpecialGroupUpdate:             true,
-		CapSpecialGroupClose:              true,
 		CapSubjectCreate:                  true,
 		CapSubjectUpdate:                  true,
 		CapSubjectContextAssignmentAdd:    true,

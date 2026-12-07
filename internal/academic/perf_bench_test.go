@@ -229,7 +229,7 @@ type seededGroupMeta struct {
 }
 
 func seedAcademicScaleFixture(ctx context.Context, pool *pgxpool.Pool) (uuid.UUID, uuid.UUID, []uuid.UUID, error) {
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	cfg, err := svc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
 		{Position: 1, Key: "college", Label: "College", IsRequired: true},
 		{Position: 2, Key: "degree", Label: "Degree", IsRequired: true},
@@ -674,8 +674,8 @@ func buildRollover45Dataset(ctx context.Context, pool *pgxpool.Pool) ([]rollover
 		SELECT ag.id, ag.canonical_key, ag.effective_from, count(agm.id)::int AS active_cnt
 		FROM academic_groups ag
 		JOIN academic_group_memberships agm ON agm.academic_group_id = ag.id AND agm.ended_at IS NULL
-		WHERE ag.effective_from <= CURRENT_DATE
-		  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+		WHERE ag.effective_from <= (now() AT TIME ZONE 'UTC')::date
+		  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE 'UTC')::date)
 		GROUP BY ag.id, ag.canonical_key, ag.effective_from
 		ORDER BY active_cnt DESC, ag.canonical_key ASC
 		LIMIT 45
@@ -826,9 +826,9 @@ func TestScaleBaseline(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		SELECT
 			count(*)::int,
-			count(*) FILTER (WHERE effective_from <= CURRENT_DATE AND (effective_to IS NULL OR effective_to >= CURRENT_DATE))::int,
-			count(*) FILTER (WHERE effective_to IS NOT NULL AND effective_to < CURRENT_DATE)::int,
-			count(*) FILTER (WHERE effective_from > CURRENT_DATE)::int
+			count(*) FILTER (WHERE effective_from <= (now() AT TIME ZONE 'UTC')::date AND (effective_to IS NULL OR effective_to >= (now() AT TIME ZONE 'UTC')::date))::int,
+			count(*) FILTER (WHERE effective_to IS NOT NULL AND effective_to < (now() AT TIME ZONE 'UTC')::date)::int,
+			count(*) FILTER (WHERE effective_from > (now() AT TIME ZONE 'UTC')::date)::int
 		FROM academic_groups
 	`).Scan(&groupCount, &openCount, &closedCount, &notStartedCount); err != nil {
 		t.Fatalf("verify group counts: %v", err)
@@ -876,8 +876,8 @@ func TestScaleBaseline(t *testing.T) {
 		t.Fatalf("unexpected rollover_45 dataset: cohorts=%d active_students=%d", len(rolloverCohorts), rolloverActive)
 	}
 
-	acadSvc := academic.NewService(pool)
-	personSvc := person.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
+	personSvc := person.NewService(pool, time.UTC)
 	admin := auth.SessionPrincipal{PersonID: deterministicUUID("admin", 0), ActiveRole: auth.RoleAdmin}
 	guest := auth.SessionPrincipal{PersonID: cluster.guestID, ActiveRole: auth.RoleGuestInstructor}
 	student := auth.SessionPrincipal{PersonID: cluster.studentID, ActiveRole: auth.RoleStudent}
@@ -1057,8 +1057,8 @@ func TestExplainPlans(t *testing.T) {
 		WHERE ag.tiers_lower @> $1::jsonb
 		  AND (
 			CASE
-				WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-				WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+				WHEN (now() AT TIME ZONE 'UTC')::date < ag.effective_from THEN 'NOT_STARTED'
+				WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE 'UTC')::date > ag.effective_to THEN 'CLOSED'
 				ELSE 'OPEN'
 			END
 		  ) = 'OPEN'
@@ -1082,8 +1082,8 @@ func TestExplainPlans(t *testing.T) {
 		FROM academic_groups ag
 		WHERE (
 			CASE
-				WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-				WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+				WHEN (now() AT TIME ZONE 'UTC')::date < ag.effective_from THEN 'NOT_STARTED'
+				WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE 'UTC')::date > ag.effective_to THEN 'CLOSED'
 				ELSE 'OPEN'
 			END
 		) = 'OPEN'
@@ -1103,7 +1103,7 @@ func TestExplainPlans(t *testing.T) {
 	recordPlan("BEFORE (d) person_roles ?role=GUEST_INSTRUCTOR (no role index)", beforeRoleSQL, "GUEST_INSTRUCTOR")
 
 	// Apply candidate Step 0 DDL: search_text + GIN trigram + idx_person_roles_role.
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	cfg, err := svc.GetHierarchy(ctx)
 	if err != nil {
 		t.Fatalf("GetHierarchy: %v", err)
@@ -1172,8 +1172,8 @@ func TestExplainPlans(t *testing.T) {
 		SELECT ag.id, ag.search_text
 		FROM academic_groups ag
 		WHERE ag.tiers_lower @> $1::jsonb
-		  AND ag.effective_from <= CURRENT_DATE
-		  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+		  AND ag.effective_from <= (now() AT TIME ZONE 'UTC')::date
+		  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE 'UTC')::date)
 		ORDER BY ag.search_text ASC, ag.created_at ASC
 	`
 	recordPlan("AFTER (a) lifecycle='OPEN' (sargable) + tiers_lower @> college:lit", sargableOpenFilteredSQL, `{"college":"lit"}`)
@@ -1245,8 +1245,8 @@ func TestExplainPlans(t *testing.T) {
 	sargableOpenNoIdxSQL := `
 		SELECT ag.id, ag.search_text
 		FROM academic_groups ag
-		WHERE ag.effective_from <= CURRENT_DATE
-		  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+		WHERE ag.effective_from <= (now() AT TIME ZONE 'UTC')::date
+		  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE 'UTC')::date)
 		ORDER BY ag.search_text ASC, ag.created_at ASC
 	`
 	noIdxRoot := recordPlan("AFTER (c0) Sargable predicate (NO lifecycle index)", sargableOpenNoIdxSQL)
@@ -1263,7 +1263,7 @@ func TestExplainPlans(t *testing.T) {
 	gistSQL := `
 		SELECT ag.id, ag.search_text
 		FROM academic_groups ag
-		WHERE daterange(ag.effective_from, ag.effective_to, '[]') @> CURRENT_DATE
+		WHERE daterange(ag.effective_from, ag.effective_to, '[]') @> (now() AT TIME ZONE 'UTC')::date
 		ORDER BY ag.search_text ASC, ag.created_at ASC
 	`
 	gistRoot := recordPlan("AFTER (c1) daterange(effective_from, effective_to, '[]') GiST", gistSQL)
@@ -1282,8 +1282,8 @@ func TestExplainPlans(t *testing.T) {
 	splitBtreeSQL := `
 		SELECT ag.id, ag.search_text
 		FROM academic_groups ag
-		WHERE (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
-		   OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+		WHERE (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE 'UTC')::date)
+		   OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE 'UTC')::date AND ag.effective_to >= (now() AT TIME ZONE 'UTC')::date)
 		ORDER BY ag.search_text ASC, ag.created_at ASC
 	`
 	splitRoot := recordPlan("AFTER (c2) Split partial B-tree indexes", splitBtreeSQL)
@@ -1420,9 +1420,9 @@ func getTierOptionsCandidateALateral(
 			FROM academic_groups ag
 			WHERE (
 				$2::text IS NULL
-				OR ($2::text = 'OPEN' AND ag.effective_from <= CURRENT_DATE AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE))
-				OR ($2::text = 'CLOSED' AND ag.effective_to IS NOT NULL AND ag.effective_to < CURRENT_DATE)
-				OR ($2::text = 'NOT_STARTED' AND ag.effective_from > CURRENT_DATE)
+				OR ($2::text = 'OPEN' AND ag.effective_from <= (now() AT TIME ZONE 'UTC')::date AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE 'UTC')::date))
+				OR ($2::text = 'CLOSED' AND ag.effective_to IS NOT NULL AND ag.effective_to < (now() AT TIME ZONE 'UTC')::date)
+				OR ($2::text = 'NOT_STARTED' AND ag.effective_from > (now() AT TIME ZONE 'UTC')::date)
 			)
 			AND (
 				$3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -1544,9 +1544,9 @@ func getTierOptionsCandidateBLeanGo(
 		FROM academic_groups ag
 		WHERE (
 			$1::text IS NULL
-			OR ($1::text = 'OPEN' AND ag.effective_from <= CURRENT_DATE AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE))
-			OR ($1::text = 'CLOSED' AND ag.effective_to IS NOT NULL AND ag.effective_to < CURRENT_DATE)
-			OR ($1::text = 'NOT_STARTED' AND ag.effective_from > CURRENT_DATE)
+			OR ($1::text = 'OPEN' AND ag.effective_from <= (now() AT TIME ZONE 'UTC')::date AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE 'UTC')::date))
+			OR ($1::text = 'CLOSED' AND ag.effective_to IS NOT NULL AND ag.effective_to < (now() AT TIME ZONE 'UTC')::date)
+			OR ($1::text = 'NOT_STARTED' AND ag.effective_from > (now() AT TIME ZONE 'UTC')::date)
 		)
 		AND (
 			$2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -1716,7 +1716,7 @@ func BenchmarkGetTierOptions(b *testing.B) {
 	cluster := ensurePerfCluster(b)
 	pool := cluster.cloneDatabase(b, "tier_opts_bench")
 	ctx := context.Background()
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 
 	cfg, err := svc.GetHierarchy(ctx)
 	if err != nil {
@@ -1827,7 +1827,7 @@ func TestThroughputTargets(t *testing.T) {
 	c := ensurePerfCluster(t)
 	pool := c.cloneDatabase(t, "throughput_targets")
 	ctx := context.Background()
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 
 	rolloverCohorts, rolloverActive, err := buildRollover45Dataset(ctx, pool)
 	if err != nil {

@@ -265,9 +265,12 @@ function CloseSpecialGroupDialog({
 
     setSubmitting(true);
     try {
-      const res = await apiClient.POST("/api/v1/special-groups/{slug}/close", {
+      const res = await apiClient.PATCH("/api/v1/special-groups/{slug}", {
         params: { path: { slug: group.slug } },
-        body: { effective_to: effectiveTo },
+        body: {
+          effective_to: effectiveTo,
+          close_now: effectiveTo <= todayDateString(),
+        },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(

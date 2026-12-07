@@ -152,7 +152,20 @@ type CreateTeachingSessionParams struct {
 	InstructorID pgtype.UUID `json:"instructor_id"`
 }
 
-func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingSessionParams) (TeachingSession, error) {
+type CreateTeachingSessionRow struct {
+	ID           pgtype.UUID        `json:"id"`
+	AnchorID     string             `json:"anchor_id"`
+	Title        string             `json:"title"`
+	GroupType    string             `json:"group_type"`
+	SubjectID    pgtype.UUID        `json:"subject_id"`
+	InstructorID pgtype.UUID        `json:"instructor_id"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+	EndedAt      pgtype.Timestamptz `json:"ended_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingSessionParams) (CreateTeachingSessionRow, error) {
 	row := q.db.QueryRow(ctx, createTeachingSession,
 		arg.AnchorID,
 		arg.Title,
@@ -160,7 +173,7 @@ func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingS
 		arg.SubjectID,
 		arg.InstructorID,
 	)
-	var i TeachingSession
+	var i CreateTeachingSessionRow
 	err := row.Scan(
 		&i.ID,
 		&i.AnchorID,
@@ -1003,26 +1016,34 @@ SELECT
     id,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM special_groups
-WHERE id = ANY($1::uuid[])
+WHERE id = ANY($2::uuid[])
 ORDER BY id ASC
 FOR UPDATE
 `
 
-type LockSpecialGroupsByIDsRow struct {
-	ID             pgtype.UUID `json:"id"`
-	EffectiveFrom  pgtype.Date `json:"effective_from"`
-	EffectiveTo    pgtype.Date `json:"effective_to"`
-	LifecycleState string      `json:"lifecycle_state"`
+type LockSpecialGroupsByIDsParams struct {
+	InstitutionTz string        `json:"institution_tz"`
+	Ids           []pgtype.UUID `json:"ids"`
 }
 
-func (q *Queries) LockSpecialGroupsByIDs(ctx context.Context, ids []pgtype.UUID) ([]LockSpecialGroupsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, lockSpecialGroupsByIDs, ids)
+type LockSpecialGroupsByIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
+	LifecycleState string             `json:"lifecycle_state"`
+}
+
+func (q *Queries) LockSpecialGroupsByIDs(ctx context.Context, arg LockSpecialGroupsByIDsParams) ([]LockSpecialGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, lockSpecialGroupsByIDs, arg.InstitutionTz, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1034,6 +1055,7 @@ func (q *Queries) LockSpecialGroupsByIDs(ctx context.Context, ids []pgtype.UUID)
 			&i.ID,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 		); err != nil {
 			return nil, err

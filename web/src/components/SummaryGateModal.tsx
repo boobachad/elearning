@@ -646,6 +646,7 @@ export function SummaryGateModal({
         const res = await apiClient.POST("/api/v1/academic-groups/bulk-close", {
           body: {
             academic_group_ids: groupIds,
+            close_now: false,
             effective_to: effectiveTo,
           },
         });

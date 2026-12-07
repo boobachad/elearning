@@ -19,6 +19,7 @@ type AcademicGroup struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	SearchText    string             `json:"search_text"`
+	ClosedAt      pgtype.Timestamptz `json:"closed_at"`
 }
 
 type AcademicGroupInstructorAllocation struct {
@@ -45,6 +46,26 @@ type AcademicHierarchyLevel struct {
 	IsRequired bool               `json:"is_required"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	TierRole   string             `json:"tier_role"`
+}
+
+type AcademicSubBatch struct {
+	ID              pgtype.UUID        `json:"id"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	AnchorID        string             `json:"anchor_id"`
+	Name            string             `json:"name"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type AcademicSubBatchMembership struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	SubBatchID         pgtype.UUID        `json:"sub_batch_id"`
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+	StudentID          pgtype.UUID        `json:"student_id"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+	EndedAt            pgtype.Timestamptz `json:"ended_at"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 }
 
 type AuditLog struct {
@@ -146,6 +167,7 @@ type SpecialGroup struct {
 	EffectiveTo   pgtype.Date        `json:"effective_to"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ClosedAt      pgtype.Timestamptz `json:"closed_at"`
 }
 
 type SpecialGroupInstructorAllocation struct {
@@ -192,4 +214,5 @@ type TeachingSession struct {
 	EndedAt      pgtype.Timestamptz `json:"ended_at"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	SubBatchID   pgtype.UUID        `json:"sub_batch_id"`
 }

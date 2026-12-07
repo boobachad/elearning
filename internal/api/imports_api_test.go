@@ -22,7 +22,7 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
 	}); err != nil {

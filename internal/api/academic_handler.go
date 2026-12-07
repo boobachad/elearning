@@ -108,11 +108,12 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 	}
 
 	res, err := s.academic.ListAcademicGroups(ctx, session, academic.ListAcademicGroupsFilter{
-		Tiers:     tierFilters,
-		Lifecycle: lifecycle,
-		Query:     q,
-		Limit:     limit,
-		Offset:    offset,
+		Tiers:             tierFilters,
+		Lifecycle:         lifecycle,
+		HasActiveStudents: request.Params.HasActiveStudents,
+		Query:             q,
+		Limit:             limit,
+		Offset:            offset,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -313,7 +314,12 @@ func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseA
 		return BulkCloseAcademicGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
 
-	res, err := s.academic.BulkCloseAcademicGroups(ctx, toUUIDSlice(request.Body.AcademicGroupIds), request.Body.EffectiveTo.Time)
+	var effTo *time.Time
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+	res, err := s.academic.BulkCloseAcademicGroups(ctx, toUUIDSlice(request.Body.AcademicGroupIds), request.Body.CloseNow, effTo)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -339,6 +345,54 @@ func (s *Server) BulkCloseAcademicGroups(ctx context.Context, request BulkCloseA
 		UpdatedCount: res.UpdatedCount,
 		SkippedIds:   toAPIUUIDSlice(res.SkippedIDs),
 	}, nil
+}
+
+func (s *Server) UpdateAcademicGroup(ctx context.Context, request UpdateAcademicGroupRequestObject) (UpdateAcademicGroupResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return UpdateAcademicGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return UpdateAcademicGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	var effFrom, effTo *time.Time
+	if request.Body.EffectiveFrom != nil {
+		t := request.Body.EffectiveFrom.Time
+		effFrom = &t
+	}
+	if request.Body.EffectiveTo != nil {
+		t := request.Body.EffectiveTo.Time
+		effTo = &t
+	}
+
+	updated, err := s.academic.UpdateAcademicGroup(ctx, request.Slug, academic.UpdateAcademicGroupInput{
+		EffectiveFrom:    effFrom,
+		EffectiveTo:      effTo,
+		ClearEffectiveTo: request.Body.ClearEffectiveTo != nil && *request.Body.ClearEffectiveTo,
+		ClearClosedAt:    request.Body.ClearClosedAt != nil && *request.Body.ClearClosedAt,
+		CloseNow:         request.Body.CloseNow != nil && *request.Body.CloseNow,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return UpdateAcademicGroup400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return UpdateAcademicGroup403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return UpdateAcademicGroup404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+	s.recordActorAudit(ctx, session, "academic_group.update", "academic_group", updated.ID.String(), audit.OutcomeSuccess, map[string]any{
+		"anchor_id": updated.AnchorID,
+	})
+	return UpdateAcademicGroup200JSONResponse(toAPIAcademicGroup(updated)), nil
 }
 
 func (s *Server) BulkAssignAcademicInstructors(ctx context.Context, request BulkAssignAcademicInstructorsRequestObject) (BulkAssignAcademicInstructorsResponseObject, error) {
@@ -414,19 +468,21 @@ func (s *Server) GetAcademicGroupBySlug(ctx context.Context, request GetAcademic
 
 	base := toAPIAcademicGroup(detail.AcademicGroup)
 	return GetAcademicGroupBySlug200JSONResponse{
-		Id:             base.Id,
-		AnchorId:       base.AnchorId,
-		Slug:           base.Slug,
-		Label:          base.Label,
-		CanonicalKey:   base.CanonicalKey,
-		Tiers:          base.Tiers,
-		EffectiveFrom:  base.EffectiveFrom,
-		EffectiveTo:    base.EffectiveTo,
-		LifecycleState: base.LifecycleState,
-		CreatedAt:      base.CreatedAt,
-		UpdatedAt:      base.UpdatedAt,
-		Instructors:    instructors,
-		Subjects:       subjects,
+		Id:                 base.Id,
+		AnchorId:           base.AnchorId,
+		Slug:               base.Slug,
+		Label:              base.Label,
+		CanonicalKey:       base.CanonicalKey,
+		Tiers:              base.Tiers,
+		EffectiveFrom:      base.EffectiveFrom,
+		EffectiveTo:        base.EffectiveTo,
+		ClosedAt:           base.ClosedAt,
+		ActiveStudentCount: base.ActiveStudentCount,
+		LifecycleState:     base.LifecycleState,
+		CreatedAt:          base.CreatedAt,
+		UpdatedAt:          base.UpdatedAt,
+		Instructors:        instructors,
+		Subjects:           subjects,
 	}, nil
 }
 
@@ -463,6 +519,7 @@ func (s *Server) GetAcademicGroupRoster(ctx context.Context, request GetAcademic
 			StartedAt:        m.StartedAt,
 			EndedAt:          m.EndedAt,
 			IsActive:         m.IsActive,
+			OriginIntake:     m.OriginIntake,
 		})
 	}
 
@@ -840,6 +897,8 @@ func (s *Server) UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGr
 		EffectiveFrom:    effFrom,
 		EffectiveTo:      effTo,
 		ClearEffectiveTo: request.Body.ClearEffectiveTo != nil && *request.Body.ClearEffectiveTo,
+		ClearClosedAt:    request.Body.ClearClosedAt != nil && *request.Body.ClearClosedAt,
+		CloseNow:         request.Body.CloseNow != nil && *request.Body.CloseNow,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -863,38 +922,6 @@ func (s *Server) UpdateSpecialGroup(ctx context.Context, request UpdateSpecialGr
 		"anchor_id": updated.AnchorID,
 	})
 	return UpdateSpecialGroup200JSONResponse(toAPISpecialGroup(updated)), nil
-}
-
-func (s *Server) CloseSpecialGroup(ctx context.Context, request CloseSpecialGroupRequestObject) (CloseSpecialGroupResponseObject, error) {
-	session, ok := auth.SessionFromContext(ctx)
-	if !ok {
-		return CloseSpecialGroup401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
-	}
-	if request.Body == nil {
-		return CloseSpecialGroup400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
-	}
-
-	closed, err := s.academic.CloseSpecialGroup(ctx, request.Slug, request.Body.EffectiveTo.Time)
-	if err != nil {
-		status, errResp, handled := mapDomainError(err)
-		if !handled {
-			return nil, err
-		}
-		switch status {
-		case http.StatusBadRequest:
-			return CloseSpecialGroup400JSONResponse(errResp), nil
-		case http.StatusForbidden:
-			return CloseSpecialGroup403JSONResponse(errResp), nil
-		case http.StatusNotFound:
-			return CloseSpecialGroup404JSONResponse(errResp), nil
-		default:
-			return nil, err
-		}
-	}
-	s.recordActorAudit(ctx, session, "special_group.close", "special_group", closed.ID.String(), audit.OutcomeSuccess, map[string]any{
-		"anchor_id": closed.AnchorID,
-	})
-	return CloseSpecialGroup200JSONResponse(toAPISpecialGroup(closed)), nil
 }
 
 func (s *Server) AddSpecialGroupMembers(ctx context.Context, request AddSpecialGroupMembersRequestObject) (AddSpecialGroupMembersResponseObject, error) {
@@ -1212,17 +1239,19 @@ func toAPIAcademicGroup(g academic.AcademicGroup) AcademicGroup {
 		effTo = &d
 	}
 	return AcademicGroup{
-		Id:             openapi_types.UUID(g.ID),
-		AnchorId:       g.AnchorID,
-		Slug:           g.Slug,
-		Label:          g.Label,
-		CanonicalKey:   g.CanonicalKey,
-		Tiers:          TierValueMap(g.Tiers),
-		EffectiveFrom:  openapi_types.Date{Time: g.EffectiveFrom},
-		EffectiveTo:    effTo,
-		LifecycleState: GroupLifecycleState(g.LifecycleState),
-		CreatedAt:      g.CreatedAt,
-		UpdatedAt:      g.UpdatedAt,
+		Id:                 openapi_types.UUID(g.ID),
+		AnchorId:           g.AnchorID,
+		Slug:               g.Slug,
+		Label:              g.Label,
+		CanonicalKey:       g.CanonicalKey,
+		Tiers:              TierValueMap(g.Tiers),
+		EffectiveFrom:      openapi_types.Date{Time: g.EffectiveFrom},
+		EffectiveTo:        effTo,
+		ClosedAt:           g.ClosedAt,
+		ActiveStudentCount: g.ActiveStudentCount,
+		LifecycleState:     GroupLifecycleState(g.LifecycleState),
+		CreatedAt:          g.CreatedAt,
+		UpdatedAt:          g.UpdatedAt,
 	}
 }
 
@@ -1265,6 +1294,7 @@ func toAPISpecialGroup(g academic.SpecialGroup) SpecialGroup {
 		Description:    g.Description,
 		EffectiveFrom:  openapi_types.Date{Time: g.EffectiveFrom},
 		EffectiveTo:    effTo,
+		ClosedAt:       g.ClosedAt,
 		LifecycleState: GroupLifecycleState(g.LifecycleState),
 		CreatedAt:      g.CreatedAt,
 		UpdatedAt:      g.UpdatedAt,
@@ -1292,6 +1322,7 @@ func toAPISpecialGroupDetail(d academic.SpecialGroupDetail) SpecialGroupDetail {
 		Description:    base.Description,
 		EffectiveFrom:  base.EffectiveFrom,
 		EffectiveTo:    base.EffectiveTo,
+		ClosedAt:       base.ClosedAt,
 		LifecycleState: base.LifecycleState,
 		CreatedAt:      base.CreatedAt,
 		UpdatedAt:      base.UpdatedAt,

@@ -227,7 +227,7 @@ type seededCSVGroup struct {
 }
 
 func seedCSVScaleFixture(ctx context.Context, pool *pgxpool.Pool) ([]academic.HierarchyLevel, []map[string]*string, error) {
-	acadSvc := academic.NewService(pool)
+	acadSvc := academic.NewService(pool, time.UTC)
 	cfg, err := acadSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
 		{Position: 1, Key: "college", Label: "College", IsRequired: true},
 		{Position: 2, Key: "degree", Label: "Degree", IsRequired: true},
@@ -715,8 +715,8 @@ func TestScaleBaseline(t *testing.T) {
 	pool := cluster.cloneDatabase(t, "baseline")
 	ctx := context.Background()
 
-	acadSvc := academic.NewService(pool)
-	csvSvc := csvimport.NewService(pool, acadSvc)
+	acadSvc := academic.NewService(pool, time.UTC)
+	csvSvc := csvimport.NewService(pool, acadSvc, time.UTC)
 	csvPayload := generateOnboard3000CSV(t, cluster.levels, cluster.openGroups)
 
 	// Measure Preflight.
@@ -868,8 +868,8 @@ func measurePeakHeapDelta(fn func()) (elapsed time.Duration, peakHeapDelta uint6
 func runOnboard3000ThroughputCheck(tb testing.TB, pool *pgxpool.Pool, levels []academic.HierarchyLevel, openGroups []map[string]*string) (preMS, execMS float64, preStats, execStats csvStatMetrics, execJSONLen int, peakHeapBytes uint64) {
 	tb.Helper()
 	ctx := context.Background()
-	acadSvc := academic.NewService(pool)
-	csvSvc := csvimport.NewService(pool, acadSvc)
+	acadSvc := academic.NewService(pool, time.UTC)
+	csvSvc := csvimport.NewService(pool, acadSvc, time.UTC)
 	csvPayload := generateOnboard3000CSV(tb, levels, openGroups)
 
 	if err := resetCSVStatStatements(ctx, pool); err != nil {

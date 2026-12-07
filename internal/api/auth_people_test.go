@@ -65,11 +65,12 @@ func newAuthTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	}
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:          pool,
-		WebFS:         web.DistFS,
-		Logger:        logger,
-		AuthService:   authSvc,
-		PersonService: person.NewService(pool),
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              logger,
+		InstitutionLocation: time.UTC,
+		AuthService:         authSvc,
+		PersonService:       person.NewService(pool, time.UTC),
 	})
 
 	srv := httptest.NewServer(router)
@@ -481,7 +482,7 @@ func TestListPeopleRoleFilterAPI(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 	empG := "EMP-GR1"
 	guest, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Guest Prof", Email: "guest-role@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empG,

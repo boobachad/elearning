@@ -84,7 +84,7 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
 
-	svc := person.NewService(pool)
+	svc := person.NewService(pool, time.UTC)
 
 	// MANAGEMENT cannot create ADMIN or MANAGEMENT accounts.
 	_, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
@@ -211,7 +211,7 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
 
-	svc := person.NewService(pool)
+	svc := person.NewService(pool, time.UTC)
 	admin, err := person.BootstrapAdmin(ctx, pool, "Admin", "admin@example.edu")
 	if err != nil {
 		t.Fatalf("bootstrap admin: %v", err)
@@ -333,7 +333,7 @@ func TestListPeopleRolePushdownAndValidation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := person.NewService(pool)
+	svc := person.NewService(pool, time.UTC)
 
 	if _, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
 		Name:       "Visiting Prof",
@@ -361,5 +361,122 @@ func TestListPeopleRolePushdownAndValidation(t *testing.T) {
 		t.Fatalf("expected 400 error on invalid role filter")
 	} else if pErr, ok := person.AsError(err); !ok || pErr.Status != http.StatusBadRequest {
 		t.Fatalf("expected 400 status, got %v", err)
+	}
+}
+
+func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	pSvc := person.NewService(pool, time.UTC)
+
+	stu, err := pSvc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
+		Name:             "Timeline Student",
+		Email:            "timeline-stu@example.edu",
+		Roles:            []auth.Role{auth.RoleStudent},
+		EnrollmentNumber: strPtr("ENR-TL-1"),
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+	inst, err := pSvc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
+		Name:       "Timeline Instructor",
+		Email:      "timeline-inst@example.edu",
+		Roles:      []auth.Role{auth.RoleGuestInstructor},
+		EmployeeID: strPtr("EMP-TL-1"),
+	})
+	if err != nil {
+		t.Fatalf("create instructor: %v", err)
+	}
+
+	var lvlID, agHistID, agCurrID, sgOpenID, sgClosedID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO academic_hierarchy_levels (position, key, label, is_required, tier_role)
+		VALUES (1, 'batch', 'Batch', true, 'INTAKE') RETURNING id
+	`).Scan(&lvlID); err != nil {
+		t.Fatalf("insert level: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from)
+		VALUES ('tl000001', 'batch=2025', '2025 tl000001', '{"batch":"2025"}', '{"batch":"2025"}', CURRENT_DATE - 30)
+		RETURNING id
+	`).Scan(&agHistID); err != nil {
+		t.Fatalf("insert agHist: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from)
+		VALUES ('tl000002', 'batch=2026', '2026 tl000002', '{"batch":"2026"}', '{"batch":"2026"}', CURRENT_DATE - 30)
+		RETURNING id
+	`).Scan(&agCurrID); err != nil {
+		t.Fatalf("insert agCurr: %v", err)
+	}
+
+	t1 := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Second)
+	t2 := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+		VALUES ($1, $3, $4, $5), ($2, $3, $5, NULL)
+	`, agHistID, agCurrID, stu.ID, t1, t2); err != nil {
+		t.Fatalf("insert memberships: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO academic_group_instructor_allocations (academic_group_id, instructor_id)
+		VALUES ($1, $2)
+	`, agCurrID, inst.ID); err != nil {
+		t.Fatalf("insert allocation: %v", err)
+	}
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO special_groups (anchor_id, name, effective_from, closed_at)
+		VALUES ('sg000001', 'Active Club', CURRENT_DATE - 10, NULL) RETURNING id
+	`).Scan(&sgOpenID); err != nil {
+		t.Fatalf("insert open sg: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO special_groups (anchor_id, name, effective_from, closed_at)
+		VALUES ('sg000002', 'Closed Now Club', CURRENT_DATE - 10, now()) RETURNING id
+	`).Scan(&sgClosedID); err != nil {
+		t.Fatalf("insert closed sg: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO special_group_memberships (special_group_id, person_id)
+		VALUES ($1, $3), ($2, $3)
+	`, sgOpenID, sgClosedID, stu.ID); err != nil {
+		t.Fatalf("insert sg memberships: %v", err)
+	}
+
+	stuDash, err := pSvc.GetPersonDashboard(ctx, stu.ID, stu.ID, uuid.Nil)
+	if err != nil {
+		t.Fatalf("student dashboard: %v", err)
+	}
+	if len(stuDash.AcademicGroups) != 2 {
+		t.Fatalf("expected 2 student academic groups, got %d", len(stuDash.AcademicGroups))
+	}
+	byID := map[uuid.UUID]person.AcademicGroupSummary{}
+	for _, g := range stuDash.AcademicGroups {
+		byID[g.ID] = g
+	}
+	hist := byID[agHistID]
+	curr := byID[agCurrID]
+	if hist.MembershipStartedAt == nil || hist.MembershipEndedAt == nil || hist.MembershipIsActive == nil || *hist.MembershipIsActive {
+		t.Fatalf("expected ended membership timeline for hist group, got %+v", hist)
+	}
+	if curr.MembershipStartedAt == nil || curr.MembershipEndedAt != nil || curr.MembershipIsActive == nil || !*curr.MembershipIsActive {
+		t.Fatalf("expected active membership timeline for curr group, got %+v", curr)
+	}
+	if stuDash.SpecialGroupCount != 1 || len(stuDash.SpecialGroups) != 1 || stuDash.SpecialGroups[0].ID != sgOpenID {
+		t.Fatalf("expected closed_at special group excluded from dashboard, got count=%d groups=%+v", stuDash.SpecialGroupCount, stuDash.SpecialGroups)
+	}
+
+	instDash, err := pSvc.GetPersonDashboard(ctx, inst.ID, inst.ID, uuid.Nil)
+	if err != nil {
+		t.Fatalf("instructor dashboard: %v", err)
+	}
+	if len(instDash.AcademicGroups) != 1 {
+		t.Fatalf("expected 1 instructor academic group, got %d", len(instDash.AcademicGroups))
+	}
+	alloc := instDash.AcademicGroups[0]
+	if alloc.MembershipStartedAt != nil || alloc.MembershipEndedAt != nil || alloc.MembershipIsActive != nil {
+		t.Fatalf("expected nil membership timeline fields for pure instructor allocation, got %+v", alloc)
 	}
 }

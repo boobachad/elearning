@@ -88,7 +88,7 @@ func newSessionStorageTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool,
 	if err := storageSvc.EnsureBucket(ctx); err != nil {
 		t.Fatalf("EnsureBucket: %v", err)
 	}
-	sessionSvc := session.NewService(pool, storageSvc)
+	sessionSvc := session.NewService(pool, storageSvc, time.UTC)
 
 	authSvc := auth.NewService(pool, auth.Config{
 		GoogleClientID: "test-google-client",
@@ -112,16 +112,17 @@ func newSessionStorageTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool,
 	}
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:            pool,
-		WebFS:           web.DistFS,
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		S3Endpoint:      s3Endpoint,
-		S3UseSSL:        false,
-		AuthService:     authSvc,
-		PersonService:   person.NewService(pool),
-		AcademicService: academic.NewService(pool),
-		StorageService:  storageSvc,
-		SessionService:  sessionSvc,
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		InstitutionLocation: time.UTC,
+		S3Endpoint:          s3Endpoint,
+		S3UseSSL:            false,
+		AuthService:         authSvc,
+		PersonService:       person.NewService(pool, time.UTC),
+		AcademicService:     academic.NewService(pool, time.UTC),
+		StorageService:      storageSvc,
+		SessionService:      sessionSvc,
 	})
 
 	srv := httptest.NewServer(router)
@@ -199,7 +200,7 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
 	facEmp := "FAC-API-1"
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Faculty Author", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &facEmp,
@@ -220,7 +221,7 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 		t.Fatalf("create student: %v", err)
 	}
 
-	acSvc := academic.NewService(pool)
+	acSvc := academic.NewService(pool, time.UTC)
 	if _, err := acSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
 		{Position: 1, Key: "college", Label: "College", IsRequired: true},
 		{Position: 2, Key: "batch", Label: "Batch", IsRequired: true},

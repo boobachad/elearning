@@ -69,7 +69,7 @@ func TestHierarchyValidationAndLockInvariant(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 
 	// Missing INTAKE tier must fail.
 	_, err := svc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
@@ -181,7 +181,7 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := time.Now().UTC()
@@ -327,7 +327,7 @@ func TestAcademicGroupsPrefixQueryNoneAndBulkClose(t *testing.T) {
 	}
 
 	// Bulk close g1 (OPEN), gClosed (CLOSED), gFuture (NOT_STARTED) -> updates 1, skips 2.
-	bulkRes, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID, gClosed.ID, gFuture.ID}, today)
+	bulkRes, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{g1.ID, gClosed.ID, gFuture.ID}, false, &today)
 	if err != nil {
 		t.Fatalf("BulkCloseAcademicGroups failed: %v", err)
 	}
@@ -340,8 +340,8 @@ func TestStudentPlacementsProgressionCorrectionConcludeAndBtreeGist(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := time.Now().UTC()
@@ -475,8 +475,8 @@ func TestSubjectsSpecialGroupsAndPersonCounts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := time.Now().UTC()
@@ -607,7 +607,7 @@ func TestBatchCreateAcademicGroups(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := academic.NormalizeDate(time.Now().UTC())
@@ -703,7 +703,7 @@ func TestHierarchyEvolutionRaggedUniversity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := academic.NormalizeDate(time.Now().UTC())
@@ -862,7 +862,7 @@ func TestNoneSentinelNormalizedToNilOnWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	seedHierarchy(t, svc)
 
 	today := time.Now().UTC()
@@ -913,7 +913,7 @@ func TestPaginationResolveTierCountsAndSubjectsLightweight(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
 
-	svc := academic.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
 	viewer := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleManagement}
 	student := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleStudent}
 	today := time.Now().UTC().Truncate(24 * time.Hour)
@@ -1010,8 +1010,8 @@ func TestBulkPromoteConcludeMapAndRosterExportService(t *testing.T) {
 	t.Parallel()
 	pool := pgtest.NewPool(t)
 	ctx := context.Background()
-	svc := academic.NewService(pool)
-	pSvc := person.NewService(pool)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
 
 	_, err := svc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
 		{Position: 1, Key: "college", Label: "College", IsRequired: true, TierRole: academic.TierRoleStructural},
@@ -1303,5 +1303,197 @@ func TestBulkPromoteConcludeMapAndRosterExportService(t *testing.T) {
 	map2, err := svc.BulkMapSubjectsToGroups(ctx, []uuid.UUID{sub1.ID, sub2.ID}, []uuid.UUID{s1.ID, s2.ID})
 	if err != nil || map2.NewlyMappedCount != 0 || map2.TotalPairs != 4 {
 		t.Fatalf("unexpected second BulkMapSubjectsToGroups: %+v err=%v", map2, err)
+	}
+}
+
+func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T) {
+	t.Parallel()
+	pool := pgtest.NewPool(t)
+	ctx := context.Background()
+
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
+
+	_, err := svc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
+		{Position: 1, Key: "college", Label: "College", IsRequired: true, TierRole: academic.TierRoleStructural},
+		{Position: 2, Key: "batch", Label: "Batch", IsRequired: true, TierRole: academic.TierRoleIntake},
+		{Position: 3, Key: "semester", Label: "Semester", IsRequired: true, TierRole: academic.TierRoleTerm},
+	})
+	if err != nil {
+		t.Fatalf("PutHierarchy: %v", err)
+	}
+
+	admin := seedPerson(t, pSvc, "Admin", "admin-close@test.edu", auth.RoleAdmin, "EMP-C1")
+	viewer := auth.SessionPrincipal{PersonID: admin.ID, ActiveRole: auth.RoleAdmin}
+
+	today := academic.NormalizeDate(time.Now().UTC())
+	tomorrow := today.AddDate(0, 0, 1)
+	yesterday := today.AddDate(0, 0, -1)
+
+	gSameDay, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2025-2029"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: today,
+	})
+	if err != nil {
+		t.Fatalf("create gSameDay: %v", err)
+	}
+	gTarget, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2026-2030"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: yesterday,
+	})
+	if err != nil {
+		t.Fatalf("create gTarget: %v", err)
+	}
+	gFuture, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2027-2031"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: tomorrow,
+	})
+	if err != nil {
+		t.Fatalf("create gFuture: %v", err)
+	}
+
+	detainedStu := seedPerson(t, pSvc, "Detained Stu", "detained@test.edu", auth.RoleStudent, "ENR-DET-1")
+	sameIntakeStu := seedPerson(t, pSvc, "Same Intake Stu", "same-intake@test.edu", auth.RoleStudent, "ENR-SAM-1")
+
+	if _, err := svc.CreateInitialPlacement(ctx, detainedStu.ID, gSameDay.ID, time.Now().UTC().Add(-2*time.Hour)); err != nil {
+		t.Fatalf("place detainedStu: %v", err)
+	}
+	if _, err := svc.CreateInitialPlacement(ctx, sameIntakeStu.ID, gTarget.ID, time.Now().UTC().Add(-2*time.Hour)); err != nil {
+		t.Fatalf("place sameIntakeStu: %v", err)
+	}
+
+	// Reject close_now=true with future effective_to, and close_now=false without effective_to.
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gSameDay.ID}, true, &tomorrow); err == nil {
+		t.Fatalf("expected 400 for close_now=true with future effective_to")
+	}
+	if _, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gSameDay.ID}, false, nil); err == nil {
+		t.Fatalf("expected 400 for close_now=false without effective_to")
+	}
+
+	// Close gSameDay on effective_from == today with close_now=true and nil effective_to.
+	closeRes, err := svc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gSameDay.ID}, true, nil)
+	if err != nil || closeRes.UpdatedCount != 1 {
+		t.Fatalf("expected close_now=true to close gSameDay, got %+v err=%v", closeRes, err)
+	}
+
+	// Verify closed_at != nil, effective_to == nil, lifecycle_state == CLOSED, active_student_count == 1 (membership untouched).
+	detail, err := svc.GetAcademicGroupBySlug(ctx, viewer, gSameDay.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupBySlug: %v", err)
+	}
+	if detail.LifecycleState != academic.LifecycleClosed || detail.ClosedAt == nil || detail.EffectiveTo != nil || detail.ActiveStudentCount != 1 {
+		t.Fatalf("unexpected closed gSameDay detail: %+v", detail)
+	}
+
+	// Filter CLOSED cohorts with has_active_students=true vs false.
+	hasTrue := true
+	withActive, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{
+		Lifecycle:         academic.LifecycleClosed,
+		HasActiveStudents: &hasTrue,
+	})
+	if err != nil || len(withActive.Items) != 1 || withActive.Items[0].ID != gSameDay.ID || withActive.TotalCount != 1 {
+		t.Fatalf("expected 1 CLOSED group with active students, got %+v err=%v", withActive, err)
+	}
+
+	// UpdateAcademicGroup: close NOT_STARTED group, reject contradictory flags & invalid range, reopen gSameDay.
+	if _, err := svc.UpdateAcademicGroup(ctx, gFuture.Slug, academic.UpdateAcademicGroupInput{
+		CloseNow: true, ClearClosedAt: true,
+	}); err == nil {
+		t.Fatalf("expected 400 for contradictory close_now + clear_closed_at")
+	}
+	if _, err := svc.UpdateAcademicGroup(ctx, gFuture.Slug, academic.UpdateAcademicGroupInput{
+		EffectiveTo: &today,
+	}); err == nil {
+		t.Fatalf("expected 400 INVALID_DATE_RANGE when effective_to < effective_from")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Code != academic.ErrCodeInvalidDateRange {
+		t.Fatalf("expected INVALID_DATE_RANGE, got %v", err)
+	}
+	closedFuture, err := svc.UpdateAcademicGroup(ctx, gFuture.Slug, academic.UpdateAcademicGroupInput{CloseNow: true})
+	if err != nil || closedFuture.LifecycleState != academic.LifecycleClosed || closedFuture.ClosedAt == nil {
+		t.Fatalf("expected gFuture closed via UpdateAcademicGroup, got %+v err=%v", closedFuture, err)
+	}
+
+	// Reopen gSameDay, then close again so BulkPromoteCohorts from CLOSED source can be tested.
+	reopened, err := svc.UpdateAcademicGroup(ctx, gSameDay.Slug, academic.UpdateAcademicGroupInput{ClearClosedAt: true})
+	if err != nil || reopened.LifecycleState != academic.LifecycleOpen || reopened.ClosedAt != nil {
+		t.Fatalf("expected gSameDay reopened, got %+v err=%v", reopened, err)
+	}
+	if _, err := svc.UpdateAcademicGroup(ctx, gSameDay.Slug, academic.UpdateAcademicGroupInput{
+		EffectiveTo: &today, CloseNow: true,
+	}); err != nil {
+		t.Fatalf("re-close gSameDay with effective_to=today: %v", err)
+	}
+
+	// BulkPromoteCohorts from CLOSED gSameDay into OPEN gTarget (batch 2025-2029 -> 2026-2030) with CloseSourceGroups=true
+	// must succeed and preserve gSameDay's existing effective_to.
+	promRes, err := svc.BulkPromoteCohorts(ctx, viewer, academic.BulkPromoteInput{
+		SourceGroupIDs:    []uuid.UUID{gSameDay.ID},
+		TierOverrides:     map[string]*string{"batch": strPtr("2026-2030")},
+		EffectiveAt:       time.Now().UTC().Add(-30 * time.Minute),
+		CloseSourceGroups: true,
+		SourceCloseDate:   &today,
+	})
+	if err != nil || promRes.PromotedCount != 1 {
+		t.Fatalf("expected BulkPromoteCohorts from CLOSED source to promote 1 detained student, got %+v err=%v", promRes, err)
+	}
+
+	// Check origin_intake on gTarget roster: detainedStu -> "2025-2029", sameIntakeStu -> nil.
+	roster, err := svc.GetAcademicGroupRoster(ctx, viewer, gTarget.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupRoster: %v", err)
+	}
+	originByStudent := map[uuid.UUID]*string{}
+	for _, m := range roster.Members {
+		originByStudent[m.StudentID] = m.OriginIntake
+	}
+	if originByStudent[detainedStu.ID] == nil || *originByStudent[detainedStu.ID] != "2025-2029" {
+		t.Fatalf("expected detainedStu origin_intake='2025-2029', got %v", originByStudent[detainedStu.ID])
+	}
+	if originByStudent[sameIntakeStu.ID] != nil {
+		t.Fatalf("expected sameIntakeStu origin_intake=nil, got %v", *originByStudent[sameIntakeStu.ID])
+	}
+
+	// Non-UTC timezone boundary check: compare Pacific/Kiritimati (UTC+14) vs Pacific/Niue (UTC-11) which are 25h apart.
+	locPlus14, _ := time.LoadLocation("Pacific/Kiritimati")
+	locMinus11, _ := time.LoadLocation("Pacific/Niue")
+	todayPlus14 := academic.NormalizeDate(time.Now().In(locPlus14))
+	todayMinus11 := academic.NormalizeDate(time.Now().In(locMinus11))
+	if todayPlus14.Equal(todayMinus11) {
+		t.Fatalf("expected Pacific/Kiritimati and Pacific/Niue calendar dates to differ")
+	}
+	svcPlus14 := academic.NewService(pool, locPlus14)
+	svcMinus11 := academic.NewService(pool, locMinus11)
+	gEdge, err := svcPlus14.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2028-2032"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: todayPlus14,
+	})
+	if err != nil {
+		t.Fatalf("create gEdge: %v", err)
+	}
+	if gEdge.LifecycleState != academic.LifecycleOpen {
+		t.Fatalf("expected gEdge OPEN in Pacific/Kiritimati, got %s", gEdge.LifecycleState)
+	}
+	gEdgeFromMinus11, err := svcMinus11.GetAcademicGroupBySlug(ctx, viewer, gEdge.Slug)
+	if err != nil {
+		t.Fatalf("get gEdge in Pacific/Niue: %v", err)
+	}
+	if gEdgeFromMinus11.LifecycleState != academic.LifecycleNotStarted {
+		t.Fatalf("expected gEdge NOT_STARTED in Pacific/Niue, got %s", gEdgeFromMinus11.LifecycleState)
 	}
 }

@@ -138,9 +138,9 @@ FROM (
         m.val AS membership_id,
         s.val AS student_id,
         t.val AS target_group_id
-    FROM unnest($1::uuid[]) WITH ORDINALITY AS m(val, ord)
-    JOIN unnest($2::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
-    JOIN unnest($3::uuid[]) WITH ORDINALITY AS t(val, ord) USING (ord)
+    FROM unnest($2::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest($3::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest($4::uuid[]) WITH ORDINALITY AS t(val, ord) USING (ord)
 ) AS u
 JOIN persons p ON p.id = u.student_id
 JOIN academic_groups ag ON ag.id = u.target_group_id
@@ -148,19 +148,26 @@ WHERE agm.id = u.membership_id
   AND agm.student_id = u.student_id
   AND agm.ended_at IS NULL
   AND p.account_status = 'ACTIVE'
-  AND ag.effective_from <= CURRENT_DATE
-  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+  AND ag.closed_at IS NULL
+  AND ag.effective_from <= (now() AT TIME ZONE $1::text)::date
+  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE $1::text)::date)
 RETURNING agm.id
 `
 
 type CorrectStudentMembershipsBatchParams struct {
+	InstitutionTz  string        `json:"institution_tz"`
 	MembershipIds  []pgtype.UUID `json:"membership_ids"`
 	StudentIds     []pgtype.UUID `json:"student_ids"`
 	TargetGroupIds []pgtype.UUID `json:"target_group_ids"`
 }
 
 func (q *Queries) CorrectStudentMembershipsBatch(ctx context.Context, arg CorrectStudentMembershipsBatchParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, correctStudentMembershipsBatch, arg.MembershipIds, arg.StudentIds, arg.TargetGroupIds)
+	rows, err := q.db.Query(ctx, correctStudentMembershipsBatch,
+		arg.InstitutionTz,
+		arg.MembershipIds,
+		arg.StudentIds,
+		arg.TargetGroupIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -204,9 +211,11 @@ RETURNING
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $8::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $8::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -221,6 +230,7 @@ type CreateAcademicGroupsBatchParams struct {
 	TiersLowerList [][]byte      `json:"tiers_lower_list"`
 	EffectiveFroms []pgtype.Date `json:"effective_froms"`
 	EffectiveTos   []pgtype.Date `json:"effective_tos"`
+	InstitutionTz  string        `json:"institution_tz"`
 }
 
 type CreateAcademicGroupsBatchRow struct {
@@ -231,6 +241,7 @@ type CreateAcademicGroupsBatchRow struct {
 	TiersLower     []byte             `json:"tiers_lower"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
@@ -245,6 +256,7 @@ func (q *Queries) CreateAcademicGroupsBatch(ctx context.Context, arg CreateAcade
 		arg.TiersLowerList,
 		arg.EffectiveFroms,
 		arg.EffectiveTos,
+		arg.InstitutionTz,
 	)
 	if err != nil {
 		return nil, err
@@ -261,6 +273,7 @@ func (q *Queries) CreateAcademicGroupsBatch(ctx context.Context, arg CreateAcade
 			&i.TiersLower,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -406,16 +419,23 @@ SELECT
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
     updated_at
 FROM academic_groups
-WHERE anchor_id = ANY($1::text[])
+WHERE anchor_id = ANY($2::text[])
 `
+
+type GetAcademicGroupsByAnchorIDsParams struct {
+	InstitutionTz string   `json:"institution_tz"`
+	AnchorIds     []string `json:"anchor_ids"`
+}
 
 type GetAcademicGroupsByAnchorIDsRow struct {
 	ID             pgtype.UUID        `json:"id"`
@@ -425,13 +445,14 @@ type GetAcademicGroupsByAnchorIDsRow struct {
 	TiersLower     []byte             `json:"tiers_lower"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetAcademicGroupsByAnchorIDs(ctx context.Context, anchorIds []string) ([]GetAcademicGroupsByAnchorIDsRow, error) {
-	rows, err := q.db.Query(ctx, getAcademicGroupsByAnchorIDs, anchorIds)
+func (q *Queries) GetAcademicGroupsByAnchorIDs(ctx context.Context, arg GetAcademicGroupsByAnchorIDsParams) ([]GetAcademicGroupsByAnchorIDsRow, error) {
+	rows, err := q.db.Query(ctx, getAcademicGroupsByAnchorIDs, arg.InstitutionTz, arg.AnchorIds)
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +468,7 @@ func (q *Queries) GetAcademicGroupsByAnchorIDs(ctx context.Context, anchorIds []
 			&i.TiersLower,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -469,16 +491,23 @@ SELECT
     tiers,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
     updated_at
 FROM academic_groups
-WHERE id = ANY($1::uuid[])
+WHERE id = ANY($2::uuid[])
 `
+
+type GetAcademicGroupsByIDsParams struct {
+	InstitutionTz string        `json:"institution_tz"`
+	Ids           []pgtype.UUID `json:"ids"`
+}
 
 type GetAcademicGroupsByIDsRow struct {
 	ID             pgtype.UUID        `json:"id"`
@@ -487,13 +516,14 @@ type GetAcademicGroupsByIDsRow struct {
 	Tiers          []byte             `json:"tiers"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetAcademicGroupsByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetAcademicGroupsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, getAcademicGroupsByIDs, ids)
+func (q *Queries) GetAcademicGroupsByIDs(ctx context.Context, arg GetAcademicGroupsByIDsParams) ([]GetAcademicGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getAcademicGroupsByIDs, arg.InstitutionTz, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -508,6 +538,7 @@ func (q *Queries) GetAcademicGroupsByIDs(ctx context.Context, ids []pgtype.UUID)
 			&i.Tiers,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -907,16 +938,23 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
     updated_at
 FROM special_groups
-WHERE anchor_id = ANY($1::text[])
+WHERE anchor_id = ANY($2::text[])
 `
+
+type GetSpecialGroupsByAnchorIDsParams struct {
+	InstitutionTz string   `json:"institution_tz"`
+	AnchorIds     []string `json:"anchor_ids"`
+}
 
 type GetSpecialGroupsByAnchorIDsRow struct {
 	ID             pgtype.UUID        `json:"id"`
@@ -925,13 +963,14 @@ type GetSpecialGroupsByAnchorIDsRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetSpecialGroupsByAnchorIDs(ctx context.Context, anchorIds []string) ([]GetSpecialGroupsByAnchorIDsRow, error) {
-	rows, err := q.db.Query(ctx, getSpecialGroupsByAnchorIDs, anchorIds)
+func (q *Queries) GetSpecialGroupsByAnchorIDs(ctx context.Context, arg GetSpecialGroupsByAnchorIDsParams) ([]GetSpecialGroupsByAnchorIDsRow, error) {
+	rows, err := q.db.Query(ctx, getSpecialGroupsByAnchorIDs, arg.InstitutionTz, arg.AnchorIds)
 	if err != nil {
 		return nil, err
 	}
@@ -946,6 +985,7 @@ func (q *Queries) GetSpecialGroupsByAnchorIDs(ctx context.Context, anchorIds []s
 			&i.Description,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -968,16 +1008,23 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
     updated_at
 FROM special_groups
-WHERE id = ANY($1::uuid[])
+WHERE id = ANY($2::uuid[])
 `
+
+type GetSpecialGroupsByIDsParams struct {
+	InstitutionTz string        `json:"institution_tz"`
+	Ids           []pgtype.UUID `json:"ids"`
+}
 
 type GetSpecialGroupsByIDsRow struct {
 	ID             pgtype.UUID        `json:"id"`
@@ -986,13 +1033,14 @@ type GetSpecialGroupsByIDsRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetSpecialGroupsByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetSpecialGroupsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, getSpecialGroupsByIDs, ids)
+func (q *Queries) GetSpecialGroupsByIDs(ctx context.Context, arg GetSpecialGroupsByIDsParams) ([]GetSpecialGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getSpecialGroupsByIDs, arg.InstitutionTz, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1007,6 +1055,7 @@ func (q *Queries) GetSpecialGroupsByIDs(ctx context.Context, ids []pgtype.UUID) 
 			&i.Description,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,

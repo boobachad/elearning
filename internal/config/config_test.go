@@ -45,6 +45,12 @@ func TestLoadSuccessWithDefaults(t *testing.T) {
 	if cfg.SessionMaxTTL != 30*24*time.Hour {
 		t.Fatalf("expected SessionMaxTTL 720h, got %v", cfg.SessionMaxTTL)
 	}
+	if cfg.InstitutionTimezone != "UTC" {
+		t.Fatalf("expected default InstitutionTimezone UTC, got %q", cfg.InstitutionTimezone)
+	}
+	if cfg.InstitutionLocation == nil || cfg.InstitutionLocation.String() != "UTC" {
+		t.Fatalf("expected default InstitutionLocation UTC, got %v", cfg.InstitutionLocation)
+	}
 }
 
 func TestLoadFailsOnMissingRequiredEnv(t *testing.T) {
@@ -133,5 +139,29 @@ func TestLoadRejectsInvalidTypedValues(t *testing.T) {
 	t.Setenv("SESSION_MAX_TTL", "24h")
 	if _, err := config.Load(); err == nil {
 		t.Fatalf("expected idle TTL > max TTL to fail")
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("SESSION_IDLE_TTL", "")
+	t.Setenv("SESSION_MAX_TTL", "")
+	t.Setenv("INSTITUTION_TIMEZONE", "Local")
+	if _, err := config.Load(); err == nil {
+		t.Fatalf("expected INSTITUTION_TIMEZONE=Local to fail")
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("INSTITUTION_TIMEZONE", "Invalid/Zone")
+	if _, err := config.Load(); err == nil {
+		t.Fatalf("expected invalid INSTITUTION_TIMEZONE to fail")
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("INSTITUTION_TIMEZONE", "Asia/Kolkata")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected valid INSTITUTION_TIMEZONE Asia/Kolkata, got %v", err)
+	}
+	if cfg.InstitutionTimezone != "Asia/Kolkata" || cfg.InstitutionLocation == nil || cfg.InstitutionLocation.String() != "Asia/Kolkata" {
+		t.Fatalf("unexpected timezone config: tz=%q loc=%v", cfg.InstitutionTimezone, cfg.InstitutionLocation)
 	}
 }

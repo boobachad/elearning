@@ -53,6 +53,7 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 			StartedAt:        r.StartedAt.Time.UTC(),
 			EndedAt:          optionalTimestamptzFromPG(r.EndedAt),
 			IsActive:         r.IsActive,
+			OriginIntake:     trimOptionalString(&r.OriginIntake),
 		})
 	}
 	return AcademicGroupRoster{
@@ -74,7 +75,7 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 		if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
 			return valErr
 		}
-		if grpErr := ensureTargetGroupOpen(ctx, qtx, groupID); grpErr != nil {
+		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, groupID); grpErr != nil {
 			return grpErr
 		}
 
@@ -120,7 +121,7 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 		if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
 			return valErr
 		}
-		if grpErr := ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
+		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
 			return grpErr
 		}
 
@@ -191,7 +192,7 @@ func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGrou
 		if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
 			return valErr
 		}
-		if grpErr := ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
+		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
 			return grpErr
 		}
 
@@ -273,8 +274,11 @@ func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, ef
 	return placement, nil
 }
 
-func ensureTargetGroupOpen(ctx context.Context, q *db.Queries, groupID uuid.UUID) error {
-	grp, err := q.GetAcademicGroupByID(ctx, pgUUID(groupID))
+func (s *Service) ensureTargetGroupOpen(ctx context.Context, q *db.Queries, groupID uuid.UUID) error {
+	grp, err := q.GetAcademicGroupByID(ctx, db.GetAcademicGroupByIDParams{
+		ID:            pgUUID(groupID),
+		InstitutionTz: s.institutionTZ(),
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notFoundError("Target academic group not found")
@@ -456,8 +460,9 @@ func (s *Service) BulkPromoteCohorts(ctx context.Context, viewer auth.SessionPri
 		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 			qtx := s.queries.WithTx(tx)
 			affected, closeErr := qtx.CloseAcademicGroupsEffectiveToBatch(ctx, db.CloseAcademicGroupsEffectiveToBatchParams{
-				Ids:         pgUUIDSlice(sourceIDs),
-				EffectiveTo: pgDate(*plan.sourceCloseDate),
+				InstitutionTz: s.institutionTZ(),
+				EffectiveTo:   pgDate(*plan.sourceCloseDate),
+				Ids:           pgUUIDSlice(sourceIDs),
 			})
 			if closeErr != nil {
 				return fmt.Errorf("close source academic groups: %w", closeErr)
@@ -556,22 +561,22 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 		sourceByID[grp.ID] = grp
 	}
 
-	targetFrom := NormalizeDate(input.EffectiveAt.UTC())
+	targetFrom := NormalizeDate(input.EffectiveAt.In(s.loc))
 	if input.TargetEffectiveFrom != nil {
-		targetFrom = NormalizeDate(*input.TargetEffectiveFrom)
+		targetFrom = NormalizeDate(input.TargetEffectiveFrom.In(s.loc))
 	}
 	var targetTo *time.Time
 	if input.TargetEffectiveTo != nil {
-		d := NormalizeDate(*input.TargetEffectiveTo)
+		d := NormalizeDate(input.TargetEffectiveTo.In(s.loc))
 		targetTo = &d
 	}
 	targetRangeInvalid := targetTo != nil && targetTo.Before(targetFrom)
 
 	var sourceCloseDate *time.Time
 	if input.CloseSourceGroups {
-		d := NormalizeDate(input.EffectiveAt.UTC())
+		d := NormalizeDate(input.EffectiveAt.In(s.loc))
 		if input.SourceCloseDate != nil {
-			d = NormalizeDate(*input.SourceCloseDate)
+			d = NormalizeDate(input.SourceCloseDate.In(s.loc))
 		}
 		sourceCloseDate = &d
 	}
@@ -682,12 +687,15 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 
 	existingByKey := make(map[string]AcademicGroup, len(candidateKeys))
 	if len(candidateKeys) > 0 {
-		existingRows, lookupErr := s.queries.GetAcademicGroupsByCanonicalKeys(ctx, candidateKeys)
+		existingRows, lookupErr := s.queries.GetAcademicGroupsByCanonicalKeys(ctx, db.GetAcademicGroupsByCanonicalKeysParams{
+			InstitutionTz: s.institutionTZ(),
+			CanonicalKeys: candidateKeys,
+		})
 		if lookupErr != nil {
 			return nil, fmt.Errorf("lookup target academic groups: %w", lookupErr)
 		}
 		for _, row := range existingRows {
-			grp, mapErr := ToAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			grp, mapErr := ToAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return nil, mapErr
 			}
@@ -943,8 +951,9 @@ func (s *Service) BulkConcludeCohorts(ctx context.Context, viewer auth.SessionPr
 		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 			qtx := s.queries.WithTx(tx)
 			affected, closeErr := qtx.CloseAcademicGroupsEffectiveToBatch(ctx, db.CloseAcademicGroupsEffectiveToBatchParams{
-				Ids:         pgUUIDSlice(plan.sourceIDs),
-				EffectiveTo: pgDate(*plan.sourceCloseDate),
+				InstitutionTz: s.institutionTZ(),
+				EffectiveTo:   pgDate(*plan.sourceCloseDate),
+				Ids:           pgUUIDSlice(plan.sourceIDs),
 			})
 			if closeErr != nil {
 				return fmt.Errorf("close source academic groups: %w", closeErr)
@@ -1007,9 +1016,9 @@ func (s *Service) buildBulkConcludePlan(ctx context.Context, viewer auth.Session
 
 	var sourceCloseDate *time.Time
 	if input.CloseSourceGroups {
-		d := NormalizeDate(input.EffectiveAt.UTC())
+		d := NormalizeDate(input.EffectiveAt.In(s.loc))
 		if input.SourceCloseDate != nil {
-			d = NormalizeDate(*input.SourceCloseDate)
+			d = NormalizeDate(input.SourceCloseDate.In(s.loc))
 		}
 		sourceCloseDate = &d
 	}

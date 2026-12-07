@@ -6,9 +6,11 @@ SELECT
     tiers,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -156,9 +158,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -174,9 +178,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -193,9 +199,11 @@ SELECT
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -269,9 +277,11 @@ RETURNING
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -343,8 +353,9 @@ WHERE agm.id = u.membership_id
   AND agm.student_id = u.student_id
   AND agm.ended_at IS NULL
   AND p.account_status = 'ACTIVE'
-  AND ag.effective_from <= CURRENT_DATE
-  AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+  AND ag.closed_at IS NULL
+  AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
 RETURNING agm.id;
 
 -- name: UpsertSubjectsBatch :many

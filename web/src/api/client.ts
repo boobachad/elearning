@@ -71,8 +71,6 @@ export type CreateSpecialGroupRequest =
   components["schemas"]["CreateSpecialGroupRequest"];
 export type UpdateSpecialGroupRequest =
   components["schemas"]["UpdateSpecialGroupRequest"];
-export type CloseSpecialGroupRequest =
-  components["schemas"]["CloseSpecialGroupRequest"];
 export type AddSpecialGroupMembersRequest =
   components["schemas"]["AddSpecialGroupMembersRequest"];
 export type AddSpecialGroupInstructorsRequest =

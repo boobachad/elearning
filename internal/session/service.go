@@ -38,14 +38,19 @@ type Service struct {
 	pool       *pgxpool.Pool
 	queries    *db.Queries
 	storageSvc *storage.Service
+	loc        *time.Location
 }
 
-// NewService constructs a concrete session Service backed by PostgreSQL and storage.Service.
-func NewService(pool *pgxpool.Pool, storageSvc *storage.Service) *Service {
+// NewService constructs a concrete session Service backed by PostgreSQL, storage.Service, and an explicit institution location.
+func NewService(pool *pgxpool.Pool, storageSvc *storage.Service, loc *time.Location) *Service {
+	if loc == nil {
+		panic("session.NewService: institution location is required")
+	}
 	return &Service{
 		pool:       pool,
 		queries:    db.New(pool),
 		storageSvc: storageSvc,
+		loc:        loc,
 	}
 }
 
@@ -101,11 +106,11 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 		pgIDs := toPGUUIDs(targetIDs)
 
 		if groupType == GroupTypeAcademic {
-			if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil); err != nil {
+			if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil, s.loc.String()); err != nil {
 				return err
 			}
 		} else {
-			if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil); err != nil {
+			if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil, s.loc.String()); err != nil {
 				return err
 			}
 		}
@@ -533,11 +538,11 @@ func (s *Service) UpdateParticipants(ctx context.Context, actor auth.SessionPrin
 				subjectPtr = &sid
 			}
 			if locked.GroupType == GroupTypeAcademic {
-				if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked); err != nil {
+				if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked, s.loc.String()); err != nil {
 					return err
 				}
 			} else {
-				if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked); err != nil {
+				if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked, s.loc.String()); err != nil {
 					return err
 				}
 			}
@@ -954,8 +959,12 @@ func validateAcademicSessionGroupsTx(
 	pgIDs []pgtype.UUID,
 	subjectID *uuid.UUID,
 	excludeSession *db.GetTeachingSessionForUpdateRow,
+	institutionTZ string,
 ) error {
-	lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, pgIDs)
+	lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+		InstitutionTz: institutionTZ,
+		Ids:           pgIDs,
+	})
 	if err != nil {
 		return fmt.Errorf("lock academic groups: %w", err)
 	}
@@ -1034,8 +1043,12 @@ func validateSpecialSessionGroupsTx(
 	pgIDs []pgtype.UUID,
 	subjectID *uuid.UUID,
 	excludeSession *db.GetTeachingSessionForUpdateRow,
+	institutionTZ string,
 ) error {
-	lockedGroups, err := qtx.LockSpecialGroupsByIDs(ctx, pgIDs)
+	lockedGroups, err := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+		InstitutionTz: institutionTZ,
+		Ids:           pgIDs,
+	})
 	if err != nil {
 		return fmt.Errorf("lock special groups: %w", err)
 	}

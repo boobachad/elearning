@@ -138,17 +138,39 @@ type HierarchyConfig struct {
 
 // AcademicGroup represents a cohort across configured academic hierarchy tiers.
 type AcademicGroup struct {
-	ID             uuid.UUID
-	AnchorID       string
-	Slug           string
-	Label          string
-	CanonicalKey   string
-	Tiers          map[string]*string
-	EffectiveFrom  time.Time
-	EffectiveTo    *time.Time
-	LifecycleState string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                 uuid.UUID
+	AnchorID           string
+	Slug               string
+	Label              string
+	CanonicalKey       string
+	Tiers              map[string]*string
+	EffectiveFrom      time.Time
+	EffectiveTo        *time.Time
+	ClosedAt           *time.Time
+	ActiveStudentCount int
+	LifecycleState     string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// UpdateAcademicGroupInput holds optional patch fields for updating an AcademicGroup.
+type UpdateAcademicGroupInput struct {
+	EffectiveFrom    *time.Time
+	EffectiveTo      *time.Time
+	ClearEffectiveTo bool
+	ClearClosedAt    bool
+	CloseNow         bool
+}
+
+// WorkspaceSummary holds role-scoped workspace counts and business_today in INSTITUTION_TIMEZONE.
+type WorkspaceSummary struct {
+	HierarchyConfigured bool
+	BusinessToday       time.Time
+	AcademicGroupCount  int
+	SpecialGroupCount   int
+	SessionCount        int
+	SubjectCount        *int
+	PersonCount         *int
 }
 
 // AllocatedInstructor represents an actively allocated instructor on a group.
@@ -199,11 +221,12 @@ type BatchCreateAcademicGroupsResult struct {
 
 // ListAcademicGroupsFilter holds faceted prefix query parameters for listing AcademicGroups.
 type ListAcademicGroupsFilter struct {
-	Tiers     map[string]string
-	Lifecycle string
-	Query     string
-	Limit     int
-	Offset    int
+	Tiers             map[string]string
+	Lifecycle         string
+	HasActiveStudents *bool
+	Query             string
+	Limit             int
+	Offset            int
 }
 
 // ListAcademicGroupsResult holds paginated AcademicGroups and the total matching count.
@@ -246,6 +269,7 @@ type RosterMember struct {
 	StartedAt        time.Time
 	EndedAt          *time.Time
 	IsActive         bool
+	OriginIntake     *string
 }
 
 // AcademicGroupRoster bundles an AcademicGroup and its student membership roster.
@@ -273,6 +297,7 @@ type SpecialGroup struct {
 	Description    *string
 	EffectiveFrom  time.Time
 	EffectiveTo    *time.Time
+	ClosedAt       *time.Time
 	LifecycleState string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -311,6 +336,8 @@ type UpdateSpecialGroupInput struct {
 	EffectiveFrom    *time.Time
 	EffectiveTo      *time.Time
 	ClearEffectiveTo bool
+	ClearClosedAt    bool
+	CloseNow         bool
 }
 
 // Subject represents a globally unique Subject and its mapped AcademicGroup count/IDs.

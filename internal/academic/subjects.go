@@ -185,7 +185,10 @@ func (s *Service) MapSubjectToGroups(ctx context.Context, subjectID uuid.UUID, g
 			return fmt.Errorf("lookup subject: %w", err)
 		}
 
-		locked, err := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(uniqueGroups))
+		locked, err := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+		InstitutionTz: s.institutionTZ(),
+		Ids:           pgUUIDSlice(uniqueGroups),
+	})
 		if err != nil {
 			return fmt.Errorf("lock academic groups: %w", err)
 		}
@@ -249,7 +252,10 @@ func (s *Service) BulkMapSubjectsToGroups(ctx context.Context, subjectIDs, group
 			return notFoundError("One or more subjects were not found")
 		}
 
-		lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, pgUUIDSlice(uniqueGroups))
+		lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+		InstitutionTz: s.institutionTZ(),
+		Ids:           pgUUIDSlice(uniqueGroups),
+	})
 		if err != nil {
 			return fmt.Errorf("lock academic groups: %w", err)
 		}

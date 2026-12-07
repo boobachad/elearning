@@ -105,8 +105,8 @@ func setupStorageFixture(t *testing.T) storageFixture {
 		t.Fatalf("EnsureBucket: %v", err)
 	}
 
-	pSvc := person.NewService(pool)
-	acSvc := academic.NewService(pool)
+	pSvc := person.NewService(pool, time.UTC)
+	acSvc := academic.NewService(pool, time.UTC)
 
 	adminSum, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Admin", Email: "admin@storage.test", Roles: []auth.Role{auth.RoleAdmin},

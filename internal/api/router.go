@@ -65,20 +65,21 @@ func (c RateLimitConfig) withDefaults() RateLimitConfig {
 
 // RouterOptions configures the HTTP router, concrete domain services, embedded SPA, and logger.
 type RouterOptions struct {
-	Pool             *pgxpool.Pool
-	WebFS            fs.FS
-	Logger           *slog.Logger
-	AuthConfig       auth.Config
-	AuthService      *auth.Service
-	PersonService    *person.Service
-	AcademicService  *academic.Service
-	StorageService   *storage.Service
-	SessionService   *session.Service
-	CSVImportService *csvimport.Service
-	AuditRecorder    *audit.Recorder
-	RateLimit        RateLimitConfig
-	S3Endpoint       string
-	S3UseSSL         bool
+	Pool                *pgxpool.Pool
+	WebFS               fs.FS
+	Logger              *slog.Logger
+	InstitutionLocation *time.Location
+	AuthConfig          auth.Config
+	AuthService         *auth.Service
+	PersonService       *person.Service
+	AcademicService     *academic.Service
+	StorageService      *storage.Service
+	SessionService      *session.Service
+	CSVImportService    *csvimport.Service
+	AuditRecorder       *audit.Recorder
+	RateLimit           RateLimitConfig
+	S3Endpoint          string
+	S3UseSSL            bool
 }
 
 var publicRoutes = map[string]bool{
@@ -101,6 +102,7 @@ var routeCapabilities = map[string]auth.Capability{
 	"DELETE /api/v1/persons/{id}/google":                                 auth.CapPersonGoogleUnlink,
 	"PUT /api/v1/academic-hierarchy":                                     auth.CapAcademicHierarchyManage,
 	"POST /api/v1/academic-groups":                                       auth.CapAcademicGroupCreate,
+	"PATCH /api/v1/academic-groups/{slug}":                               auth.CapAcademicGroupUpdate,
 	"POST /api/v1/academic-groups/batch-create":                          auth.CapAcademicGroupCreate,
 	"POST /api/v1/academic-groups/bulk-close":                            auth.CapAcademicGroupUpdate,
 	"POST /api/v1/academic-groups/bulk-promote/preview":                  auth.CapStudentAcademicGroupTransition,
@@ -119,7 +121,6 @@ var routeCapabilities = map[string]auth.Capability{
 	"POST /api/v1/academic-groups/placements/conclude":                   auth.CapStudentAcademicGroupConclude,
 	"POST /api/v1/special-groups":                                        auth.CapSpecialGroupCreate,
 	"PATCH /api/v1/special-groups/{slug}":                                auth.CapSpecialGroupUpdate,
-	"POST /api/v1/special-groups/{slug}/close":                           auth.CapSpecialGroupClose,
 	"POST /api/v1/special-groups/{slug}/members":                         auth.CapSpecialGroupUpdate,
 	"DELETE /api/v1/special-groups/{slug}/members/{personId}":            auth.CapSpecialGroupUpdate,
 	"POST /api/v1/special-groups/{slug}/instructors":                     auth.CapInstructorGroupAssign,
@@ -155,6 +156,10 @@ var routeCapabilities = map[string]auth.Capability{
 // CSRF enforcement, opaque session AuthMiddleware, capability enforcement, OpenAPI strict-server
 // endpoints, and embedded SPA static/fallback serving.
 func NewRouter(opts RouterOptions) http.Handler {
+	if opts.InstitutionLocation == nil {
+		panic("api.NewRouter: InstitutionLocation is required")
+	}
+
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -171,11 +176,11 @@ func NewRouter(opts RouterOptions) http.Handler {
 	}
 	personSvc := opts.PersonService
 	if personSvc == nil {
-		personSvc = person.NewService(opts.Pool)
+		personSvc = person.NewService(opts.Pool, opts.InstitutionLocation)
 	}
 	academicSvc := opts.AcademicService
 	if academicSvc == nil {
-		academicSvc = academic.NewService(opts.Pool)
+		academicSvc = academic.NewService(opts.Pool, opts.InstitutionLocation)
 	}
 	storageSvc := opts.StorageService
 	if storageSvc == nil {
@@ -183,11 +188,11 @@ func NewRouter(opts RouterOptions) http.Handler {
 	}
 	sessionSvc := opts.SessionService
 	if sessionSvc == nil {
-		sessionSvc = session.NewService(opts.Pool, storageSvc)
+		sessionSvc = session.NewService(opts.Pool, storageSvc, opts.InstitutionLocation)
 	}
 	csvImportSvc := opts.CSVImportService
 	if csvImportSvc == nil {
-		csvImportSvc = csvimport.NewService(opts.Pool, academicSvc)
+		csvImportSvc = csvimport.NewService(opts.Pool, academicSvc, opts.InstitutionLocation)
 	}
 	auditRecorder := opts.AuditRecorder
 	if auditRecorder == nil {

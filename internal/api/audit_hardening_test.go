@@ -37,7 +37,7 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 	if err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	personSvc := person.NewService(pool)
+	personSvc := person.NewService(pool, time.UTC)
 	mgmt, err := personSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name:  "Mgmt One",
 		Email: "mgmt@example.edu",
@@ -589,18 +589,19 @@ func TestRouterRateLimitingAndSlogRedaction(t *testing.T) {
 		return nil, errors.New("invalid token from https://oauth2.googleapis.com/tokeninfo?id_token=super-secret-jwt")
 	}
 
-	academicSvc := academic.NewService(pool)
+	academicSvc := academic.NewService(pool, time.UTC)
 	storageSvc := storage.NewService(pool, nil, "test-bucket")
 	router := api.NewRouter(api.RouterOptions{
-		Pool:             pool,
-		WebFS:            web.DistFS,
-		Logger:           rawLogger,
-		AuthService:      authSvc,
-		PersonService:    person.NewService(pool),
-		AcademicService:  academicSvc,
-		StorageService:   storageSvc,
-		SessionService:   session.NewService(pool, storageSvc),
-		CSVImportService: csvimport.NewService(pool, academicSvc),
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              rawLogger,
+		InstitutionLocation: time.UTC,
+		AuthService:         authSvc,
+		PersonService:       person.NewService(pool, time.UTC),
+		AcademicService:     academicSvc,
+		StorageService:      storageSvc,
+		SessionService:      session.NewService(pool, storageSvc, time.UTC),
+		CSVImportService:    csvimport.NewService(pool, academicSvc, time.UTC),
 		RateLimit: api.RateLimitConfig{
 			AuthBurst:    3,
 			AuthWindow:   time.Minute,

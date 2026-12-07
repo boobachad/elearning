@@ -21,10 +21,10 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 		return SpecialGroup{}, badRequestError(ErrCodeBadRequest, "Special group name is required")
 	}
 	desc := trimOptionalString(input.Description)
-	effFrom := NormalizeDate(input.EffectiveFrom)
+	effFrom := NormalizeDate(input.EffectiveFrom.In(s.loc))
 	var effTo *time.Time
 	if input.EffectiveTo != nil {
-		d := NormalizeDate(*input.EffectiveTo)
+		d := NormalizeDate(input.EffectiveTo.In(s.loc))
 		if d.Before(effFrom) {
 			return SpecialGroup{}, badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
@@ -45,6 +45,7 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 				Description:   desc,
 				EffectiveFrom: pgDate(effFrom),
 				EffectiveTo:   pgOptionalDate(effTo),
+				InstitutionTz: s.institutionTZ(),
 			})
 			if insErr != nil {
 				if isUniqueViolation(insErr, "uq_special_groups_name_lower") {
@@ -55,7 +56,7 @@ func (s *Service) CreateSpecialGroup(ctx context.Context, input CreateSpecialGro
 				}
 				return fmt.Errorf("create special group: %w", insErr)
 			}
-			mapped, mapErr := toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			mapped, mapErr := toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return mapErr
 			}
@@ -86,10 +87,11 @@ func (s *Service) ListSpecialGroups(ctx context.Context, viewer auth.SessionPrin
 	}
 
 	rows, err := s.queries.ListSpecialGroups(ctx, db.ListSpecialGroupsParams{
-		Lifecycle:  lifecycleArg,
-		SearchLike: searchArg,
-		ViewerRole: string(viewer.ActiveRole),
-		ViewerID:   pgUUID(viewer.PersonID),
+		InstitutionTz: s.institutionTZ(),
+		Lifecycle:     lifecycleArg,
+		SearchLike:    searchArg,
+		ViewerRole:    string(viewer.ActiveRole),
+		ViewerID:      pgUUID(viewer.PersonID),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list special groups: %w", err)
@@ -97,7 +99,7 @@ func (s *Service) ListSpecialGroups(ctx context.Context, viewer auth.SessionPrin
 
 	items := make([]SpecialGroup, 0, len(rows))
 	for _, r := range rows {
-		g, mapErr := toSpecialGroup(r.ID, r.AnchorID, r.Name, r.Description, r.EffectiveFrom, r.EffectiveTo, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
+		g, mapErr := toSpecialGroup(r.ID, r.AnchorID, r.Name, r.Description, r.EffectiveFrom, r.EffectiveTo, r.ClosedAt, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
 		if mapErr != nil {
 			return nil, mapErr
 		}
@@ -119,8 +121,15 @@ func (s *Service) GetSpecialGroupBySlug(ctx context.Context, viewer auth.Session
 	return s.loadSpecialGroupDetail(ctx, s.queries, group)
 }
 
-// UpdateSpecialGroup updates name, description, or lifecycle dates of a SpecialGroup.
+// UpdateSpecialGroup updates name, description, lifecycle dates, or close/reopen state of a SpecialGroup.
 func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input UpdateSpecialGroupInput) (SpecialGroup, error) {
+	if input.EffectiveTo != nil && input.ClearEffectiveTo {
+		return SpecialGroup{}, badRequestError(ErrCodeBadRequest, "effective_to and clear_effective_to are mutually exclusive")
+	}
+	if input.CloseNow && input.ClearClosedAt {
+		return SpecialGroup{}, badRequestError(ErrCodeBadRequest, "close_now and clear_closed_at are mutually exclusive")
+	}
+
 	var updated SpecialGroup
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
@@ -128,6 +137,16 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 		existing, err := s.resolveSpecialGroup(ctx, qtx, slug)
 		if err != nil {
 			return err
+		}
+		locked, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+			InstitutionTz: s.institutionTZ(),
+			Ids:           []pgtype.UUID{pgUUID(existing.ID)},
+		})
+		if lockErr != nil {
+			return fmt.Errorf("lock special group: %w", lockErr)
+		}
+		if len(locked) != 1 {
+			return notFoundError("Special group not found")
 		}
 
 		name := existing.Name
@@ -148,19 +167,22 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 
 		effFrom := existing.EffectiveFrom
 		if input.EffectiveFrom != nil {
-			effFrom = NormalizeDate(*input.EffectiveFrom)
+			effFrom = NormalizeDate(input.EffectiveFrom.In(s.loc))
 		}
 
 		effTo := existing.EffectiveTo
 		if input.ClearEffectiveTo {
 			effTo = nil
 		} else if input.EffectiveTo != nil {
-			d := NormalizeDate(*input.EffectiveTo)
+			d := NormalizeDate(input.EffectiveTo.In(s.loc))
 			effTo = &d
 		}
 
 		if effTo != nil && effTo.Before(effFrom) {
 			return badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
+		}
+		if input.CloseNow && effTo != nil && effTo.After(s.businessToday()) {
+			return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be in the future when close_now is true")
 		}
 
 		row, updErr := qtx.UpdateSpecialGroup(ctx, db.UpdateSpecialGroupParams{
@@ -169,6 +191,9 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 			Description:   desc,
 			EffectiveFrom: pgDate(effFrom),
 			EffectiveTo:   pgOptionalDate(effTo),
+			ClearClosedAt: input.ClearClosedAt,
+			SetClosedAt:   input.CloseNow,
+			InstitutionTz: s.institutionTZ(),
 		})
 		if updErr != nil {
 			if isUniqueViolation(updErr, "uq_special_groups_name_lower") {
@@ -177,7 +202,7 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 			return fmt.Errorf("update special group: %w", updErr)
 		}
 
-		mapped, mapErr := toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+		mapped, mapErr := toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		if mapErr != nil {
 			return mapErr
 		}
@@ -188,43 +213,6 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 		return SpecialGroup{}, err
 	}
 	return updated, nil
-}
-
-// CloseSpecialGroup sets effective_to on a SpecialGroup after validating effective_to >= effective_from.
-func (s *Service) CloseSpecialGroup(ctx context.Context, slug string, effectiveTo time.Time) (SpecialGroup, error) {
-	effTo := NormalizeDate(effectiveTo)
-
-	var closed SpecialGroup
-	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		qtx := s.queries.WithTx(tx)
-
-		existing, err := s.resolveSpecialGroup(ctx, qtx, slug)
-		if err != nil {
-			return err
-		}
-		if effTo.Before(existing.EffectiveFrom) {
-			return badRequestError(ErrCodeInvalidDateRange, "effective_to cannot be before effective_from")
-		}
-
-		row, closeErr := qtx.CloseSpecialGroup(ctx, db.CloseSpecialGroupParams{
-			ID:          pgUUID(existing.ID),
-			EffectiveTo: pgDate(effTo),
-		})
-		if closeErr != nil {
-			return fmt.Errorf("close special group: %w", closeErr)
-		}
-
-		mapped, mapErr := toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
-		if mapErr != nil {
-			return mapErr
-		}
-		closed = mapped
-		return nil
-	})
-	if err != nil {
-		return SpecialGroup{}, err
-	}
-	return closed, nil
 }
 
 // AddSpecialGroupMembers adds ACTIVE persons to a SpecialGroup idempotently.
@@ -241,6 +229,12 @@ func (s *Service) AddSpecialGroupMembers(ctx context.Context, slug string, perso
 		group, err := s.resolveSpecialGroup(ctx, qtx, slug)
 		if err != nil {
 			return err
+		}
+		if _, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+			InstitutionTz: s.institutionTZ(),
+			Ids:           []pgtype.UUID{pgUUID(group.ID)},
+		}); lockErr != nil {
+			return fmt.Errorf("lock special group: %w", lockErr)
 		}
 		for _, pid := range uniqueIDs {
 			if valErr := validateActivePerson(ctx, qtx, pid); valErr != nil {
@@ -271,17 +265,26 @@ func (s *Service) AddSpecialGroupMembers(ctx context.Context, slug string, perso
 
 // RemoveSpecialGroupMember removes personID from the SpecialGroup immediately revoking access.
 func (s *Service) RemoveSpecialGroupMember(ctx context.Context, slug string, personID uuid.UUID) error {
-	group, err := s.resolveSpecialGroup(ctx, s.queries, slug)
-	if err != nil {
-		return err
-	}
-	if err := s.queries.RemoveSpecialGroupMember(ctx, db.RemoveSpecialGroupMemberParams{
-		SpecialGroupID: pgUUID(group.ID),
-		PersonID:       pgUUID(personID),
-	}); err != nil {
-		return fmt.Errorf("remove special group member: %w", err)
-	}
-	return nil
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		group, err := s.resolveSpecialGroup(ctx, qtx, slug)
+		if err != nil {
+			return err
+		}
+		if _, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+			InstitutionTz: s.institutionTZ(),
+			Ids:           []pgtype.UUID{pgUUID(group.ID)},
+		}); lockErr != nil {
+			return fmt.Errorf("lock special group: %w", lockErr)
+		}
+		if err := qtx.RemoveSpecialGroupMember(ctx, db.RemoveSpecialGroupMemberParams{
+			SpecialGroupID: pgUUID(group.ID),
+			PersonID:       pgUUID(personID),
+		}); err != nil {
+			return fmt.Errorf("remove special group member: %w", err)
+		}
+		return nil
+	})
 }
 
 // AddSpecialGroupInstructors allocates ACTIVE FACULTY or GUEST_INSTRUCTOR persons to a SpecialGroup.
@@ -343,9 +346,12 @@ func (s *Service) RevokeSpecialGroupInstructor(ctx context.Context, slug string,
 
 func (s *Service) resolveSpecialGroup(ctx context.Context, q *db.Queries, slug string) (SpecialGroup, error) {
 	if anchor, ok := ExtractTrailingAnchorID(slug); ok {
-		row, err := q.GetSpecialGroupByAnchorID(ctx, anchor)
+		row, err := q.GetSpecialGroupByAnchorID(ctx, db.GetSpecialGroupByAnchorIDParams{
+			AnchorID:      anchor,
+			InstitutionTz: s.institutionTZ(),
+		})
 		if err == nil {
-			return toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			return toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return SpecialGroup{}, fmt.Errorf("lookup special group by anchor: %w", err)
@@ -353,9 +359,12 @@ func (s *Service) resolveSpecialGroup(ctx context.Context, q *db.Queries, slug s
 	}
 
 	if uid, parseErr := uuid.Parse(strings.TrimSpace(slug)); parseErr == nil {
-		row, err := q.GetSpecialGroupByID(ctx, pgUUID(uid))
+		row, err := q.GetSpecialGroupByID(ctx, db.GetSpecialGroupByIDParams{
+			ID:            pgUUID(uid),
+			InstitutionTz: s.institutionTZ(),
+		})
 		if err == nil {
-			return toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			return toSpecialGroup(row.ID, row.AnchorID, row.Name, row.Description, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return SpecialGroup{}, fmt.Errorf("lookup special group by id: %w", err)
@@ -450,6 +459,7 @@ func toSpecialGroup(
 	anchorID, name string,
 	description *string,
 	effFrom, effTo pgtype.Date,
+	closedAt pgtype.Timestamptz,
 	lifecycleState string,
 	createdAt, updatedAt pgtype.Timestamptz,
 ) (SpecialGroup, error) {
@@ -465,6 +475,7 @@ func toSpecialGroup(
 		Description:    description,
 		EffectiveFrom:  NormalizeDate(effFrom.Time),
 		EffectiveTo:    dateFromPG(effTo),
+		ClosedAt:       optionalTimestamptzFromPG(closedAt),
 		LifecycleState: lifecycleState,
 		CreatedAt:      createdAt.Time.UTC(),
 		UpdatedAt:      updatedAt.Time.UTC(),

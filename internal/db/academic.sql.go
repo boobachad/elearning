@@ -70,79 +70,57 @@ func (q *Queries) ClearAcademicHierarchyLevels(ctx context.Context) error {
 	return err
 }
 
+const closeAcademicGroup = `-- name: CloseAcademicGroup :exec
+UPDATE academic_groups
+SET effective_to = COALESCE($2::date, effective_to),
+    closed_at = CASE
+        WHEN $3::boolean THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
+    updated_at = now()
+WHERE id = $1
+`
+
+type CloseAcademicGroupParams struct {
+	ID          pgtype.UUID `json:"id"`
+	EffectiveTo pgtype.Date `json:"effective_to"`
+	SetClosedAt bool        `json:"set_closed_at"`
+}
+
+func (q *Queries) CloseAcademicGroup(ctx context.Context, arg CloseAcademicGroupParams) error {
+	_, err := q.db.Exec(ctx, closeAcademicGroup, arg.ID, arg.EffectiveTo, arg.SetClosedAt)
+	return err
+}
+
 const closeAcademicGroupsEffectiveToBatch = `-- name: CloseAcademicGroupsEffectiveToBatch :execrows
 UPDATE academic_groups
-SET effective_to = $1::date,
+SET effective_to = CASE
+        WHEN closed_at IS NOT NULL
+          OR (effective_to IS NOT NULL AND effective_to < (now() AT TIME ZONE $1::text)::date)
+        THEN effective_to
+        ELSE $2::date
+    END,
+    closed_at = CASE
+        WHEN $2::date <= (now() AT TIME ZONE $1::text)::date
+        THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
     updated_at = now()
-WHERE id = ANY($2::uuid[])
+WHERE id = ANY($3::uuid[])
 `
 
 type CloseAcademicGroupsEffectiveToBatchParams struct {
-	EffectiveTo pgtype.Date   `json:"effective_to"`
-	Ids         []pgtype.UUID `json:"ids"`
+	InstitutionTz string        `json:"institution_tz"`
+	EffectiveTo   pgtype.Date   `json:"effective_to"`
+	Ids           []pgtype.UUID `json:"ids"`
 }
 
 func (q *Queries) CloseAcademicGroupsEffectiveToBatch(ctx context.Context, arg CloseAcademicGroupsEffectiveToBatchParams) (int64, error) {
-	result, err := q.db.Exec(ctx, closeAcademicGroupsEffectiveToBatch, arg.EffectiveTo, arg.Ids)
+	result, err := q.db.Exec(ctx, closeAcademicGroupsEffectiveToBatch, arg.InstitutionTz, arg.EffectiveTo, arg.Ids)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const closeSpecialGroup = `-- name: CloseSpecialGroup :one
-UPDATE special_groups
-SET effective_to = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING
-    id,
-    anchor_id,
-    name,
-    description,
-    effective_from,
-    effective_to,
-    CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
-    created_at,
-    updated_at
-`
-
-type CloseSpecialGroupParams struct {
-	ID          pgtype.UUID `json:"id"`
-	EffectiveTo pgtype.Date `json:"effective_to"`
-}
-
-type CloseSpecialGroupRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	Name           string             `json:"name"`
-	Description    *string            `json:"description"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) CloseSpecialGroup(ctx context.Context, arg CloseSpecialGroupParams) (CloseSpecialGroupRow, error) {
-	row := q.db.QueryRow(ctx, closeSpecialGroup, arg.ID, arg.EffectiveTo)
-	var i CloseSpecialGroupRow
-	err := row.Scan(
-		&i.ID,
-		&i.AnchorID,
-		&i.Name,
-		&i.Description,
-		&i.EffectiveFrom,
-		&i.EffectiveTo,
-		&i.LifecycleState,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
 }
 
 const closeStudentMembership = `-- name: CloseStudentMembership :one
@@ -262,56 +240,86 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
       OR $3::text = 'ALL'
       OR (
           $3::text = 'OPEN'
+          AND ag.closed_at IS NULL
           AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE $4::text)::date)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE $4::text)::date AND ag.effective_to >= (now() AT TIME ZONE $4::text)::date)
           )
       )
       OR (
           $3::text = 'NOT_STARTED'
-          AND ag.effective_from > CURRENT_DATE
+          AND ag.closed_at IS NULL
+          AND ag.effective_from > (now() AT TIME ZONE $4::text)::date
       )
       OR (
           $3::text = 'CLOSED'
-          AND ag.effective_to IS NOT NULL
-          AND ag.effective_to < CURRENT_DATE
+          AND (
+              ag.closed_at IS NOT NULL
+              OR (
+                  ag.effective_to IS NOT NULL
+                  AND ag.effective_to < (now() AT TIME ZONE $4::text)::date
+              )
+          )
       )
   )
   AND (
-      $4::text IS NULL
-      OR ag.search_text ILIKE $4::text ESCAPE '\'
+      $5::boolean IS NULL
+      OR (
+          $5::boolean = true
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
+      OR (
+          $5::boolean = false
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
   )
   AND (
-      $5::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $6::text IS NULL
+      OR ag.search_text ILIKE $6::text ESCAPE '\'
+  )
+  AND (
+      $7::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $5::text = 'GUEST_INSTRUCTOR'
+          $7::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM academic_group_instructor_allocations agia
               WHERE agia.academic_group_id = ag.id
-                AND agia.instructor_id = $6::uuid
+                AND agia.instructor_id = $8::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $5::text = 'STUDENT'
+          $7::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm
               WHERE agm.academic_group_id = ag.id
-                AND agm.student_id = $6::uuid
+                AND agm.student_id = $8::uuid
           )
       )
   )
 `
 
 type CountFilteredAcademicGroupsParams struct {
-	TiersContain []byte      `json:"tiers_contain"`
-	NoneKeys     []string    `json:"none_keys"`
-	Lifecycle    *string     `json:"lifecycle"`
-	SearchLike   *string     `json:"search_like"`
-	ViewerRole   string      `json:"viewer_role"`
-	ViewerID     pgtype.UUID `json:"viewer_id"`
+	TiersContain      []byte      `json:"tiers_contain"`
+	NoneKeys          []string    `json:"none_keys"`
+	Lifecycle         *string     `json:"lifecycle"`
+	InstitutionTz     string      `json:"institution_tz"`
+	HasActiveStudents *bool       `json:"has_active_students"`
+	SearchLike        *string     `json:"search_like"`
+	ViewerRole        string      `json:"viewer_role"`
+	ViewerID          pgtype.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) CountFilteredAcademicGroups(ctx context.Context, arg CountFilteredAcademicGroupsParams) (int64, error) {
@@ -319,6 +327,8 @@ func (q *Queries) CountFilteredAcademicGroups(ctx context.Context, arg CountFilt
 		arg.TiersContain,
 		arg.NoneKeys,
 		arg.Lifecycle,
+		arg.InstitutionTz,
+		arg.HasActiveStudents,
 		arg.SearchLike,
 		arg.ViewerRole,
 		arg.ViewerID,
@@ -416,9 +426,12 @@ RETURNING
     tiers_lower,
     effective_from,
     effective_to,
+    closed_at,
+    0::int AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $8::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $8::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -433,19 +446,22 @@ type CreateAcademicGroupParams struct {
 	TiersLower    []byte      `json:"tiers_lower"`
 	EffectiveFrom pgtype.Date `json:"effective_from"`
 	EffectiveTo   pgtype.Date `json:"effective_to"`
+	InstitutionTz string      `json:"institution_tz"`
 }
 
 type CreateAcademicGroupRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) CreateAcademicGroup(ctx context.Context, arg CreateAcademicGroupParams) (CreateAcademicGroupRow, error) {
@@ -457,6 +473,7 @@ func (q *Queries) CreateAcademicGroup(ctx context.Context, arg CreateAcademicGro
 		arg.TiersLower,
 		arg.EffectiveFrom,
 		arg.EffectiveTo,
+		arg.InstitutionTz,
 	)
 	var i CreateAcademicGroupRow
 	err := row.Scan(
@@ -467,6 +484,8 @@ func (q *Queries) CreateAcademicGroup(ctx context.Context, arg CreateAcademicGro
 		&i.TiersLower,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
+		&i.ActiveStudentCount,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -484,9 +503,11 @@ RETURNING
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $6::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $6::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -499,6 +520,7 @@ type CreateSpecialGroupParams struct {
 	Description   *string     `json:"description"`
 	EffectiveFrom pgtype.Date `json:"effective_from"`
 	EffectiveTo   pgtype.Date `json:"effective_to"`
+	InstitutionTz string      `json:"institution_tz"`
 }
 
 type CreateSpecialGroupRow struct {
@@ -508,6 +530,7 @@ type CreateSpecialGroupRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
@@ -520,6 +543,7 @@ func (q *Queries) CreateSpecialGroup(ctx context.Context, arg CreateSpecialGroup
 		arg.Description,
 		arg.EffectiveFrom,
 		arg.EffectiveTo,
+		arg.InstitutionTz,
 	)
 	var i CreateSpecialGroupRow
 	err := row.Scan(
@@ -529,6 +553,7 @@ func (q *Queries) CreateSpecialGroup(ctx context.Context, arg CreateSpecialGroup
 		&i.Description,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -606,39 +631,54 @@ func (q *Queries) CreateSubject(ctx context.Context, arg CreateSubjectParams) (S
 
 const getAcademicGroupByAnchorID = `-- name: GetAcademicGroupByAnchorID :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE anchor_id = $1
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.anchor_id = $1
 `
 
-type GetAcademicGroupByAnchorIDRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+type GetAcademicGroupByAnchorIDParams struct {
+	AnchorID      string `json:"anchor_id"`
+	InstitutionTz string `json:"institution_tz"`
 }
 
-func (q *Queries) GetAcademicGroupByAnchorID(ctx context.Context, anchorID string) (GetAcademicGroupByAnchorIDRow, error) {
-	row := q.db.QueryRow(ctx, getAcademicGroupByAnchorID, anchorID)
+type GetAcademicGroupByAnchorIDRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupByAnchorID(ctx context.Context, arg GetAcademicGroupByAnchorIDParams) (GetAcademicGroupByAnchorIDRow, error) {
+	row := q.db.QueryRow(ctx, getAcademicGroupByAnchorID, arg.AnchorID, arg.InstitutionTz)
 	var i GetAcademicGroupByAnchorIDRow
 	err := row.Scan(
 		&i.ID,
@@ -648,6 +688,8 @@ func (q *Queries) GetAcademicGroupByAnchorID(ctx context.Context, anchorID strin
 		&i.TiersLower,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
+		&i.ActiveStudentCount,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -657,39 +699,54 @@ func (q *Queries) GetAcademicGroupByAnchorID(ctx context.Context, anchorID strin
 
 const getAcademicGroupByCanonicalKey = `-- name: GetAcademicGroupByCanonicalKey :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE canonical_key = $1
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.canonical_key = $1
 `
 
-type GetAcademicGroupByCanonicalKeyRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+type GetAcademicGroupByCanonicalKeyParams struct {
+	CanonicalKey  string `json:"canonical_key"`
+	InstitutionTz string `json:"institution_tz"`
 }
 
-func (q *Queries) GetAcademicGroupByCanonicalKey(ctx context.Context, canonicalKey string) (GetAcademicGroupByCanonicalKeyRow, error) {
-	row := q.db.QueryRow(ctx, getAcademicGroupByCanonicalKey, canonicalKey)
+type GetAcademicGroupByCanonicalKeyRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupByCanonicalKey(ctx context.Context, arg GetAcademicGroupByCanonicalKeyParams) (GetAcademicGroupByCanonicalKeyRow, error) {
+	row := q.db.QueryRow(ctx, getAcademicGroupByCanonicalKey, arg.CanonicalKey, arg.InstitutionTz)
 	var i GetAcademicGroupByCanonicalKeyRow
 	err := row.Scan(
 		&i.ID,
@@ -699,6 +756,8 @@ func (q *Queries) GetAcademicGroupByCanonicalKey(ctx context.Context, canonicalK
 		&i.TiersLower,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
+		&i.ActiveStudentCount,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -708,39 +767,54 @@ func (q *Queries) GetAcademicGroupByCanonicalKey(ctx context.Context, canonicalK
 
 const getAcademicGroupByID = `-- name: GetAcademicGroupByID :one
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE id = $1
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.id = $1
 `
 
-type GetAcademicGroupByIDRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+type GetAcademicGroupByIDParams struct {
+	ID            pgtype.UUID `json:"id"`
+	InstitutionTz string      `json:"institution_tz"`
 }
 
-func (q *Queries) GetAcademicGroupByID(ctx context.Context, id pgtype.UUID) (GetAcademicGroupByIDRow, error) {
-	row := q.db.QueryRow(ctx, getAcademicGroupByID, id)
+type GetAcademicGroupByIDRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupByID(ctx context.Context, arg GetAcademicGroupByIDParams) (GetAcademicGroupByIDRow, error) {
+	row := q.db.QueryRow(ctx, getAcademicGroupByID, arg.ID, arg.InstitutionTz)
 	var i GetAcademicGroupByIDRow
 	err := row.Scan(
 		&i.ID,
@@ -750,6 +824,8 @@ func (q *Queries) GetAcademicGroupByID(ctx context.Context, id pgtype.UUID) (Get
 		&i.TiersLower,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
+		&i.ActiveStudentCount,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -766,10 +842,30 @@ SELECT
     COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
     agm.started_at,
     agm.ended_at,
-    (agm.ended_at IS NULL)::boolean AS is_active
+    (agm.ended_at IS NULL)::boolean AS is_active,
+    COALESCE(
+        CASE
+            WHEN intake_lvl.key IS NULL THEN NULL
+            WHEN NULLIF(btrim(origin.origin_intake), '') IS NULL THEN NULL
+            WHEN lower(btrim(origin.origin_intake)) = COALESCE(lower(btrim(cur_ag.tiers ->> intake_lvl.key)), '') THEN NULL
+            ELSE btrim(origin.origin_intake)
+        END,
+        ''
+    )::text AS origin_intake
 FROM academic_group_memberships agm
+JOIN academic_groups cur_ag ON cur_ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_hierarchy_levels intake_lvl ON intake_lvl.tier_role = 'INTAKE'
+LEFT JOIN LATERAL (
+    SELECT first_ag.tiers ->> intake_lvl.key AS origin_intake
+    FROM academic_group_memberships first_agm
+    JOIN academic_groups first_ag ON first_ag.id = first_agm.academic_group_id
+    WHERE first_agm.student_id = agm.student_id
+      AND intake_lvl.key IS NOT NULL
+    ORDER BY first_agm.started_at ASC, first_agm.created_at ASC, first_agm.id ASC
+    LIMIT 1
+) origin ON true
 WHERE agm.academic_group_id = $1
 ORDER BY (agm.ended_at IS NULL) DESC, agm.started_at DESC, lower(p.name) ASC
 `
@@ -783,6 +879,7 @@ type GetAcademicGroupRosterRow struct {
 	StartedAt        pgtype.Timestamptz `json:"started_at"`
 	EndedAt          pgtype.Timestamptz `json:"ended_at"`
 	IsActive         bool               `json:"is_active"`
+	OriginIntake     string             `json:"origin_intake"`
 }
 
 func (q *Queries) GetAcademicGroupRoster(ctx context.Context, academicGroupID pgtype.UUID) ([]GetAcademicGroupRosterRow, error) {
@@ -803,6 +900,7 @@ func (q *Queries) GetAcademicGroupRoster(ctx context.Context, academicGroupID pg
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.IsActive,
+			&i.OriginIntake,
 		); err != nil {
 			return nil, err
 		}
@@ -816,39 +914,54 @@ func (q *Queries) GetAcademicGroupRoster(ctx context.Context, academicGroupID pg
 
 const getAcademicGroupsByCanonicalKeys = `-- name: GetAcademicGroupsByCanonicalKeys :many
 SELECT
-    id,
-    anchor_id,
-    canonical_key,
-    tiers,
-    tiers_lower,
-    effective_from,
-    effective_to,
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
-    created_at,
-    updated_at
-FROM academic_groups
-WHERE canonical_key = ANY($1::text[])
+    ag.created_at,
+    ag.updated_at
+FROM academic_groups ag
+WHERE ag.canonical_key = ANY($2::text[])
 `
 
-type GetAcademicGroupsByCanonicalKeysRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+type GetAcademicGroupsByCanonicalKeysParams struct {
+	InstitutionTz string   `json:"institution_tz"`
+	CanonicalKeys []string `json:"canonical_keys"`
 }
 
-func (q *Queries) GetAcademicGroupsByCanonicalKeys(ctx context.Context, canonicalKeys []string) ([]GetAcademicGroupsByCanonicalKeysRow, error) {
-	rows, err := q.db.Query(ctx, getAcademicGroupsByCanonicalKeys, canonicalKeys)
+type GetAcademicGroupsByCanonicalKeysRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetAcademicGroupsByCanonicalKeys(ctx context.Context, arg GetAcademicGroupsByCanonicalKeysParams) ([]GetAcademicGroupsByCanonicalKeysRow, error) {
+	rows, err := q.db.Query(ctx, getAcademicGroupsByCanonicalKeys, arg.InstitutionTz, arg.CanonicalKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -864,6 +977,8 @@ func (q *Queries) GetAcademicGroupsByCanonicalKeys(ctx context.Context, canonica
 			&i.TiersLower,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
+			&i.ActiveStudentCount,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -908,9 +1023,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $2::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -919,6 +1036,11 @@ FROM special_groups
 WHERE anchor_id = $1
 `
 
+type GetSpecialGroupByAnchorIDParams struct {
+	AnchorID      string `json:"anchor_id"`
+	InstitutionTz string `json:"institution_tz"`
+}
+
 type GetSpecialGroupByAnchorIDRow struct {
 	ID             pgtype.UUID        `json:"id"`
 	AnchorID       string             `json:"anchor_id"`
@@ -926,13 +1048,14 @@ type GetSpecialGroupByAnchorIDRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetSpecialGroupByAnchorID(ctx context.Context, anchorID string) (GetSpecialGroupByAnchorIDRow, error) {
-	row := q.db.QueryRow(ctx, getSpecialGroupByAnchorID, anchorID)
+func (q *Queries) GetSpecialGroupByAnchorID(ctx context.Context, arg GetSpecialGroupByAnchorIDParams) (GetSpecialGroupByAnchorIDRow, error) {
+	row := q.db.QueryRow(ctx, getSpecialGroupByAnchorID, arg.AnchorID, arg.InstitutionTz)
 	var i GetSpecialGroupByAnchorIDRow
 	err := row.Scan(
 		&i.ID,
@@ -941,6 +1064,7 @@ func (q *Queries) GetSpecialGroupByAnchorID(ctx context.Context, anchorID string
 		&i.Description,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -956,9 +1080,11 @@ SELECT
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $2::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -967,6 +1093,11 @@ FROM special_groups
 WHERE id = $1
 `
 
+type GetSpecialGroupByIDParams struct {
+	ID            pgtype.UUID `json:"id"`
+	InstitutionTz string      `json:"institution_tz"`
+}
+
 type GetSpecialGroupByIDRow struct {
 	ID             pgtype.UUID        `json:"id"`
 	AnchorID       string             `json:"anchor_id"`
@@ -974,13 +1105,14 @@ type GetSpecialGroupByIDRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) GetSpecialGroupByID(ctx context.Context, id pgtype.UUID) (GetSpecialGroupByIDRow, error) {
-	row := q.db.QueryRow(ctx, getSpecialGroupByID, id)
+func (q *Queries) GetSpecialGroupByID(ctx context.Context, arg GetSpecialGroupByIDParams) (GetSpecialGroupByIDRow, error) {
+	row := q.db.QueryRow(ctx, getSpecialGroupByID, arg.ID, arg.InstitutionTz)
 	var i GetSpecialGroupByIDRow
 	err := row.Scan(
 		&i.ID,
@@ -989,6 +1121,7 @@ func (q *Queries) GetSpecialGroupByID(ctx context.Context, id pgtype.UUID) (GetS
 		&i.Description,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1030,6 +1163,182 @@ func (q *Queries) GetSubjectByID(ctx context.Context, id pgtype.UUID) (Subject, 
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getWorkspaceSummary = `-- name: GetWorkspaceSummary :one
+SELECT
+    EXISTS (SELECT 1 FROM academic_hierarchy_levels)::boolean AS hierarchy_configured,
+    (now() AT TIME ZONE $1::text)::date AS business_today,
+    (
+        SELECT count(*)::int
+        FROM academic_groups ag
+        WHERE $2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+           OR (
+               $2::text = 'GUEST_INSTRUCTOR'
+               AND EXISTS (
+                   SELECT 1 FROM academic_group_instructor_allocations agia
+                   WHERE agia.academic_group_id = ag.id
+                     AND agia.instructor_id = $3::uuid
+                     AND agia.revoked_at IS NULL
+               )
+           )
+           OR (
+               $2::text = 'STUDENT'
+               AND EXISTS (
+                   SELECT 1 FROM academic_group_memberships agm
+                   WHERE agm.academic_group_id = ag.id
+                     AND agm.student_id = $3::uuid
+               )
+           )
+    ) AS academic_group_count,
+    (
+        SELECT count(*)::int
+        FROM special_groups sg
+        WHERE $2::text IN ('ADMIN', 'MANAGEMENT')
+           OR (
+               $2::text IN ('FACULTY', 'GUEST_INSTRUCTOR')
+               AND EXISTS (
+                   SELECT 1 FROM special_group_instructor_allocations sgia
+                   WHERE sgia.special_group_id = sg.id
+                     AND sgia.instructor_id = $3::uuid
+                     AND sgia.revoked_at IS NULL
+               )
+           )
+           OR (
+               $2::text = 'STUDENT'
+               AND EXISTS (
+                   SELECT 1 FROM special_group_memberships sgm
+                   WHERE sgm.special_group_id = sg.id
+                     AND sgm.person_id = $3::uuid
+               )
+           )
+    ) AS special_group_count,
+    (
+        SELECT count(*)::int
+        FROM teaching_sessions ts
+        WHERE $2::text IN ('ADMIN', 'MANAGEMENT')
+           OR (
+               $2::text = 'FACULTY'
+               AND (
+                   ts.instructor_id = $3::uuid
+                   OR ts.group_type = 'ACADEMIC'
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_instructor_allocations sgia
+                             ON sgia.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgia.instructor_id = $3::uuid
+                             AND sgia.revoked_at IS NULL
+                       )
+                   )
+               )
+           )
+           OR (
+               $2::text = 'GUEST_INSTRUCTOR'
+               AND (
+                   (
+                       ts.group_type = 'ACADEMIC'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN academic_group_instructor_allocations agia
+                             ON agia.academic_group_id = sg.academic_group_id
+                           WHERE sg.session_id = ts.id
+                             AND agia.instructor_id = $3::uuid
+                             AND agia.revoked_at IS NULL
+                       )
+                   )
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_instructor_allocations sgia
+                             ON sgia.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgia.instructor_id = $3::uuid
+                             AND sgia.revoked_at IS NULL
+                       )
+                   )
+               )
+           )
+           OR (
+               $2::text = 'STUDENT'
+               AND (
+                   (
+                       ts.group_type = 'ACADEMIC'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN academic_group_memberships agm
+                             ON agm.academic_group_id = sg.academic_group_id
+                           WHERE sg.session_id = ts.id
+                             AND agm.student_id = $3::uuid
+                             AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                       )
+                   )
+                   OR (
+                       ts.group_type = 'SPECIAL'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM session_groups sg
+                           JOIN special_group_memberships sgm
+                             ON sgm.special_group_id = sg.special_group_id
+                           WHERE sg.session_id = ts.id
+                             AND sgm.person_id = $3::uuid
+                       )
+                   )
+               )
+           )
+    ) AS session_count,
+    (
+        CASE
+            WHEN $2::text IN ('ADMIN', 'MANAGEMENT')
+            THEN (SELECT count(*)::int FROM subjects)
+            ELSE -1
+        END
+    )::int AS subject_count,
+    (
+        CASE
+            WHEN $2::text IN ('ADMIN', 'MANAGEMENT')
+            THEN (SELECT count(*)::int FROM persons)
+            ELSE -1
+        END
+    )::int AS person_count
+`
+
+type GetWorkspaceSummaryParams struct {
+	InstitutionTz string      `json:"institution_tz"`
+	ViewerRole    string      `json:"viewer_role"`
+	ViewerID      pgtype.UUID `json:"viewer_id"`
+}
+
+type GetWorkspaceSummaryRow struct {
+	HierarchyConfigured bool        `json:"hierarchy_configured"`
+	BusinessToday       pgtype.Date `json:"business_today"`
+	AcademicGroupCount  int32       `json:"academic_group_count"`
+	SpecialGroupCount   int32       `json:"special_group_count"`
+	SessionCount        int32       `json:"session_count"`
+	SubjectCount        int32       `json:"subject_count"`
+	PersonCount         int32       `json:"person_count"`
+}
+
+func (q *Queries) GetWorkspaceSummary(ctx context.Context, arg GetWorkspaceSummaryParams) (GetWorkspaceSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceSummary, arg.InstitutionTz, arg.ViewerRole, arg.ViewerID)
+	var i GetWorkspaceSummaryRow
+	err := row.Scan(
+		&i.HierarchyConfigured,
+		&i.BusinessToday,
+		&i.AcademicGroupCount,
+		&i.SpecialGroupCount,
+		&i.SessionCount,
+		&i.SubjectCount,
+		&i.PersonCount,
 	)
 	return i, err
 }
@@ -1278,49 +1587,62 @@ WHERE (
     OR $1::text = 'ALL'
     OR (
         $1::text = 'OPEN'
-        AND ag.effective_from <= CURRENT_DATE
-        AND (ag.effective_to IS NULL OR ag.effective_to >= CURRENT_DATE)
+        AND ag.closed_at IS NULL
+        AND ag.effective_from <= (now() AT TIME ZONE $2::text)::date
+        AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE $2::text)::date)
     )
     OR (
         $1::text = 'CLOSED'
-        AND ag.effective_to IS NOT NULL
-        AND ag.effective_to < CURRENT_DATE
+        AND (
+            ag.closed_at IS NOT NULL
+            OR (
+                ag.effective_to IS NOT NULL
+                AND ag.effective_to < (now() AT TIME ZONE $2::text)::date
+            )
+        )
     )
     OR (
         $1::text = 'NOT_STARTED'
-        AND ag.effective_from > CURRENT_DATE
+        AND ag.closed_at IS NULL
+        AND ag.effective_from > (now() AT TIME ZONE $2::text)::date
     )
 )
 AND (
-    $2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+    $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
     OR (
-        $2::text = 'GUEST_INSTRUCTOR'
+        $3::text = 'GUEST_INSTRUCTOR'
         AND EXISTS (
             SELECT 1 FROM academic_group_instructor_allocations agia
             WHERE agia.academic_group_id = ag.id
-              AND agia.instructor_id = $3::uuid
+              AND agia.instructor_id = $4::uuid
               AND agia.revoked_at IS NULL
         )
     )
     OR (
-        $2::text = 'STUDENT'
+        $3::text = 'STUDENT'
         AND EXISTS (
             SELECT 1 FROM academic_group_memberships agm
             WHERE agm.academic_group_id = ag.id
-              AND agm.student_id = $3::uuid
+              AND agm.student_id = $4::uuid
         )
     )
 )
 `
 
 type ListAcademicGroupTiersForOptionsParams struct {
-	Lifecycle  *string     `json:"lifecycle"`
-	ViewerRole string      `json:"viewer_role"`
-	ViewerID   pgtype.UUID `json:"viewer_id"`
+	Lifecycle     *string     `json:"lifecycle"`
+	InstitutionTz string      `json:"institution_tz"`
+	ViewerRole    string      `json:"viewer_role"`
+	ViewerID      pgtype.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) ListAcademicGroupTiersForOptions(ctx context.Context, arg ListAcademicGroupTiersForOptionsParams) ([][]byte, error) {
-	rows, err := q.db.Query(ctx, listAcademicGroupTiersForOptions, arg.Lifecycle, arg.ViewerRole, arg.ViewerID)
+	rows, err := q.db.Query(ctx, listAcademicGroupTiersForOptions,
+		arg.Lifecycle,
+		arg.InstitutionTz,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1348,104 +1670,144 @@ SELECT
     ag.tiers_lower,
     ag.effective_from,
     ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
-    ag.updated_at,
-    COUNT(*) OVER()::bigint AS total_count
+    ag.updated_at
 FROM academic_groups ag
-WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
+WHERE ($2::jsonb IS NULL OR ag.tiers_lower @> $2::jsonb)
   AND (
-      cardinality($2::text[]) = 0
+      cardinality($3::text[]) = 0
       OR NOT EXISTS (
           SELECT 1
-          FROM unnest($2::text[]) AS nk(key)
+          FROM unnest($3::text[]) AS nk(key)
           WHERE ag.tiers_lower ->> nk.key IS NOT NULL
       )
   )
   AND (
-      $3::text IS NULL
-      OR $3::text = 'ALL'
+      $4::text IS NULL
+      OR $4::text = 'ALL'
       OR (
-          $3::text = 'OPEN'
+          $4::text = 'OPEN'
+          AND ag.closed_at IS NULL
           AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= CURRENT_DATE)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= CURRENT_DATE AND ag.effective_to >= CURRENT_DATE)
+              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE $1::text)::date)
+              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE $1::text)::date AND ag.effective_to >= (now() AT TIME ZONE $1::text)::date)
           )
       )
       OR (
-          $3::text = 'NOT_STARTED'
-          AND ag.effective_from > CURRENT_DATE
+          $4::text = 'NOT_STARTED'
+          AND ag.closed_at IS NULL
+          AND ag.effective_from > (now() AT TIME ZONE $1::text)::date
       )
       OR (
-          $3::text = 'CLOSED'
-          AND ag.effective_to IS NOT NULL
-          AND ag.effective_to < CURRENT_DATE
+          $4::text = 'CLOSED'
+          AND (
+              ag.closed_at IS NOT NULL
+              OR (
+                  ag.effective_to IS NOT NULL
+                  AND ag.effective_to < (now() AT TIME ZONE $1::text)::date
+              )
+          )
       )
   )
   AND (
-      $4::text IS NULL
-      OR ag.search_text ILIKE $4::text ESCAPE '\'
+      $5::boolean IS NULL
+      OR (
+          $5::boolean = true
+          AND EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
+      OR (
+          $5::boolean = false
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_group_memberships agm_has
+              WHERE agm_has.academic_group_id = ag.id
+                AND agm_has.ended_at IS NULL
+          )
+      )
   )
   AND (
-      $5::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $6::text IS NULL
+      OR ag.search_text ILIKE $6::text ESCAPE '\'
+  )
+  AND (
+      $7::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $5::text = 'GUEST_INSTRUCTOR'
+          $7::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM academic_group_instructor_allocations agia
               WHERE agia.academic_group_id = ag.id
-                AND agia.instructor_id = $6::uuid
+                AND agia.instructor_id = $8::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $5::text = 'STUDENT'
+          $7::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm
               WHERE agm.academic_group_id = ag.id
-                AND agm.student_id = $6::uuid
+                AND agm.student_id = $8::uuid
           )
       )
   )
 ORDER BY ag.search_text ASC, ag.created_at ASC, ag.id ASC
-LIMIT $8::int OFFSET $7::int
+LIMIT $10::int OFFSET $9::int
 `
 
 type ListAcademicGroupsParams struct {
-	TiersContain []byte      `json:"tiers_contain"`
-	NoneKeys     []string    `json:"none_keys"`
-	Lifecycle    *string     `json:"lifecycle"`
-	SearchLike   *string     `json:"search_like"`
-	ViewerRole   string      `json:"viewer_role"`
-	ViewerID     pgtype.UUID `json:"viewer_id"`
-	PageOffset   int32       `json:"page_offset"`
-	PageLimit    int32       `json:"page_limit"`
+	InstitutionTz     string      `json:"institution_tz"`
+	TiersContain      []byte      `json:"tiers_contain"`
+	NoneKeys          []string    `json:"none_keys"`
+	Lifecycle         *string     `json:"lifecycle"`
+	HasActiveStudents *bool       `json:"has_active_students"`
+	SearchLike        *string     `json:"search_like"`
+	ViewerRole        string      `json:"viewer_role"`
+	ViewerID          pgtype.UUID `json:"viewer_id"`
+	PageOffset        int32       `json:"page_offset"`
+	PageLimit         int32       `json:"page_limit"`
 }
 
 type ListAcademicGroupsRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-	TotalCount     int64              `json:"total_count"`
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroupsParams) ([]ListAcademicGroupsRow, error) {
 	rows, err := q.db.Query(ctx, listAcademicGroups,
+		arg.InstitutionTz,
 		arg.TiersContain,
 		arg.NoneKeys,
 		arg.Lifecycle,
+		arg.HasActiveStudents,
 		arg.SearchLike,
 		arg.ViewerRole,
 		arg.ViewerID,
@@ -1467,10 +1829,11 @@ func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroups
 			&i.TiersLower,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
+			&i.ActiveStudentCount,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1661,36 +2024,55 @@ SELECT
     ag.tiers,
     ag.canonical_key,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
-    END::text AS lifecycle_state
+    END::text AS lifecycle_state,
+    m.started_at AS membership_started_at,
+    m.ended_at AS membership_ended_at,
+    COALESCE(m.is_active, false)::boolean AS membership_is_active
 FROM academic_groups ag
-WHERE EXISTS (
-    SELECT 1
+LEFT JOIN LATERAL (
+    SELECT
+        agm.started_at,
+        agm.ended_at,
+        (agm.ended_at IS NULL)::boolean AS is_active
     FROM academic_group_memberships agm
     WHERE agm.academic_group_id = ag.id
-      AND agm.student_id = $1
-) OR EXISTS (
+      AND agm.student_id = $2::uuid
+    ORDER BY (agm.ended_at IS NULL) DESC, agm.started_at DESC, agm.created_at DESC, agm.id DESC
+    LIMIT 1
+) m ON true
+WHERE m.started_at IS NOT NULL
+   OR EXISTS (
     SELECT 1
     FROM academic_group_instructor_allocations agia
     WHERE agia.academic_group_id = ag.id
-      AND agia.instructor_id = $1
+      AND agia.instructor_id = $2::uuid
       AND agia.revoked_at IS NULL
 )
 ORDER BY ag.search_text ASC, ag.created_at ASC
 `
 
-type ListPersonDashboardAcademicGroupsRow struct {
-	ID             pgtype.UUID `json:"id"`
-	AnchorID       string      `json:"anchor_id"`
-	Tiers          []byte      `json:"tiers"`
-	CanonicalKey   string      `json:"canonical_key"`
-	LifecycleState string      `json:"lifecycle_state"`
+type ListPersonDashboardAcademicGroupsParams struct {
+	InstitutionTz string      `json:"institution_tz"`
+	PersonID      pgtype.UUID `json:"person_id"`
 }
 
-func (q *Queries) ListPersonDashboardAcademicGroups(ctx context.Context, studentID pgtype.UUID) ([]ListPersonDashboardAcademicGroupsRow, error) {
-	rows, err := q.db.Query(ctx, listPersonDashboardAcademicGroups, studentID)
+type ListPersonDashboardAcademicGroupsRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	AnchorID            string             `json:"anchor_id"`
+	Tiers               []byte             `json:"tiers"`
+	CanonicalKey        string             `json:"canonical_key"`
+	LifecycleState      string             `json:"lifecycle_state"`
+	MembershipStartedAt pgtype.Timestamptz `json:"membership_started_at"`
+	MembershipEndedAt   pgtype.Timestamptz `json:"membership_ended_at"`
+	MembershipIsActive  bool               `json:"membership_is_active"`
+}
+
+func (q *Queries) ListPersonDashboardAcademicGroups(ctx context.Context, arg ListPersonDashboardAcademicGroupsParams) ([]ListPersonDashboardAcademicGroupsRow, error) {
+	rows, err := q.db.Query(ctx, listPersonDashboardAcademicGroups, arg.InstitutionTz, arg.PersonID)
 	if err != nil {
 		return nil, err
 	}
@@ -1704,6 +2086,9 @@ func (q *Queries) ListPersonDashboardAcademicGroups(ctx context.Context, student
 			&i.Tiers,
 			&i.CanonicalKey,
 			&i.LifecycleState,
+			&i.MembershipStartedAt,
+			&i.MembershipEndedAt,
+			&i.MembershipIsActive,
 		); err != nil {
 			return nil, err
 		}
@@ -1721,29 +2106,36 @@ SELECT
     sg.anchor_id,
     sg.name,
     CASE
-        WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
+        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM special_groups sg
-WHERE sg.effective_from <= CURRENT_DATE
-  AND (sg.effective_to IS NULL OR CURRENT_DATE <= sg.effective_to)
+WHERE sg.closed_at IS NULL
+  AND sg.effective_from <= (now() AT TIME ZONE $1::text)::date
+  AND (sg.effective_to IS NULL OR (now() AT TIME ZONE $1::text)::date <= sg.effective_to)
   AND (
     EXISTS (
         SELECT 1
         FROM special_group_memberships sgm
         WHERE sgm.special_group_id = sg.id
-          AND sgm.person_id = $1
+          AND sgm.person_id = $2::uuid
     ) OR EXISTS (
         SELECT 1
         FROM special_group_instructor_allocations sgia
         WHERE sgia.special_group_id = sg.id
-          AND sgia.instructor_id = $1
+          AND sgia.instructor_id = $2::uuid
           AND sgia.revoked_at IS NULL
     )
 )
 ORDER BY lower(sg.name) ASC
 `
+
+type ListPersonDashboardSpecialGroupsParams struct {
+	InstitutionTz string      `json:"institution_tz"`
+	PersonID      pgtype.UUID `json:"person_id"`
+}
 
 type ListPersonDashboardSpecialGroupsRow struct {
 	ID             pgtype.UUID `json:"id"`
@@ -1752,8 +2144,8 @@ type ListPersonDashboardSpecialGroupsRow struct {
 	LifecycleState string      `json:"lifecycle_state"`
 }
 
-func (q *Queries) ListPersonDashboardSpecialGroups(ctx context.Context, personID pgtype.UUID) ([]ListPersonDashboardSpecialGroupsRow, error) {
-	rows, err := q.db.Query(ctx, listPersonDashboardSpecialGroups, personID)
+func (q *Queries) ListPersonDashboardSpecialGroups(ctx context.Context, arg ListPersonDashboardSpecialGroupsParams) ([]ListPersonDashboardSpecialGroupsRow, error) {
+	rows, err := q.db.Query(ctx, listPersonDashboardSpecialGroups, arg.InstitutionTz, arg.PersonID)
 	if err != nil {
 		return nil, err
 	}
@@ -1886,49 +2278,52 @@ SELECT
     sg.description,
     sg.effective_from,
     sg.effective_to,
+    sg.closed_at,
     CASE
-        WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
+        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     sg.created_at,
     sg.updated_at
 FROM special_groups sg
 WHERE (
-      $1::text IS NULL
-      OR $1::text = 'ALL'
+      $2::text IS NULL
+      OR $2::text = 'ALL'
       OR (
           CASE
-              WHEN CURRENT_DATE < sg.effective_from THEN 'NOT_STARTED'
-              WHEN sg.effective_to IS NOT NULL AND CURRENT_DATE > sg.effective_to THEN 'CLOSED'
+              WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
+              WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
+              WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
               ELSE 'OPEN'
           END
-      ) = $1::text
+      ) = $2::text
   )
   AND (
-      $2::text IS NULL
-      OR sg.name ILIKE $2::text ESCAPE '\'
-      OR COALESCE(sg.description, '') ILIKE $2::text ESCAPE '\'
+      $3::text IS NULL
+      OR sg.name ILIKE $3::text ESCAPE '\'
+      OR COALESCE(sg.description, '') ILIKE $3::text ESCAPE '\'
   )
   AND (
-      $3::text IN ('ADMIN', 'MANAGEMENT')
+      $4::text IN ('ADMIN', 'MANAGEMENT')
       OR (
-          $3::text IN ('FACULTY', 'GUEST_INSTRUCTOR')
+          $4::text IN ('FACULTY', 'GUEST_INSTRUCTOR')
           AND EXISTS (
               SELECT 1
               FROM special_group_instructor_allocations sgia
               WHERE sgia.special_group_id = sg.id
-                AND sgia.instructor_id = $4::uuid
+                AND sgia.instructor_id = $5::uuid
                 AND sgia.revoked_at IS NULL
           )
       )
       OR (
-          $3::text = 'STUDENT'
+          $4::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM special_group_memberships sgm
               WHERE sgm.special_group_id = sg.id
-                AND sgm.person_id = $4::uuid
+                AND sgm.person_id = $5::uuid
           )
       )
   )
@@ -1936,10 +2331,11 @@ ORDER BY lower(sg.name) ASC, sg.created_at ASC
 `
 
 type ListSpecialGroupsParams struct {
-	Lifecycle  *string     `json:"lifecycle"`
-	SearchLike *string     `json:"search_like"`
-	ViewerRole string      `json:"viewer_role"`
-	ViewerID   pgtype.UUID `json:"viewer_id"`
+	InstitutionTz string      `json:"institution_tz"`
+	Lifecycle     *string     `json:"lifecycle"`
+	SearchLike    *string     `json:"search_like"`
+	ViewerRole    string      `json:"viewer_role"`
+	ViewerID      pgtype.UUID `json:"viewer_id"`
 }
 
 type ListSpecialGroupsRow struct {
@@ -1949,6 +2345,7 @@ type ListSpecialGroupsRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
@@ -1956,6 +2353,7 @@ type ListSpecialGroupsRow struct {
 
 func (q *Queries) ListSpecialGroups(ctx context.Context, arg ListSpecialGroupsParams) ([]ListSpecialGroupsRow, error) {
 	rows, err := q.db.Query(ctx, listSpecialGroups,
+		arg.InstitutionTz,
 		arg.Lifecycle,
 		arg.SearchLike,
 		arg.ViewerRole,
@@ -1975,6 +2373,7 @@ func (q *Queries) ListSpecialGroups(ctx context.Context, arg ListSpecialGroupsPa
 			&i.Description,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -2139,25 +2538,34 @@ SELECT
     id,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state
 FROM academic_groups
-WHERE id = ANY($1::uuid[])
+WHERE id = ANY($2::uuid[])
+ORDER BY id ASC
 FOR UPDATE
 `
 
-type LockAcademicGroupsByIDsRow struct {
-	ID             pgtype.UUID `json:"id"`
-	EffectiveFrom  pgtype.Date `json:"effective_from"`
-	EffectiveTo    pgtype.Date `json:"effective_to"`
-	LifecycleState string      `json:"lifecycle_state"`
+type LockAcademicGroupsByIDsParams struct {
+	InstitutionTz string        `json:"institution_tz"`
+	Ids           []pgtype.UUID `json:"ids"`
 }
 
-func (q *Queries) LockAcademicGroupsByIDs(ctx context.Context, ids []pgtype.UUID) ([]LockAcademicGroupsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, lockAcademicGroupsByIDs, ids)
+type LockAcademicGroupsByIDsRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	EffectiveFrom  pgtype.Date        `json:"effective_from"`
+	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
+	LifecycleState string             `json:"lifecycle_state"`
+}
+
+func (q *Queries) LockAcademicGroupsByIDs(ctx context.Context, arg LockAcademicGroupsByIDsParams) ([]LockAcademicGroupsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, lockAcademicGroupsByIDs, arg.InstitutionTz, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -2169,6 +2577,7 @@ func (q *Queries) LockAcademicGroupsByIDs(ctx context.Context, ids []pgtype.UUID
 			&i.ID,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
 			&i.LifecycleState,
 		); err != nil {
 			return nil, err
@@ -2249,34 +2658,42 @@ SELECT
     ag.tiers_lower,
     ag.effective_from,
     ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
     CASE
-        WHEN CURRENT_DATE < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND CURRENT_DATE > ag.effective_to THEN 'CLOSED'
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
-WHERE ag.id = ANY($1::uuid[])
+WHERE ag.id = ANY($2::uuid[])
   AND (
-      $2::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $2::text = 'GUEST_INSTRUCTOR'
+          $3::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM academic_group_instructor_allocations agia
               WHERE agia.academic_group_id = ag.id
-                AND agia.instructor_id = $3::uuid
+                AND agia.instructor_id = $4::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $2::text = 'STUDENT'
+          $3::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm
               WHERE agm.academic_group_id = ag.id
-                AND agm.student_id = $3::uuid
+                AND agm.student_id = $4::uuid
           )
       )
   )
@@ -2284,26 +2701,34 @@ ORDER BY ag.search_text ASC, ag.created_at ASC
 `
 
 type ResolveAcademicGroupsByIDsParams struct {
-	Ids        []pgtype.UUID `json:"ids"`
-	ViewerRole string        `json:"viewer_role"`
-	ViewerID   pgtype.UUID   `json:"viewer_id"`
+	InstitutionTz string        `json:"institution_tz"`
+	Ids           []pgtype.UUID `json:"ids"`
+	ViewerRole    string        `json:"viewer_role"`
+	ViewerID      pgtype.UUID   `json:"viewer_id"`
 }
 
 type ResolveAcademicGroupsByIDsRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	AnchorID       string             `json:"anchor_id"`
-	CanonicalKey   string             `json:"canonical_key"`
-	Tiers          []byte             `json:"tiers"`
-	TiersLower     []byte             `json:"tiers_lower"`
-	EffectiveFrom  pgtype.Date        `json:"effective_from"`
-	EffectiveTo    pgtype.Date        `json:"effective_to"`
-	LifecycleState string             `json:"lifecycle_state"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) ResolveAcademicGroupsByIDs(ctx context.Context, arg ResolveAcademicGroupsByIDsParams) ([]ResolveAcademicGroupsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, resolveAcademicGroupsByIDs, arg.Ids, arg.ViewerRole, arg.ViewerID)
+	rows, err := q.db.Query(ctx, resolveAcademicGroupsByIDs,
+		arg.InstitutionTz,
+		arg.Ids,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2319,6 +2744,8 @@ func (q *Queries) ResolveAcademicGroupsByIDs(ctx context.Context, arg ResolveAca
 			&i.TiersLower,
 			&i.EffectiveFrom,
 			&i.EffectiveTo,
+			&i.ClosedAt,
+			&i.ActiveStudentCount,
 			&i.LifecycleState,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -2369,21 +2796,91 @@ func (q *Queries) RevokeSpecialGroupInstructorAllocation(ctx context.Context, ar
 	return err
 }
 
-const updateAcademicGroupEffectiveTo = `-- name: UpdateAcademicGroupEffectiveTo :exec
-UPDATE academic_groups
-SET effective_to = $2,
+const updateAcademicGroup = `-- name: UpdateAcademicGroup :one
+UPDATE academic_groups ag
+SET effective_from = $1::date,
+    effective_to = $2::date,
+    closed_at = CASE
+        WHEN $3::boolean THEN NULL
+        WHEN $4::boolean THEN COALESCE(ag.closed_at, now())
+        ELSE ag.closed_at
+    END,
     updated_at = now()
-WHERE id = $1
+WHERE ag.id = $5::uuid
+RETURNING
+    ag.id,
+    ag.anchor_id,
+    ag.canonical_key,
+    ag.tiers,
+    ag.tiers_lower,
+    ag.effective_from,
+    ag.effective_to,
+    ag.closed_at,
+    (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm_cnt
+        WHERE agm_cnt.academic_group_id = ag.id
+          AND agm_cnt.ended_at IS NULL
+    ) AS active_student_count,
+    CASE
+        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $6::text)::date < ag.effective_from THEN 'NOT_STARTED'
+        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $6::text)::date > ag.effective_to THEN 'CLOSED'
+        ELSE 'OPEN'
+    END::text AS lifecycle_state,
+    ag.created_at,
+    ag.updated_at
 `
 
-type UpdateAcademicGroupEffectiveToParams struct {
-	ID          pgtype.UUID `json:"id"`
-	EffectiveTo pgtype.Date `json:"effective_to"`
+type UpdateAcademicGroupParams struct {
+	EffectiveFrom pgtype.Date `json:"effective_from"`
+	EffectiveTo   pgtype.Date `json:"effective_to"`
+	ClearClosedAt bool        `json:"clear_closed_at"`
+	SetClosedAt   bool        `json:"set_closed_at"`
+	ID            pgtype.UUID `json:"id"`
+	InstitutionTz string      `json:"institution_tz"`
 }
 
-func (q *Queries) UpdateAcademicGroupEffectiveTo(ctx context.Context, arg UpdateAcademicGroupEffectiveToParams) error {
-	_, err := q.db.Exec(ctx, updateAcademicGroupEffectiveTo, arg.ID, arg.EffectiveTo)
-	return err
+type UpdateAcademicGroupRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AnchorID           string             `json:"anchor_id"`
+	CanonicalKey       string             `json:"canonical_key"`
+	Tiers              []byte             `json:"tiers"`
+	TiersLower         []byte             `json:"tiers_lower"`
+	EffectiveFrom      pgtype.Date        `json:"effective_from"`
+	EffectiveTo        pgtype.Date        `json:"effective_to"`
+	ClosedAt           pgtype.Timestamptz `json:"closed_at"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	LifecycleState     string             `json:"lifecycle_state"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) UpdateAcademicGroup(ctx context.Context, arg UpdateAcademicGroupParams) (UpdateAcademicGroupRow, error) {
+	row := q.db.QueryRow(ctx, updateAcademicGroup,
+		arg.EffectiveFrom,
+		arg.EffectiveTo,
+		arg.ClearClosedAt,
+		arg.SetClosedAt,
+		arg.ID,
+		arg.InstitutionTz,
+	)
+	var i UpdateAcademicGroupRow
+	err := row.Scan(
+		&i.ID,
+		&i.AnchorID,
+		&i.CanonicalKey,
+		&i.Tiers,
+		&i.TiersLower,
+		&i.EffectiveFrom,
+		&i.EffectiveTo,
+		&i.ClosedAt,
+		&i.ActiveStudentCount,
+		&i.LifecycleState,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateSpecialGroup = `-- name: UpdateSpecialGroup :one
@@ -2392,6 +2889,11 @@ SET name = $2,
     description = $3,
     effective_from = $4,
     effective_to = $5,
+    closed_at = CASE
+        WHEN $6::boolean THEN NULL
+        WHEN $7::boolean THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
     updated_at = now()
 WHERE id = $1
 RETURNING
@@ -2401,9 +2903,11 @@ RETURNING
     description,
     effective_from,
     effective_to,
+    closed_at,
     CASE
-        WHEN CURRENT_DATE < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND CURRENT_DATE > effective_to THEN 'CLOSED'
+        WHEN closed_at IS NOT NULL THEN 'CLOSED'
+        WHEN (now() AT TIME ZONE $8::text)::date < effective_from THEN 'NOT_STARTED'
+        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $8::text)::date > effective_to THEN 'CLOSED'
         ELSE 'OPEN'
     END::text AS lifecycle_state,
     created_at,
@@ -2416,6 +2920,9 @@ type UpdateSpecialGroupParams struct {
 	Description   *string     `json:"description"`
 	EffectiveFrom pgtype.Date `json:"effective_from"`
 	EffectiveTo   pgtype.Date `json:"effective_to"`
+	ClearClosedAt bool        `json:"clear_closed_at"`
+	SetClosedAt   bool        `json:"set_closed_at"`
+	InstitutionTz string      `json:"institution_tz"`
 }
 
 type UpdateSpecialGroupRow struct {
@@ -2425,6 +2932,7 @@ type UpdateSpecialGroupRow struct {
 	Description    *string            `json:"description"`
 	EffectiveFrom  pgtype.Date        `json:"effective_from"`
 	EffectiveTo    pgtype.Date        `json:"effective_to"`
+	ClosedAt       pgtype.Timestamptz `json:"closed_at"`
 	LifecycleState string             `json:"lifecycle_state"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
@@ -2437,6 +2945,9 @@ func (q *Queries) UpdateSpecialGroup(ctx context.Context, arg UpdateSpecialGroup
 		arg.Description,
 		arg.EffectiveFrom,
 		arg.EffectiveTo,
+		arg.ClearClosedAt,
+		arg.SetClosedAt,
+		arg.InstitutionTz,
 	)
 	var i UpdateSpecialGroupRow
 	err := row.Scan(
@@ -2446,6 +2957,7 @@ func (q *Queries) UpdateSpecialGroup(ctx context.Context, arg UpdateSpecialGroup
 		&i.Description,
 		&i.EffectiveFrom,
 		&i.EffectiveTo,
+		&i.ClosedAt,
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,

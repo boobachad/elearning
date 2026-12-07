@@ -89,10 +89,13 @@ type PersonSummary struct {
 
 // AcademicGroupSummary represents a cohort summary on a PersonDashboard.
 type AcademicGroupSummary struct {
-	ID             uuid.UUID
-	AnchorID       string
-	Label          string
-	LifecycleState string
+	ID                  uuid.UUID
+	AnchorID            string
+	Label               string
+	LifecycleState      string
+	MembershipStartedAt *time.Time
+	MembershipEndedAt   *time.Time
+	MembershipIsActive  *bool
 }
 
 // SpecialGroupSummary represents a special group summary on a PersonDashboard.

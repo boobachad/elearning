@@ -38,7 +38,7 @@ func BootstrapAdminWithPassword(ctx context.Context, pool *pgxpool.Pool, name, e
 		passwordHash = &hashed
 	}
 
-	svc := NewService(pool)
+	svc := NewService(pool, time.UTC)
 	var summary PersonSummary
 	err = db.WithTx(ctx, pool, func(tx pgx.Tx) error {
 		qtx := svc.queries.WithTx(tx)

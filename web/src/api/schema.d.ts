@@ -72,6 +72,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/workspace-summary": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get role-scoped workspace counts and institution business date */
+    get: operations["getWorkspaceSummary"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/config": {
     parameters: {
       query?: never;
@@ -615,7 +632,8 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    patch?: never;
+    /** Update academic group lifecycle dates or close/reopen status */
+    patch: operations["updateAcademicGroup"];
     trace?: never;
   };
   "/api/v1/academic-groups/{slug}/roster.csv": {
@@ -704,23 +722,6 @@ export interface paths {
     head?: never;
     /** Update special group metadata or lifecycle dates */
     patch: operations["updateSpecialGroup"];
-    trace?: never;
-  };
-  "/api/v1/special-groups/{slug}/close": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Close a special group by setting effective_to */
-    post: operations["closeSpecialGroup"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
     trace?: never;
   };
   "/api/v1/special-groups/{slug}/members": {
@@ -1259,6 +1260,11 @@ export interface components {
       anchor_id: string;
       label: string;
       lifecycle_state: string;
+      /** Format: date-time */
+      membership_started_at: string | null;
+      /** Format: date-time */
+      membership_ended_at: string | null;
+      membership_is_active: boolean | null;
     };
     SpecialGroupSummary: {
       /** Format: uuid */
@@ -1337,6 +1343,16 @@ export interface components {
       /** Format: date-time */
       timestamp: string;
     };
+    WorkspaceSummaryResponse: {
+      hierarchy_configured: boolean;
+      /** Format: date */
+      business_today: string;
+      academic_group_count: number;
+      special_group_count: number;
+      session_count: number;
+      subject_count: number | null;
+      person_count: number | null;
+    };
     ErrorResponse: {
       code: string;
       message: string;
@@ -1391,6 +1407,9 @@ export interface components {
       effective_from: string;
       /** Format: date */
       effective_to?: string | null;
+      /** Format: date-time */
+      closed_at: string | null;
+      active_student_count: number;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1475,6 +1494,9 @@ export interface components {
       effective_from: string;
       /** Format: date */
       effective_to?: string | null;
+      /** Format: date-time */
+      closed_at: string | null;
+      active_student_count: number;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1483,10 +1505,20 @@ export interface components {
       instructors: components["schemas"]["AllocatedInstructor"][];
       subjects: components["schemas"]["GroupSubjectSummary"][];
     };
+    UpdateAcademicGroupRequest: {
+      /** Format: date */
+      effective_from?: string | null;
+      /** Format: date */
+      effective_to?: string | null;
+      clear_effective_to?: boolean;
+      clear_closed_at?: boolean;
+      close_now?: boolean;
+    };
     BulkCloseAcademicGroupsRequest: {
       academic_group_ids: string[];
+      close_now: boolean;
       /** Format: date */
-      effective_to: string;
+      effective_to?: string | null;
     };
     BulkCloseAcademicGroupsResponse: {
       updated_count: number;
@@ -1513,6 +1545,7 @@ export interface components {
       /** Format: date-time */
       ended_at?: string | null;
       is_active: boolean;
+      origin_intake?: string | null;
     };
     AcademicGroupRosterResponse: {
       academic_group: components["schemas"]["AcademicGroup"];
@@ -1577,6 +1610,8 @@ export interface components {
       effective_from: string;
       /** Format: date */
       effective_to?: string | null;
+      /** Format: date-time */
+      closed_at: string | null;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1608,6 +1643,8 @@ export interface components {
       effective_from: string;
       /** Format: date */
       effective_to?: string | null;
+      /** Format: date-time */
+      closed_at: string | null;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1633,10 +1670,8 @@ export interface components {
       /** Format: date */
       effective_to?: string | null;
       clear_effective_to?: boolean;
-    };
-    CloseSpecialGroupRequest: {
-      /** Format: date */
-      effective_to: string;
+      clear_closed_at?: boolean;
+      close_now?: boolean;
     };
     AddSpecialGroupMembersRequest: {
       person_ids: string[];
@@ -2214,6 +2249,35 @@ export interface operations {
       };
       /** @description Database dependency is unavailable */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getWorkspaceSummary: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Workspace summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkspaceSummaryResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -3015,6 +3079,7 @@ export interface operations {
         /** @description Tier filters in key:value format (use __none__ or (None) for omitted optional tiers) */
         tier?: string[];
         lifecycle?: components["schemas"]["GroupLifecycleFilter"];
+        has_active_students?: boolean;
         q?: string;
         limit?: number;
         offset?: number;
@@ -4063,6 +4128,68 @@ export interface operations {
       };
     };
   };
+  updateAcademicGroup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateAcademicGroupRequest"];
+      };
+    };
+    responses: {
+      /** @description Academic group updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcademicGroup"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   exportAcademicGroupRosterCsv: {
     parameters: {
       query?: never;
@@ -4504,68 +4631,6 @@ export interface operations {
       };
       /** @description Special group name already exists */
       409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-    };
-  };
-  closeSpecialGroup: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        slug: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CloseSpecialGroupRequest"];
-      };
-    };
-    responses: {
-      /** @description Special group closed */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SpecialGroup"];
-        };
-      };
-      /** @description Invalid effective_to date */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Authentication required */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Insufficient capability */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Special group not found */
-      404: {
         headers: {
           [name: string]: unknown;
         };

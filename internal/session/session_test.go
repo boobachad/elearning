@@ -42,9 +42,9 @@ func setupSessionFixture(t *testing.T) sessionFixture {
 	t.Helper()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := session.NewService(pool, nil)
-	pSvc := person.NewService(pool)
-	acSvc := academic.NewService(pool)
+	svc := session.NewService(pool, nil, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
+	acSvc := academic.NewService(pool, time.UTC)
 
 	mkPerson := func(name, email string, role auth.Role, affil string) auth.SessionPrincipal {
 		in := person.CreatePersonInput{Name: name, Email: email, Roles: []auth.Role{role}}

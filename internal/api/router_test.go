@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/db/pgtest"
@@ -21,9 +22,22 @@ func newTestRouter(t *testing.T) http.Handler {
 	pool := pgtest.NewPool(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return api.NewRouter(api.RouterOptions{
-		Pool:   pool,
-		WebFS:  web.DistFS,
-		Logger: logger,
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              logger,
+		InstitutionLocation: time.UTC,
+	})
+}
+
+func TestNewRouterPanicsWithoutInstitutionLocation(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatalf("expected NewRouter to panic when InstitutionLocation is nil")
+		}
+	}()
+	api.NewRouter(api.RouterOptions{
+		WebFS: web.DistFS,
 	})
 }
 
@@ -72,9 +86,10 @@ func TestReadinessFailsClosedWhenDatabaseUnavailable(t *testing.T) {
 	pool.Close()
 
 	router := api.NewRouter(api.RouterOptions{
-		Pool:   pool,
-		WebFS:  web.DistFS,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Pool:                pool,
+		WebFS:               web.DistFS,
+		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		InstitutionLocation: time.UTC,
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)

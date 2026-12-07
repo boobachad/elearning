@@ -157,10 +157,10 @@ func run() error {
 	deps := &seedDeps{
 		pool:        pool,
 		queries:     db.New(pool),
-		personSvc:   person.NewService(pool),
-		academicSvc: academic.NewService(pool),
+		personSvc:   person.NewService(pool, cfg.InstitutionLocation),
+		academicSvc: academic.NewService(pool, cfg.InstitutionLocation),
 		storageSvc:  storageSvc,
-		sessionSvc:  session.NewService(pool, storageSvc),
+		sessionSvc:  session.NewService(pool, storageSvc, cfg.InstitutionLocation),
 		auditRec:    audit.NewRecorder(pool),
 		httpClient:  &http.Client{Timeout: 15 * time.Second},
 		password:    seedPassword,
@@ -244,7 +244,7 @@ func ensureBootstrapAdmin(ctx context.Context, pool *pgxpool.Pool) (person.Perso
 	email := lookup("BOOTSTRAP_ADMIN_EMAIL", "admin@elearning.local")
 	password := lookup("BOOTSTRAP_ADMIN_PASSWORD", "elearn-local-admin-2026")
 
-	svc := person.NewService(pool)
+	svc := person.NewService(pool, time.UTC)
 	existing, err := svc.ListPeople(ctx, email, "")
 	if err != nil {
 		return person.PersonSummary{}, fmt.Errorf("check bootstrap admin: %w", err)
@@ -746,7 +746,7 @@ func (d *seedDeps) closePastAcademicGroups(ctx context.Context, closeAt map[stri
 		if err != nil {
 			return err
 		}
-		if _, err := d.academicSvc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gid}, effectiveTo); err != nil {
+		if _, err := d.academicSvc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gid}, false, &effectiveTo); err != nil {
 			return fmt.Errorf("close past academic group %s: %w", idStr, err)
 		}
 	}

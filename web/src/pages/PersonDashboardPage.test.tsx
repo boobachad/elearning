@@ -78,6 +78,9 @@ describe("PersonDashboardPage", () => {
           anchor_id: "btech-cse-2026-a1",
           label: "BTech / CSE / 2026",
           lifecycle_state: "OPEN",
+          membership_started_at: "2026-01-01T00:00:00Z",
+          membership_ended_at: null,
+          membership_is_active: true,
         },
       ],
       special_groups: [
@@ -178,6 +181,9 @@ describe("PersonDashboardPage", () => {
           anchor_id: "btech-ece-2026-a1",
           label: "BTech / ECE / 2026",
           lifecycle_state: "OPEN",
+          membership_started_at: "2026-01-01T00:00:00Z",
+          membership_ended_at: null,
+          membership_is_active: true,
         },
       ],
       special_groups: [
@@ -268,6 +274,9 @@ describe("PersonDashboardPage", () => {
             anchor_id: "mtech-ai-2026-a1",
             label: "MTech / AI / 2026",
             lifecycle_state: "OPEN",
+            membership_started_at: null,
+            membership_ended_at: null,
+            membership_is_active: null,
           },
         ],
         special_groups: [
