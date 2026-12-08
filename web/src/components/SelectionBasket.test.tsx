@@ -26,6 +26,16 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const WORKSPACE_SUMMARY = {
+  hierarchy_configured: true,
+  business_today: "2026-03-15",
+  academic_group_count: 4,
+  special_group_count: 1,
+  session_count: 2,
+  subject_count: 3,
+  person_count: 10,
+};
+
 const COLLEGE_A_OPEN: AcademicGroup = {
   id: "aaaa1111-1111-1111-1111-111111111111",
   anchor_id: "ag-a1",
@@ -217,6 +227,9 @@ describe("SelectionBasket & SummaryGateModal", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
       if (
         url.pathname === "/api/v1/academic-groups/bulk-close" &&
         req.method === "POST"
@@ -248,6 +261,23 @@ describe("SelectionBasket & SummaryGateModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
 
+    // Defaults to Close now (immediate) with optional effective_to blank
+    expect(screen.getByRole("radio", { name: /Close now/i })).toBeChecked();
+    expect(
+      screen.getByText(
+        "2 OPEN groups will close immediately. 1 already CLOSED group will be skipped.",
+      ),
+    ).toBeInTheDocument();
+
+    // Cancel must not trigger API call
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(bulkCloseCalls).toBe(0);
+
+    // Reopen, switch to Schedule future close, and confirm
+    fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
+    fireEvent.click(
+      screen.getByRole("radio", { name: /Schedule future close/i }),
+    );
     const dateInput = screen.getByLabelText("Close date (effective_to)");
     fireEvent.change(dateInput, { target: { value: "2026-06-01" } });
 
@@ -257,15 +287,6 @@ describe("SelectionBasket & SummaryGateModal", () => {
       ),
     ).toBeInTheDocument();
 
-    // Cancel must not trigger API call
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(bulkCloseCalls).toBe(0);
-
-    // Reopen and confirm
-    fireEvent.click(screen.getByRole("button", { name: "Close terms" }));
-    fireEvent.change(screen.getByLabelText("Close date (effective_to)"), {
-      target: { value: "2026-06-01" },
-    });
     fireEvent.click(
       screen.getByRole("button", { name: "Close 2 open groups" }),
     );
@@ -745,10 +766,10 @@ describe("SelectionBasket & SummaryGateModal", () => {
     expect(within(rail).queryByText("CSE / Sem 1")).not.toBeInTheDocument();
   });
 
-  it("migrates legacy full-object sessionStorage to IDs and hydrates fresh groups via /academic-groups/resolve", async () => {
+  it("hydrates ID-only sessionStorage entries via /academic-groups/resolve, prunes missing_ids, and ignores non-string entries", async () => {
     window.sessionStorage.setItem(
       SELECTION_BASKET_STORAGE_KEY,
-      JSON.stringify([COLLEGE_A_OPEN, COLLEGE_B_OPEN]),
+      JSON.stringify([COLLEGE_A_OPEN, COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id]),
     );
 
     let resolveCalledWith: string[] | null = null;
@@ -768,7 +789,9 @@ describe("SelectionBasket & SummaryGateModal", () => {
             {
               ...COLLEGE_A_OPEN,
               lifecycle_state: "CLOSED",
+              closed_at: "2026-01-01T00:00:00Z",
               effective_to: "2026-01-01",
+              active_student_count: 4,
             },
           ],
           missing_ids: [COLLEGE_B_OPEN.id],
@@ -783,7 +806,6 @@ describe("SelectionBasket & SummaryGateModal", () => {
       expect(resolveCalledWith).toEqual([COLLEGE_A_OPEN.id, COLLEGE_B_OPEN.id]);
     });
 
-    // Migrated sessionStorage to IDs only and pruned missing_ids
     await waitFor(() => {
       expect(
         JSON.parse(
@@ -1579,5 +1601,245 @@ describe("SelectionBasket & SummaryGateModal", () => {
         window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY) ?? "[]",
       ),
     ).toEqual([targetCohort.id]);
+  });
+
+  it("supports close_now blank submission, rejects contradicting dates, warns on active students, and updates applyBulkClose/syncFresh", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-close-now",
+    );
+
+    const openWithStudents: AcademicGroup = {
+      ...COLLEGE_A_OPEN,
+      active_student_count: 7,
+    };
+
+    const closeBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (
+        url.pathname === "/api/v1/academic-groups/bulk-close" &&
+        req.method === "POST"
+      ) {
+        closeBodies.push(
+          JSON.parse(await req.clone().text()) as Record<string, unknown>,
+        );
+        return jsonResponse({ updated_count: 1, skipped_ids: [] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const onSuccess = vi.fn(async () => {});
+
+    renderWithQuery(
+      <SummaryGateModal
+        mode="close-terms"
+        items={[openWithStudents]}
+        onClose={() => {}}
+        onSuccess={onSuccess}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(/7 active students/i),
+    ).toBeInTheDocument();
+
+    // Rejects close_now: true paired with future effective_to > business_today (2026-03-15)
+    fireEvent.change(
+      within(dialog).getByLabelText("Close date (effective_to)"),
+      { target: { value: "2026-06-01" } },
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close 1 open group" }),
+    );
+    expect(
+      await within(dialog).findByText(
+        /cannot be in the future when closing immediately/i,
+      ),
+    ).toBeInTheDocument();
+    expect(closeBodies).toHaveLength(0);
+
+    // Rejects close_now: false paired with non-future effective_to <= business_today
+    fireEvent.click(
+      within(dialog).getByRole("radio", { name: /Schedule future close/i }),
+    );
+    fireEvent.change(
+      within(dialog).getByLabelText("Close date (effective_to)"),
+      { target: { value: "2026-03-15" } },
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close 1 open group" }),
+    );
+    expect(
+      await within(dialog).findByText(/must be after today/i),
+    ).toBeInTheDocument();
+    expect(closeBodies).toHaveLength(0);
+
+    // Switch back to close_now: true with blank effective_to -> submits cleanly without effective_to
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Close now/i }));
+    fireEvent.change(
+      within(dialog).getByLabelText("Close date (effective_to)"),
+      { target: { value: "" } },
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close 1 open group" }),
+    );
+
+    await waitFor(() => {
+      expect(closeBodies).toHaveLength(1);
+    });
+    expect(closeBodies[0]).toEqual({
+      academic_group_ids: [openWithStudents.id],
+      close_now: true,
+    });
+    expect(onSuccess).toHaveBeenCalledWith({
+      mode: "close-terms",
+      closedIds: [openWithStudents.id],
+      closeNow: true,
+      effectiveTo: undefined,
+    });
+
+    // Store unit checks: syncFresh detects closed_at/effective_from/active_student_count; applyBulkClose sets CLOSED without overwriting effective_to
+    const store = createSelectionBasketStore([openWithStudents]);
+    store.syncFresh([
+      {
+        ...openWithStudents,
+        effective_from: "2024-08-01",
+        closed_at: "2026-03-15T10:00:00Z",
+        active_student_count: 9,
+      },
+    ]);
+    expect(store.getItems()[0]).toMatchObject({
+      effective_from: "2024-08-01",
+      closed_at: "2026-03-15T10:00:00Z",
+      active_student_count: 9,
+    });
+    store.applyBulkClose([openWithStudents.id], { closeNow: true });
+    expect(store.getItems()[0].lifecycle_state).toBe("CLOSED");
+    expect(store.getItems()[0].effective_to).toBeNull();
+  });
+
+  it("renders 7-tier distinguishing upper tiers, Term / Division, and INTAKE pill in SelectionBasket and SummaryGateModal without truncation, and permits CLOSED source promote", async () => {
+    const sevenTierA: AcademicGroup = {
+      id: "77771111-1111-1111-1111-111111111111",
+      anchor_id: "ag-7a",
+      slug: "eng-btech-cse-aiml-2024-s5-div-a",
+      label: "Engineering / B.Tech / CSE / AI & ML / 2024 / S5 / Div A",
+      canonical_key: "7tier|a",
+      tiers: {
+        college: "Engineering",
+        degree: "B.Tech",
+        branch: "CSE",
+        specialization: "AI & ML",
+        batch: "2024",
+        semester: "S5",
+        division: "Div A",
+      },
+      effective_from: "2026-01-01",
+      effective_to: "2026-03-01",
+      closed_at: "2026-03-01T00:00:00Z",
+      active_student_count: 3,
+      lifecycle_state: "CLOSED",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-03-01T00:00:00Z",
+    };
+    const sevenTierB: AcademicGroup = {
+      ...sevenTierA,
+      id: "77772222-2222-2222-2222-222222222222",
+      anchor_id: "ag-7b",
+      slug: "eng-btech-cse-ds-2024-s5-div-a",
+      label: "Engineering / B.Tech / CSE / Data Science / 2024 / S5 / Div A",
+      canonical_key: "7tier|b",
+      tiers: {
+        ...sevenTierA.tiers,
+        specialization: "Data Science",
+      },
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/resolve") {
+        return jsonResponse({
+          items: [sevenTierA, sevenTierB],
+          missing_ids: [],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({
+          locked: true,
+          levels: [
+            {
+              key: "semester",
+              label: "Semester",
+              position: 6,
+              is_required: false,
+              tier_role: "TERM",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/bulk-promote/preview") {
+        return jsonResponse({
+          cohorts: [
+            {
+              source_group: sevenTierA,
+              target_canonical_key: "7tier|a|s6",
+              target_label:
+                "Engineering / B.Tech / CSE / AI & ML / 2024 / S6 / Div A",
+              target_status: "EXISTING",
+              active_student_count: 3,
+              eligible_count: 3,
+              excluded_count: 0,
+              error_code: null,
+            },
+          ],
+          auto_create_groups: [],
+          ineligible_students: [],
+          totals: { cohorts: 1, eligible: 3, excluded: 0, ineligible: 0 },
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderWithQuery(
+      <SelectionBasket
+        items={[sevenTierA, sevenTierB]}
+        intakeTierKey="batch"
+        onRemoveItem={() => {}}
+        onClearBasket={() => {}}
+        onBulkComplete={async () => {}}
+      />,
+    );
+
+    const rail = screen.getByRole("complementary", {
+      name: "Selection basket",
+    });
+    expect(rail).toHaveTextContent("CSE · AI & ML");
+    expect(rail).toHaveTextContent("CSE · Data Science");
+    expect(rail).toHaveTextContent("S5 / Div A");
+    expect(rail).toHaveTextContent("2024");
+
+    // Promote cohorts permits CLOSED source cohort without blocking
+    fireEvent.click(screen.getByRole("button", { name: "Promote cohorts" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/CSE · AI & ML/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/CSE · Data Science/)).toBeInTheDocument();
+    expect(
+      within(dialog).getAllByText("S5 / Div A").length,
+    ).toBeGreaterThanOrEqual(2);
+    const promoteBtn = within(dialog).getByRole("button", {
+      name: "Promote 2 cohorts",
+    });
+    await waitFor(() => {
+      expect(promoteBtn).toBeEnabled();
+    });
   });
 });

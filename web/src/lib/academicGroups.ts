@@ -11,7 +11,63 @@ const ACADEMIC_GROUPS_BATCH_LIMIT = 500;
 export interface FetchAcademicGroupsFilter {
   tier?: string[];
   lifecycle?: GroupLifecycleFilter;
+  has_active_students?: boolean;
   q?: string;
+}
+
+export interface FormattedBasketLabel {
+  leafLabel: string;
+  upperPrefix: string;
+  intakeValue: string | null;
+}
+
+/** Formats an AcademicGroup label into leaf tiers, distinguishing upper tiers, and intake pill value. */
+export function formatBasketGroupLabel(
+  group: AcademicGroup,
+  intakeTierKey?: string,
+): FormattedBasketLabel {
+  const tiers = group.tiers ?? {};
+  const rawIntake = intakeTierKey
+    ? tiers[intakeTierKey]
+    : (tiers.intake ??
+      tiers.batch ??
+      tiers.intake_year ??
+      tiers.admission_year ??
+      null);
+  const intakeValue =
+    typeof rawIntake === "string" && rawIntake.trim().length > 0
+      ? rawIntake.trim()
+      : null;
+
+  const segments = group.label
+    .split(" / ")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let leafLabel = group.label;
+  let upperPrefix = "";
+  if (segments.length >= 5) {
+    leafLabel = segments.slice(-2).join(" / ");
+    const upperSegments = segments.slice(0, -2);
+    const filteredUpper = intakeValue
+      ? upperSegments.filter((seg, idx) => {
+          if (seg !== intakeValue) {
+            return true;
+          }
+          return upperSegments.indexOf(intakeValue) !== idx;
+        })
+      : upperSegments;
+    upperPrefix = (
+      filteredUpper.length > 0 ? filteredUpper : upperSegments
+    ).join(" · ");
+  } else if (segments.length >= 3) {
+    leafLabel = segments.slice(-2).join(" / ");
+    upperPrefix = segments.slice(0, -2).join(" / ");
+  } else if (segments.length === 2) {
+    leafLabel = segments[1];
+    upperPrefix = segments[0];
+  }
+
+  return { leafLabel, upperPrefix, intakeValue };
 }
 
 /**
@@ -36,6 +92,7 @@ export async function fetchAllAcademicGroups(
             filter.lifecycle && filter.lifecycle !== "ALL"
               ? filter.lifecycle
               : undefined,
+          has_active_students: filter.has_active_students,
           q: filter.q || undefined,
           limit: ACADEMIC_GROUPS_BATCH_LIMIT,
           offset: offset > 0 ? offset : undefined,

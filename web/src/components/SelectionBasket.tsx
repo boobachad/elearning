@@ -16,6 +16,7 @@ import {
   type GroupLifecycleState,
   toApiRequestError,
 } from "../api/client";
+import { formatBasketGroupLabel } from "../lib/academicGroups";
 import {
   type BulkActionMode,
   type BulkCompletionDetails,
@@ -71,16 +72,7 @@ function toMinimalStubGroup(id: string): AcademicGroup {
   };
 }
 
-function isLegacyGroupObject(item: unknown): item is AcademicGroup {
-  return (
-    typeof item === "object" &&
-    item !== null &&
-    typeof (item as AcademicGroup).id === "string" &&
-    typeof (item as AcademicGroup).label === "string"
-  );
-}
-
-/** Reads staged AcademicGroup IDs from sessionStorage, migrating legacy full-object entries to IDs. */
+/** Reads staged AcademicGroup IDs from sessionStorage (ID-only, ignoring non-string entries). */
 export function readStagedBasketIds(): string[] {
   if (typeof window === "undefined" || !window.sessionStorage) {
     return [];
@@ -96,23 +88,11 @@ export function readStagedBasketIds(): string[] {
     }
     const seen = new Set<string>();
     const ids: string[] = [];
-    let hadLegacyObjects = false;
     for (const item of parsed) {
-      if (typeof item === "string" && item.length > 0) {
-        if (!seen.has(item)) {
-          seen.add(item);
-          ids.push(item);
-        }
-      } else if (isLegacyGroupObject(item)) {
-        hadLegacyObjects = true;
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          ids.push(item.id);
-        }
+      if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+        seen.add(item);
+        ids.push(item);
       }
-    }
-    if (hadLegacyObjects) {
-      writeStagedBasketIds(ids);
     }
     return ids;
   } catch {
@@ -139,44 +119,9 @@ export function writeStagedBasketIds(ids: readonly string[]): void {
   }
 }
 
-/** Reads persisted Selection Basket AcademicGroups from sessionStorage (migrating legacy entries). */
+/** Reads persisted Selection Basket IDs as minimal stub AcademicGroups for /resolve hydration. */
 export function readStagedBasketGroups(): AcademicGroup[] {
-  if (typeof window === "undefined" || !window.sessionStorage) {
-    return [];
-  }
-  try {
-    const raw = window.sessionStorage.getItem(SELECTION_BASKET_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    const seen = new Set<string>();
-    const groups: AcademicGroup[] = [];
-    let hadLegacyObjects = false;
-    for (const item of parsed) {
-      if (typeof item === "string" && item.length > 0) {
-        if (!seen.has(item)) {
-          seen.add(item);
-          groups.push(toMinimalStubGroup(item));
-        }
-      } else if (isLegacyGroupObject(item)) {
-        hadLegacyObjects = true;
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          groups.push(item);
-        }
-      }
-    }
-    if (hadLegacyObjects) {
-      writeStagedBasketIds(groups.map((g) => g.id));
-    }
-    return groups;
-  } catch {
-    return [];
-  }
+  return readStagedBasketIds().map(toMinimalStubGroup);
 }
 
 /** Persists staged Selection Basket AcademicGroup IDs into sessionStorage. */
@@ -203,11 +148,7 @@ export interface SelectionBasketStore {
   syncResolved: (groups: readonly AcademicGroup[], persist?: boolean) => void;
   applyBulkClose: (
     closedIds: readonly string[],
-    effectiveTo: string,
-    deriveLifecycle: (
-      effectiveFrom: string,
-      effectiveTo: string | null | undefined,
-    ) => GroupLifecycleState,
+    options: { closeNow: boolean; effectiveTo?: string },
   ) => void;
 }
 
@@ -322,7 +263,10 @@ export function createSelectionBasketStore(
         if (
           fresh &&
           (fresh.lifecycle_state !== current.lifecycle_state ||
+            fresh.effective_from !== current.effective_from ||
             fresh.effective_to !== current.effective_to ||
+            fresh.closed_at !== current.closed_at ||
+            fresh.active_student_count !== current.active_student_count ||
             fresh.label !== current.label)
         ) {
           changed = true;
@@ -345,7 +289,7 @@ export function createSelectionBasketStore(
       }
       commit(persist);
     },
-    applyBulkClose(closedIds, effectiveTo, deriveLifecycle) {
+    applyBulkClose(closedIds, { closeNow, effectiveTo }) {
       if (closedIds.length === 0) {
         return;
       }
@@ -356,8 +300,8 @@ export function createSelectionBasketStore(
           changed = true;
           itemsMap.set(id, {
             ...group,
-            effective_to: effectiveTo,
-            lifecycle_state: deriveLifecycle(group.effective_from, effectiveTo),
+            ...(effectiveTo ? { effective_to: effectiveTo } : {}),
+            lifecycle_state: closeNow ? "CLOSED" : "OPEN",
           });
         }
       }
@@ -457,46 +401,6 @@ const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
     "border-status-slate-border bg-status-slate-soft text-status-slate-text",
 };
 
-interface FormattedBasketLabel {
-  leafLabel: string;
-  upperPrefix: string;
-  intakeValue: string | null;
-}
-
-function formatBasketGroupLabel(
-  group: AcademicGroup,
-  intakeTierKey?: string,
-): FormattedBasketLabel {
-  const segments = group.label
-    .split(" / ")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  let leafLabel = group.label;
-  let upperPrefix = "";
-  if (segments.length >= 3) {
-    leafLabel = segments.slice(-2).join(" / ");
-    upperPrefix = segments.slice(0, -2).join(" / ");
-  } else if (segments.length === 2) {
-    leafLabel = segments[1];
-    upperPrefix = segments[0];
-  }
-
-  const tiers = group.tiers ?? {};
-  const rawIntake = intakeTierKey
-    ? tiers[intakeTierKey]
-    : (tiers.intake ??
-      tiers.batch ??
-      tiers.intake_year ??
-      tiers.admission_year ??
-      null);
-  const intakeValue =
-    typeof rawIntake === "string" && rawIntake.trim().length > 0
-      ? rawIntake.trim()
-      : null;
-
-  return { leafLabel, upperPrefix, intakeValue };
-}
-
 function BasketItemRow({
   group,
   intakeTierKey,
@@ -512,7 +416,7 @@ function BasketItemRow({
   );
   return (
     <li className="flex items-start justify-between gap-2 rounded-sm border border-border-hairline bg-canvas p-2.5">
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-sm font-medium text-ink-strong break-words">
             {leafLabel}
@@ -526,12 +430,18 @@ function BasketItemRow({
         {upperPrefix ? (
           <p className="text-xs text-ink-muted break-words">{upperPrefix}</p>
         ) : null}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
             className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[group.lifecycle_state]}`}
           >
             {group.lifecycle_state}
           </span>
+          {group.lifecycle_state === "CLOSED" &&
+          group.active_student_count > 0 ? (
+            <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-1.5 py-0.5 text-xs font-medium tabular-nums text-status-amber-text">
+              {group.active_student_count} active
+            </span>
+          ) : null}
           {group.anchor_id ? (
             <span className="font-mono text-xs text-ink-muted">
               {group.anchor_id}
@@ -1016,6 +926,7 @@ export function SelectionBasket({
         <SummaryGateModal
           mode={activeGate}
           items={resolvedGateItems ?? items}
+          intakeTierKey={intakeTierKey}
           onClose={() => {
             setActiveGate(null);
             setResolvedGateItems(null);

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
@@ -13,8 +13,11 @@ import {
   toApiRequestError,
 } from "../api/client";
 import type { components } from "../api/schema";
+import { formatBasketGroupLabel } from "../lib/academicGroups";
 import { AlertBanner } from "./AlertBanner";
 
+type WorkspaceSummaryResponse =
+  components["schemas"]["WorkspaceSummaryResponse"];
 type BulkPromotePreviewResponse =
   components["schemas"]["BulkPromotePreviewResponse"];
 type BulkPromoteResponse = components["schemas"]["BulkPromoteResponse"];
@@ -32,6 +35,7 @@ export type BulkActionMode =
 export interface BulkCompletionDetails {
   mode: BulkActionMode;
   closedIds?: string[];
+  closeNow?: boolean;
   effectiveTo?: string;
   targetGroups?: AcademicGroup[];
 }
@@ -39,6 +43,7 @@ export interface BulkCompletionDetails {
 export interface SummaryGateModalProps {
   mode: BulkActionMode;
   items: AcademicGroup[];
+  intakeTierKey?: string;
   onClose: () => void;
   onSuccess: (details?: BulkCompletionDetails) => Promise<void>;
   onStageTargetGroups?: (groups: AcademicGroup[]) => void;
@@ -64,10 +69,6 @@ function modalDialogRef(dialog: HTMLDialogElement | null) {
       }
     }
   };
-}
-
-function todayDateString(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 function nowDateTimeLocal(): string {
@@ -122,11 +123,13 @@ const TARGET_STATUS_BADGE_CLASSES: Record<
 export function SummaryGateModal({
   mode,
   items,
+  intakeTierKey,
   onClose,
   onSuccess,
   onStageTargetGroups,
 }: SummaryGateModalProps) {
-  const [effectiveTo, setEffectiveTo] = useState(todayDateString);
+  const [closeNow, setCloseNow] = useState(true);
+  const [effectiveTo, setEffectiveTo] = useState("");
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
   const [subjectSearch, setSubjectSearch] = useState("");
   const [selectedInstructorIds, setSelectedInstructorIds] = useState<string[]>(
@@ -137,7 +140,8 @@ export function SummaryGateModal({
   const [targetEffectiveFrom, setTargetEffectiveFrom] = useState("");
   const [targetEffectiveTo, setTargetEffectiveTo] = useState("");
   const [closeSourceGroups, setCloseSourceGroups] = useState(false);
-  const [sourceCloseDate, setSourceCloseDate] = useState(todayDateString);
+  const [sourceCloseDate, setSourceCloseDate] = useState("");
+  const [sourceCloseDateTouched, setSourceCloseDateTouched] = useState(false);
   const [confirmAutoCreate, setConfirmAutoCreate] = useState(false);
   const [tierValueEdits, setTierValueEdits] = useState<Record<string, string>>(
     {},
@@ -166,6 +170,34 @@ export function SummaryGateModal({
     useState<BulkConcludeResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const workspaceSummaryQuery = useQuery({
+    queryKey: ["workspace-summary"],
+    enabled:
+      mode === "close-terms" ||
+      mode === "promote-cohorts" ||
+      mode === "conclude-cohorts",
+    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary", {});
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load workspace summary.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const businessToday = workspaceSummaryQuery.data?.business_today ?? "";
+
+  useEffect(() => {
+    if (!sourceCloseDateTouched && !sourceCloseDate && businessToday) {
+      setSourceCloseDate(businessToday);
+    }
+  }, [businessToday, sourceCloseDate, sourceCloseDateTouched]);
 
   const subjectsQuery = useQuery({
     queryKey: ["subjects", "basket-gate"],
@@ -467,6 +499,18 @@ export function SummaryGateModal({
     () => items.filter((g) => g.lifecycle_state === "OPEN"),
     [items],
   );
+  const openWithActiveStudents = useMemo(
+    () => openGroups.filter((g) => g.active_student_count > 0),
+    [openGroups],
+  );
+  const totalOpenActiveStudents = useMemo(
+    () =>
+      openWithActiveStudents.reduce(
+        (sum, g) => sum + g.active_student_count,
+        0,
+      ),
+    [openWithActiveStudents],
+  );
   const closedCount = useMemo(
     () => items.filter((g) => g.lifecycle_state === "CLOSED").length,
     [items],
@@ -522,8 +566,13 @@ export function SummaryGateModal({
 
   const summaryMessage = useMemo(() => {
     if (mode === "close-terms") {
+      const noun = openGroups.length === 1 ? "group" : "groups";
       const parts = [
-        `${openGroups.length} OPEN ${openGroups.length === 1 ? "group" : "groups"} will close on ${effectiveTo || "selected date"}.`,
+        closeNow
+          ? effectiveTo
+            ? `${openGroups.length} OPEN ${noun} will close immediately (effective_to ${effectiveTo}).`
+            : `${openGroups.length} OPEN ${noun} will close immediately.`
+          : `${openGroups.length} OPEN ${noun} will close on ${effectiveTo || "selected date"}.`,
       ];
       if (closedCount > 0) {
         parts.push(
@@ -577,6 +626,7 @@ export function SummaryGateModal({
     }
     return `Select one or more active guest instructors to assign to ${formatCountNoun(items.length, "selected academic group", "selected academic groups")}.`;
   }, [
+    closeNow,
     closedCount,
     concludePreviewQuery.data,
     concludeResult,
@@ -631,11 +681,6 @@ export function SummaryGateModal({
     try {
       let completionDetails: BulkCompletionDetails = { mode };
       if (mode === "close-terms") {
-        if (!effectiveTo) {
-          setErrorMessage("Close date is required.");
-          setSubmitting(false);
-          return;
-        }
         if (openGroups.length === 0) {
           setErrorMessage(
             "At least one OPEN group is required to close terms.",
@@ -643,11 +688,35 @@ export function SummaryGateModal({
           setSubmitting(false);
           return;
         }
+        if (closeNow) {
+          if (effectiveTo && businessToday && effectiveTo > businessToday) {
+            setErrorMessage(
+              `Close date cannot be in the future when closing immediately (today is ${businessToday}).`,
+            );
+            setSubmitting(false);
+            return;
+          }
+        } else {
+          if (!effectiveTo) {
+            setErrorMessage(
+              "Close date is required when scheduling a future close.",
+            );
+            setSubmitting(false);
+            return;
+          }
+          if (businessToday && effectiveTo <= businessToday) {
+            setErrorMessage(
+              `Scheduled close date must be after today (${businessToday}).`,
+            );
+            setSubmitting(false);
+            return;
+          }
+        }
         const res = await apiClient.POST("/api/v1/academic-groups/bulk-close", {
           body: {
             academic_group_ids: groupIds,
-            close_now: false,
-            effective_to: effectiveTo,
+            close_now: closeNow,
+            ...(effectiveTo ? { effective_to: effectiveTo } : {}),
           },
         });
         if (res.error || !res.data) {
@@ -661,7 +730,8 @@ export function SummaryGateModal({
         completionDetails = {
           mode,
           closedIds: groupIds.filter((id) => !skippedSet.has(id)),
-          effectiveTo,
+          closeNow,
+          effectiveTo: effectiveTo || undefined,
         };
         toast.success(
           `Closed ${formatCountNoun(res.data.updated_count, "group", "groups")}.`,
@@ -851,20 +921,40 @@ export function SummaryGateModal({
           message={summaryMessage}
         />
 
+        {mode === "close-terms" && openWithActiveStudents.length > 0 ? (
+          <AlertBanner
+            variant="warning"
+            title="Active students remain in selected cohorts"
+            message={`${formatCountNoun(openWithActiveStudents.length, "OPEN cohort has", "OPEN cohorts have")} ${formatCountNoun(totalOpenActiveStudents, "active student", "active students")} total. Closing marks the cohort CLOSED without ending student placements—promote or conclude detained students separately.`}
+          />
+        ) : null}
+
         {items.length > 0 ? (
           <div className="rounded-sm border border-border-hairline bg-canvas-well px-3 py-2.5 text-xs text-ink-body">
             <p className="font-semibold uppercase tracking-[0.06em] text-ink-muted">
               Target cohorts ({items.length})
             </p>
             <ul className="mt-1.5 flex flex-wrap gap-1.5">
-              {items.slice(0, 4).map((grp) => (
-                <li
-                  key={grp.id}
-                  className="inline-flex items-center rounded-xs border border-border-hairline bg-surface px-2 py-0.5 font-medium text-ink-strong"
-                >
-                  {grp.label}
-                </li>
-              ))}
+              {items.slice(0, 4).map((grp) => {
+                const { leafLabel, upperPrefix, intakeValue } =
+                  formatBasketGroupLabel(grp, intakeTierKey);
+                return (
+                  <li
+                    key={grp.id}
+                    className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xs border border-border-hairline bg-surface px-2 py-1 text-xs text-ink-strong break-words"
+                  >
+                    {upperPrefix ? (
+                      <span className="text-ink-muted">{upperPrefix}</span>
+                    ) : null}
+                    <span className="font-medium">{leafLabel}</span>
+                    {intakeValue ? (
+                      <span className="inline-flex shrink-0 items-center rounded-xs border border-border-hairline bg-surface-muted px-1.5 py-0.5 text-xs font-medium text-ink-body">
+                        {intakeValue}
+                      </span>
+                    ) : null}
+                  </li>
+                );
+              })}
               {items.length > 4 ? (
                 <li className="inline-flex items-center rounded-xs px-1.5 py-0.5 font-medium text-ink-muted">
                   +{items.length - 4} more
@@ -880,21 +970,66 @@ export function SummaryGateModal({
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {mode === "close-terms" ? (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="bulk-close-date"
-                className="block text-sm font-medium text-ink-strong"
-              >
-                Close date (effective_to)
-              </label>
-              <input
-                id="bulk-close-date"
-                type="date"
-                required
-                value={effectiveTo}
-                onChange={(event) => setEffectiveTo(event.target.value)}
-                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              />
+            <div className="space-y-3">
+              <fieldset className="space-y-1.5">
+                <legend className="block text-sm font-medium text-ink-strong">
+                  Close timing
+                </legend>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong">
+                    <input
+                      type="radio"
+                      name="bulk-close-timing"
+                      checked={closeNow}
+                      onChange={() => {
+                        setCloseNow(true);
+                        setErrorMessage(null);
+                      }}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <span>Close now (immediate)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong">
+                    <input
+                      type="radio"
+                      name="bulk-close-timing"
+                      checked={!closeNow}
+                      onChange={() => {
+                        setCloseNow(false);
+                        setErrorMessage(null);
+                      }}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <span>Schedule future close</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="bulk-close-date"
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  Close date (effective_to)
+                </label>
+                <input
+                  id="bulk-close-date"
+                  type="date"
+                  required={!closeNow}
+                  value={effectiveTo}
+                  onChange={(event) => setEffectiveTo(event.target.value)}
+                  className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                />
+                <p className="text-xs text-ink-muted">
+                  {closeNow
+                    ? businessToday
+                      ? `Optional. Leave blank to close immediately, or choose a date on or before ${businessToday}.`
+                      : "Optional. Leave blank to close immediately without setting an end date."
+                    : businessToday
+                      ? `Required. Must be a future date after ${businessToday}.`
+                      : "Required future close date."}
+                </p>
+              </div>
             </div>
           ) : null}
 
@@ -1257,9 +1392,10 @@ export function SummaryGateModal({
                           id="bulk-source-close-date"
                           type="date"
                           value={sourceCloseDate}
-                          onChange={(event) =>
-                            setSourceCloseDate(event.target.value)
-                          }
+                          onChange={(event) => {
+                            setSourceCloseDateTouched(true);
+                            setSourceCloseDate(event.target.value);
+                          }}
                           className="h-9 w-full max-w-xs rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
                         />
                       </div>

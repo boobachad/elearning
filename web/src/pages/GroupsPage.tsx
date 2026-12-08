@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ChevronLeft,
@@ -43,6 +44,7 @@ import {
   type TierValueMap,
   toApiRequestError,
 } from "../api/client";
+import type { components } from "../api/schema";
 import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
@@ -64,20 +66,10 @@ import {
   fetchAllAcademicGroups,
 } from "../lib/academicGroups";
 
-function deriveLifecycleState(
-  effectiveFrom: string,
-  effectiveTo: string | null | undefined,
-): GroupLifecycleState {
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  if (today < effectiveFrom) {
-    return "NOT_STARTED";
-  }
-  if (effectiveTo && today > effectiveTo) {
-    return "CLOSED";
-  }
-  return "OPEN";
-}
+type WorkspaceSummaryResponse =
+  components["schemas"]["WorkspaceSummaryResponse"];
+type UpdateAcademicGroupRequest =
+  components["schemas"]["UpdateAcademicGroupRequest"];
 
 const tableConfigFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<
@@ -122,10 +114,6 @@ function toTierParams(tiers: TierSelectionMap): string[] {
     .filter(([, value]) => value !== "")
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}:${value}`);
-}
-
-function todayDateString(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 interface EditableHierarchyRow extends AcademicHierarchyLevelInput {
@@ -706,12 +694,14 @@ function CreateGroupDialog({
   levels,
   tierOptions,
   selectedTiers,
+  businessToday,
   onClose,
   onSuccess,
 }: {
   levels: AcademicHierarchyResponse["levels"];
   tierOptions: TierLevelOptions[];
   selectedTiers: TierSelectionMap;
+  businessToday?: string;
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
@@ -732,10 +722,17 @@ function CreateGroupDialog({
     Record<string, "fixed" | "varying">
   >({});
   const [varyingTexts, setVaryingTexts] = useState<Record<string, string>>({});
-  const [effectiveFrom, setEffectiveFrom] = useState(todayDateString);
+  const [effectiveFrom, setEffectiveFrom] = useState(businessToday ?? "");
+  const [fromTouched, setFromTouched] = useState(false);
   const [effectiveTo, setEffectiveTo] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!fromTouched && !effectiveFrom && businessToday) {
+      setEffectiveFrom(businessToday);
+    }
+  }, [businessToday, effectiveFrom, fromTouched]);
 
   const varyingDimensions = useMemo(
     () =>
@@ -1184,7 +1181,10 @@ function CreateGroupDialog({
                 type="date"
                 required
                 value={effectiveFrom}
-                onChange={(event) => setEffectiveFrom(event.target.value)}
+                onChange={(event) => {
+                  setFromTouched(true);
+                  setEffectiveFrom(event.target.value);
+                }}
                 className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
               />
             </div>
@@ -1225,6 +1225,262 @@ function CreateGroupDialog({
                 : totalCombinations > 0
                   ? `Generate ${totalCombinations} ${totalCombinations === 1 ? "group" : "groups"}`
                   : "Generate groups"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+function EditGroupDialog({
+  group,
+  businessToday,
+  onClose,
+  onSuccess,
+}: {
+  group: AcademicGroup;
+  businessToday?: string;
+  onClose: () => void;
+  onSuccess: (updated: AcademicGroup) => Promise<void>;
+}) {
+  const isClosed = group.lifecycle_state === "CLOSED";
+  const [effectiveFrom, setEffectiveFrom] = useState(group.effective_from);
+  const [effectiveTo, setEffectiveTo] = useState(group.effective_to ?? "");
+  const [clearEffectiveTo, setClearEffectiveTo] = useState(false);
+  const [closeNow, setCloseNow] = useState(false);
+  const [reopenGroup, setReopenGroup] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!effectiveFrom) {
+      setErrorMessage("Effective start date is required.");
+      return;
+    }
+    if (!clearEffectiveTo && effectiveTo && effectiveTo < effectiveFrom) {
+      setErrorMessage("Effective end date cannot precede start date.");
+      return;
+    }
+    if (
+      closeNow &&
+      !clearEffectiveTo &&
+      effectiveTo &&
+      businessToday &&
+      effectiveTo > businessToday
+    ) {
+      setErrorMessage(
+        `Close date cannot be in the future when closing immediately (today is ${businessToday}).`,
+      );
+      return;
+    }
+
+    const body: UpdateAcademicGroupRequest = {};
+    if (effectiveFrom !== group.effective_from) {
+      body.effective_from = effectiveFrom;
+    }
+    if (clearEffectiveTo) {
+      body.clear_effective_to = true;
+    } else if (effectiveTo !== (group.effective_to ?? "")) {
+      if (effectiveTo) {
+        body.effective_to = effectiveTo;
+      } else {
+        body.clear_effective_to = true;
+      }
+    }
+    if (isClosed && reopenGroup) {
+      body.clear_closed_at = true;
+    } else if (!isClosed && closeNow) {
+      body.close_now = true;
+    }
+
+    if (Object.keys(body).length === 0) {
+      onClose();
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiClient.PATCH("/api/v1/academic-groups/{slug}", {
+        params: { path: { slug: group.slug } },
+        body,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to update academic group.",
+        );
+      }
+      toast.success(`Updated ${res.data.label}.`);
+      await onSuccess(res.data);
+      onClose();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to update academic group.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      aria-labelledby="edit-group-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+          <div className="min-w-0">
+            <h2
+              id="edit-group-title"
+              className="text-lg font-semibold text-ink-strong"
+            >
+              Edit group lifecycle
+            </h2>
+            <p className="truncate text-xs text-ink-muted">{group.label}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {!isClosed && closeNow && group.active_student_count > 0 ? (
+          <AlertBanner
+            variant="warning"
+            title="Active students remain"
+            message={`${group.active_student_count} active ${group.active_student_count === 1 ? "student remains" : "students remain"} placed in this cohort. Closing sets lifecycle_state to CLOSED without ending student placements.`}
+          />
+        ) : null}
+
+        {errorMessage ? (
+          <AlertBanner variant="error" message={errorMessage} />
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-group-from"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective from
+              </label>
+              <input
+                id="edit-group-from"
+                type="date"
+                required
+                value={effectiveFrom}
+                onChange={(event) => setEffectiveFrom(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-group-to"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective to (optional)
+              </label>
+              <input
+                id="edit-group-to"
+                type="date"
+                disabled={clearEffectiveTo}
+                value={clearEffectiveTo ? "" : effectiveTo}
+                onChange={(event) => {
+                  setClearEffectiveTo(false);
+                  setEffectiveTo(event.target.value);
+                }}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong disabled:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-ink-strong">
+            <input
+              type="checkbox"
+              checked={clearEffectiveTo}
+              onChange={(event) => setClearEffectiveTo(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span>Clear effective end date (set ongoing)</span>
+          </label>
+
+          {isClosed ? (
+            <label className="flex items-start gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3 text-sm text-ink-strong">
+              <input
+                type="checkbox"
+                checked={reopenGroup}
+                onChange={(event) => {
+                  const nextReopen = event.target.checked;
+                  setReopenGroup(nextReopen);
+                  if (
+                    nextReopen &&
+                    group.effective_to &&
+                    (!businessToday || group.effective_to <= businessToday)
+                  ) {
+                    setClearEffectiveTo(true);
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">Reopen group</span>
+                <span className="block text-xs text-ink-muted">
+                  Clears closed_at so the cohort returns to OPEN (or NOT_STARTED
+                  if effective_from is in the future).
+                </span>
+              </span>
+            </label>
+          ) : (
+            <label className="flex items-start gap-2 rounded-sm border border-status-amber-border bg-status-amber-soft p-3 text-sm text-status-amber-text">
+              <input
+                type="checkbox"
+                checked={closeNow}
+                onChange={(event) => setCloseNow(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">Close immediately</span>
+                <span className="block text-xs">
+                  Marks this {group.lifecycle_state} cohort CLOSED right now
+                  without mutating student placements.
+                </span>
+              </span>
+            </label>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+            >
+              Save changes
             </button>
           </div>
         </form>
@@ -1325,6 +1581,16 @@ function parseOffsetParam(raw: string | null): number {
   return parsed;
 }
 
+function parseHasActiveStudentsParam(raw: string | null): boolean | undefined {
+  if (raw === "true") {
+    return true;
+  }
+  if (raw === "false") {
+    return false;
+  }
+  return undefined;
+}
+
 /** Academic groups directory with faceted prefix comboboxes and persistent Selection Basket. */
 export function GroupsPage() {
   const { person } = useAuth();
@@ -1337,6 +1603,10 @@ export function GroupsPage() {
   );
   const lifecycle = useMemo(
     () => parseLifecycleParam(searchParams.get("lifecycle")),
+    [searchParams],
+  );
+  const hasActiveStudents = useMemo(
+    () => parseHasActiveStudentsParam(searchParams.get("has_active_students")),
     [searchParams],
   );
   const offset = useMemo(
@@ -1360,11 +1630,13 @@ export function GroupsPage() {
   const { store: basketStore, items: basketItems } = useSelectionBasketStore();
   const [hierarchyModalOpen, setHierarchyModalOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<AcademicGroup | null>(null);
 
   const updateUrlFilters = useCallback(
     (patch: {
       tiers?: TierSelectionMap;
       lifecycle?: GroupLifecycleFilter;
+      hasActiveStudents?: boolean | null;
       q?: string;
       offset?: number;
     }) => {
@@ -1374,6 +1646,7 @@ export function GroupsPage() {
           const filterChanged =
             patch.tiers !== undefined ||
             patch.lifecycle !== undefined ||
+            patch.hasActiveStudents !== undefined ||
             patch.q !== undefined;
           if (patch.tiers !== undefined) {
             next.delete("tier");
@@ -1383,6 +1656,13 @@ export function GroupsPage() {
           }
           if (patch.lifecycle !== undefined) {
             next.set("lifecycle", patch.lifecycle);
+          }
+          if (patch.hasActiveStudents !== undefined) {
+            if (patch.hasActiveStudents === null) {
+              next.delete("has_active_students");
+            } else {
+              next.set("has_active_students", String(patch.hasActiveStudents));
+            }
           }
           if (patch.q !== undefined) {
             if (patch.q === "") {
@@ -1433,6 +1713,24 @@ export function GroupsPage() {
   const tierParamsKey = useMemo(() => tierParams.join("&"), [tierParams]);
   const trimmedSearch = deferredSearch.trim();
 
+  const workspaceSummaryQuery = useQuery({
+    queryKey: ["workspace-summary"],
+    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load workspace summary.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const businessToday = workspaceSummaryQuery.data?.business_today;
+
   const hierarchyQuery = useQuery({
     queryKey: ["academic-hierarchy"],
     queryFn: async (): Promise<AcademicHierarchyResponse> => {
@@ -1482,6 +1780,7 @@ export function GroupsPage() {
       "list",
       tierParams,
       lifecycle,
+      hasActiveStudents,
       trimmedSearch,
       offset,
     ],
@@ -1494,6 +1793,7 @@ export function GroupsPage() {
           query: {
             tier: tierParams.length > 0 ? tierParams : undefined,
             lifecycle: lifecycle === "ALL" ? undefined : lifecycle,
+            has_active_students: hasActiveStudents,
             q: trimmedSearch || undefined,
             limit: ACADEMIC_GROUPS_PAGE_SIZE,
             offset: offset > 0 ? offset : undefined,
@@ -1544,11 +1844,12 @@ export function GroupsPage() {
     if (
       tierParams.length === 0 &&
       trimmedSearch === "" &&
+      hasActiveStudents === undefined &&
       groupsQuery.data !== undefined
     ) {
       setUnfilteredTotalCount(groupsQuery.data.totalCount);
     }
-  }, [groupsQuery.data, tierParams.length, trimmedSearch]);
+  }, [groupsQuery.data, hasActiveStudents, tierParams.length, trimmedSearch]);
 
   const handleTierChange = useCallback(
     (nextTiers: TierSelectionMap, changedKey?: string) => {
@@ -1658,6 +1959,7 @@ export function GroupsPage() {
       {
         tier: tierParams,
         lifecycle,
+        has_active_students: hasActiveStudents,
         q: trimmedSearch || undefined,
       },
       "Unable to load all matching academic groups.",
@@ -1707,7 +2009,12 @@ export function GroupsPage() {
   };
 
   const handleResetFilters = () => {
-    updateUrlFilters({ tiers: {}, lifecycle: "ALL", q: "" });
+    updateUrlFilters({
+      tiers: {},
+      lifecycle: "ALL",
+      hasActiveStudents: null,
+      q: "",
+    });
     setCompatNotice(null);
     setPendingReconcile(null);
   };
@@ -1724,22 +2031,22 @@ export function GroupsPage() {
   const hasActiveFilters =
     Object.keys(selectedTiers).length > 0 ||
     lifecycle !== "ALL" ||
+    hasActiveStudents !== undefined ||
     searchQuery.trim() !== "";
 
   const invalidateAcademicQueries = async (details?: BulkCompletionDetails) => {
     if (
       details?.mode === "close-terms" &&
       details.closedIds &&
-      details.closedIds.length > 0 &&
-      details.effectiveTo
+      details.closedIds.length > 0
     ) {
-      basketStore.applyBulkClose(
-        details.closedIds,
-        details.effectiveTo,
-        deriveLifecycleState,
-      );
+      basketStore.applyBulkClose(details.closedIds, {
+        closeNow: Boolean(details.closeNow),
+        effectiveTo: details.effectiveTo,
+      });
     }
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["workspace-summary"] }),
       queryClient.invalidateQueries({ queryKey: ["academic-hierarchy"] }),
       queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
       queryClient.invalidateQueries({ queryKey: ["academic-group"] }),
@@ -1785,16 +2092,48 @@ export function GroupsPage() {
           </span>
         ),
       }),
+      columnHelper.accessor("active_student_count", {
+        header: "Active students",
+        cell: (info) => {
+          const count = info.getValue();
+          const isClosedWithRemainder =
+            info.row.original.lifecycle_state === "CLOSED" && count > 0;
+          return (
+            <span
+              className={`tabular-nums ${
+                isClosedWithRemainder
+                  ? "font-semibold text-status-amber-text"
+                  : "text-ink-body"
+              }`}
+            >
+              {count}
+            </span>
+          );
+        },
+      }),
       columnHelper.accessor("lifecycle_state", {
         header: "Lifecycle",
         cell: (info) => {
           const state = info.getValue();
+          const hasClosedRemainder =
+            state === "CLOSED" && info.row.original.active_student_count > 0;
           return (
-            <span
-              className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[state]}`}
-            >
-              {state}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${LIFECYCLE_BADGE_CLASSES[state]}`}
+              >
+                {state}
+              </span>
+              {hasClosedRemainder ? (
+                <span className="inline-flex items-center gap-1 rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-medium text-status-amber-text">
+                  <AlertTriangle
+                    className="h-3 w-3 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Active students remain</span>
+                </span>
+              ) : null}
+            </div>
           );
         },
       }),
@@ -1804,13 +2143,23 @@ export function GroupsPage() {
       baseCols.push(
         columnHelper.display({
           id: "basket",
-          header: "Basket",
+          header: "Basket & actions",
           cell: (info) => (
-            <GroupBasketCell
-              group={info.row.original}
-              store={basketStore}
-              getOrderedRows={getOrderedRows}
-            />
+            <div className="flex items-center gap-2">
+              <GroupBasketCell
+                group={info.row.original}
+                store={basketStore}
+                getOrderedRows={getOrderedRows}
+              />
+              <button
+                type="button"
+                aria-label={`Edit ${info.row.original.label}`}
+                onClick={() => setEditingGroup(info.row.original)}
+                className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+              >
+                Edit
+              </button>
+            </div>
           ),
         }),
       );
@@ -1990,6 +2339,20 @@ export function GroupsPage() {
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted">
+                    <input
+                      type="checkbox"
+                      checked={hasActiveStudents === true}
+                      onChange={(event) =>
+                        updateUrlFilters({
+                          hasActiveStudents: event.target.checked ? true : null,
+                        })
+                      }
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>Has active students</span>
+                  </label>
+
                   <fieldset
                     aria-label="Row density"
                     className="hidden rounded-sm border border-border-control bg-surface-muted p-0.5 md:inline-flex"
@@ -2256,8 +2619,21 @@ export function GroupsPage() {
           levels={hierarchyQuery.data.levels}
           tierOptions={tierOptionsQuery.data?.levels ?? []}
           selectedTiers={selectedTiers}
+          businessToday={businessToday}
           onClose={() => setCreateGroupOpen(false)}
           onSuccess={invalidateAcademicQueries}
+        />
+      ) : null}
+
+      {editingGroup && canManage ? (
+        <EditGroupDialog
+          group={editingGroup}
+          businessToday={businessToday}
+          onClose={() => setEditingGroup(null)}
+          onSuccess={async (updated) => {
+            basketStore.syncFresh([updated]);
+            await invalidateAcademicQueries();
+          }}
         />
       ) : null}
     </div>

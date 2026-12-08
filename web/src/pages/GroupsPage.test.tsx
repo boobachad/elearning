@@ -28,6 +28,16 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const WORKSPACE_SUMMARY = {
+  hierarchy_configured: true,
+  business_today: "2026-03-15",
+  academic_group_count: 2,
+  special_group_count: 0,
+  session_count: 0,
+  subject_count: 0,
+  person_count: 1,
+};
+
 function makeAdmin(
   overrides: Partial<CurrentPersonResponse> = {},
 ): CurrentPersonResponse {
@@ -125,6 +135,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
       }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(HIERARCHY);
@@ -1227,6 +1240,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(threeLevelHierarchy);
       }
@@ -1354,6 +1370,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(HIERARCHY);
       }
@@ -1461,6 +1480,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
       }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         if (req.method === "PUT") {
@@ -1840,6 +1862,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(fiveLevelHierarchy);
       }
@@ -2092,6 +2117,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(HIERARCHY);
       }
@@ -2230,6 +2258,9 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
       const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
       }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(HIERARCHY);
@@ -2404,7 +2435,7 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
         );
       }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
       }
       if (url.pathname === "/api/v1/academic-hierarchy") {
         return jsonResponse(HIERARCHY);
@@ -2566,7 +2597,7 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
         });
       }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -2722,5 +2753,312 @@ describe("Slice 2 Pages: GroupsPage, GroupDetailPage, SubjectsPage, SpecialGroup
     });
 
     window.sessionStorage.clear();
+  });
+
+  it("displays active_student_count, CLOSED remainder warning badge, URL-synced has_active_students filter, and forwards it to fetchAllAcademicGroups", async () => {
+    window.sessionStorage.clear();
+    const closedWithStudents: AcademicGroup = {
+      ...GROUP_1,
+      id: "grp-closed-rem",
+      anchor_id: "ag-rem",
+      slug: "eng-2023-ag-rem",
+      label: "Engineering / 2023",
+      canonical_key: "engineering|2023",
+      tiers: { college: "Engineering", batch: "2023" },
+      effective_from: "2023-07-01",
+      effective_to: "2026-02-01",
+      closed_at: "2026-02-01T00:00:00Z",
+      active_student_count: 5,
+      lifecycle_state: "CLOSED",
+    };
+    const openEmpty: AcademicGroup = {
+      ...GROUP_2,
+      active_student_count: 0,
+      lifecycle_state: "OPEN",
+    };
+    const paginatedClosed: AcademicGroup[] = Array.from(
+      { length: 210 },
+      (_, i) => ({
+        ...closedWithStudents,
+        id: `grp-rem-${i + 1}`,
+        anchor_id: `ag-rem-${i + 1}`,
+        slug: `eng-2023-ag-rem-${i + 1}`,
+        label: `Engineering / Rem ${i + 1}`,
+      }),
+    );
+
+    const requestedHasActive: Array<string | null> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeAdmin());
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        const hasActive = url.searchParams.get("has_active_students");
+        requestedHasActive.push(hasActive);
+        if (hasActive === "true") {
+          const limit = Number(url.searchParams.get("limit") ?? "200");
+          const offset = Number(url.searchParams.get("offset") ?? "0");
+          return jsonResponse({
+            items: paginatedClosed.slice(offset, offset + limit),
+            total_count: paginatedClosed.length,
+          });
+        }
+        return jsonResponse({
+          items: [closedWithStudents, openEmpty],
+          total_count: 2,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/groups?lifecycle=ALL"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Engineering / 2023" }),
+      ).toBeInTheDocument();
+    });
+
+    const closedRow = screen
+      .getByRole("link", { name: "Engineering / 2023" })
+      .closest("tr");
+    if (!closedRow) {
+      throw new Error("Expected closed group row");
+    }
+    expect(within(closedRow).getByText("5")).toBeInTheDocument();
+    expect(
+      within(closedRow).getByText(/Active students remain/i),
+    ).toBeInTheDocument();
+
+    // Toggle URL-synced has_active_students filter
+    const hasActiveCheckbox = screen.getByRole("checkbox", {
+      name: "Has active students",
+    });
+    fireEvent.click(hasActiveCheckbox);
+
+    await waitFor(() => {
+      expect(requestedHasActive).toContain("true");
+      expect(screen.getByText("210 groups")).toBeInTheDocument();
+    });
+
+    // Add all matching on >200 paginated filtered list forwards has_active_students=true to fetchAllAcademicGroups
+    requestedHasActive.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Add all matching" }));
+    await waitFor(() => {
+      expect(requestedHasActive).toContain("true");
+    });
+
+    // Reset filters clears has_active_students
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Has active students" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Engineering / 2025" }),
+      ).toBeInTheDocument();
+    });
+    window.sessionStorage.clear();
+  });
+
+  it("supports per-group Edit/Reopen/Close modal via PATCH /academic-groups/{slug} (ADMIN/MANAGEMENT only) and workspace-summary business_today defaults", async () => {
+    window.sessionStorage.clear();
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-edit-grp",
+    );
+
+    let currentRole: "ADMIN" | "FACULTY" = "ADMIN";
+    const closedExpiredGroup: AcademicGroup = {
+      ...GROUP_1,
+      id: "grp-closed-exp",
+      anchor_id: "ag-exp",
+      slug: "eng-2023-ag-exp",
+      label: "Engineering / 2023",
+      effective_from: "2023-07-01",
+      effective_to: "2026-02-01",
+      closed_at: "2026-02-01T00:00:00Z",
+      active_student_count: 2,
+      lifecycle_state: "CLOSED",
+    };
+    const openGroup: AcademicGroup = {
+      ...GROUP_2,
+      effective_from: "2026-03-15",
+      effective_to: null,
+      closed_at: null,
+      active_student_count: 1,
+      lifecycle_state: "OPEN",
+    };
+
+    const patchCalls: Array<{
+      slug: string;
+      body: Record<string, unknown>;
+      csrf: string | null;
+    }> = [];
+    let workspaceSummaryCalls = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(
+          makeAdmin({ roles: [currentRole], active_role: currentRole }),
+        );
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        workspaceSummaryCalls += 1;
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse(HIERARCHY);
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({
+          items: [closedExpiredGroup, openGroup],
+          total_count: 2,
+        });
+      }
+      if (
+        url.pathname.startsWith("/api/v1/academic-groups/") &&
+        req.method === "PATCH"
+      ) {
+        const slug = url.pathname.split("/").pop() ?? "";
+        const body = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        patchCalls.push({
+          slug,
+          body,
+          csrf: req.headers.get("X-CSRF-Token"),
+        });
+        const target =
+          slug === closedExpiredGroup.slug ? closedExpiredGroup : openGroup;
+        return jsonResponse({
+          ...target,
+          lifecycle_state: body.close_now ? "CLOSED" : "OPEN",
+          effective_to: body.clear_effective_to ? null : target.effective_to,
+          closed_at: body.clear_closed_at ? null : "2026-03-15T12:00:00Z",
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/groups?lifecycle=ALL"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Edit Engineering / 2023" }),
+      ).toBeInTheDocument();
+    });
+
+    // CreateGroupDialog defaults effective_from to business_today (2026-03-15)
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    const createDialog = await screen.findByRole("dialog", {
+      name: "Create academic group",
+    });
+    expect(within(createDialog).getByLabelText("Effective from")).toHaveValue(
+      "2026-03-15",
+    );
+    fireEvent.click(
+      within(createDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    // Reopen CLOSED group with stale effective_to <= business_today defaults clear_effective_to=true
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Engineering / 2023" }),
+    );
+    let editDialog = await screen.findByRole("dialog");
+    const reopenCheckbox = within(editDialog).getByRole("checkbox", {
+      name: /Reopen group/i,
+    });
+    fireEvent.click(reopenCheckbox);
+    const clearEffectiveToCheckbox = within(editDialog).getByRole("checkbox", {
+      name: /Clear effective end date/i,
+    });
+    expect(clearEffectiveToCheckbox).toBeChecked();
+
+    const summaryCountBefore = workspaceSummaryCalls;
+    fireEvent.click(
+      within(editDialog).getByRole("button", { name: "Save changes" }),
+    );
+
+    await waitFor(() => {
+      expect(patchCalls).toHaveLength(1);
+    });
+    expect(patchCalls[0]).toEqual({
+      slug: closedExpiredGroup.slug,
+      body: {
+        clear_closed_at: true,
+        clear_effective_to: true,
+      },
+      csrf: "csrf-edit-grp",
+    });
+    await waitFor(() => {
+      expect(workspaceSummaryCalls).toBeGreaterThan(summaryCountBefore);
+    });
+
+    // Close OPEN group immediately via close_now: true
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Engineering / 2025" }),
+    );
+    editDialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(editDialog).getByRole("checkbox", {
+        name: /Close immediately/i,
+      }),
+    );
+    fireEvent.click(
+      within(editDialog).getByRole("button", { name: "Save changes" }),
+    );
+
+    await waitFor(() => {
+      expect(patchCalls).toHaveLength(2);
+    });
+    expect(patchCalls[1]).toEqual({
+      slug: openGroup.slug,
+      body: {
+        close_now: true,
+      },
+      csrf: "csrf-edit-grp",
+    });
+
+    // FACULTY must not see Edit buttons
+    unmount();
+    currentRole = "FACULTY";
+    render(
+      <MemoryRouter initialEntries={["/groups?lifecycle=ALL"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "Engineering / 2023" }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("button", { name: /Edit Engineering/i }),
+    ).not.toBeInTheDocument();
   });
 });
