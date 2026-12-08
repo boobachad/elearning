@@ -882,7 +882,7 @@ func (s *Service) UpdateAcademicGroup(ctx context.Context, slug string, input Up
 		if effTo != nil && effTo.Before(effFrom) {
 			return badRequestError(ErrCodeInvalidDateRange, "effective_to must be on or after effective_from")
 		}
-		if input.CloseNow && effTo != nil && effTo.After(s.businessToday()) {
+		if input.CloseNow && input.EffectiveTo != nil && effTo != nil && effTo.After(s.businessToday()) {
 			return badRequestError(ErrCodeBadRequest, "effective_to cannot be in the future when close_now is true")
 		}
 

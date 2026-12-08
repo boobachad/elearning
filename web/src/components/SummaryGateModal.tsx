@@ -570,7 +570,7 @@ export function SummaryGateModal({
       const parts = [
         closeNow
           ? effectiveTo
-            ? `${openGroups.length} OPEN ${noun} will close immediately (effective_to ${effectiveTo}).`
+            ? `${openGroups.length} OPEN ${noun} will close immediately (end date ${effectiveTo}).`
             : `${openGroups.length} OPEN ${noun} will close immediately.`
           : `${openGroups.length} OPEN ${noun} will close on ${effectiveTo || "selected date"}.`,
       ];

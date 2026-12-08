@@ -1268,6 +1268,7 @@ function EditGroupDialog({
     if (
       closeNow &&
       !clearEffectiveTo &&
+      effectiveTo !== (group.effective_to ?? "") &&
       effectiveTo &&
       businessToday &&
       effectiveTo > businessToday
@@ -1364,7 +1365,7 @@ function EditGroupDialog({
           <AlertBanner
             variant="warning"
             title="Active students remain"
-            message={`${group.active_student_count} active ${group.active_student_count === 1 ? "student remains" : "students remain"} placed in this cohort. Closing sets lifecycle_state to CLOSED without ending student placements.`}
+            message={`${group.active_student_count} active ${group.active_student_count === 1 ? "student remains" : "students remain"} placed in this cohort. Closing marks the cohort closed without ending student placements.`}
           />
         ) : null}
 
@@ -1433,7 +1434,8 @@ function EditGroupDialog({
                   if (
                     nextReopen &&
                     group.effective_to &&
-                    (!businessToday || group.effective_to <= businessToday)
+                    businessToday &&
+                    group.effective_to <= businessToday
                   ) {
                     setClearEffectiveTo(true);
                   }
@@ -1443,8 +1445,8 @@ function EditGroupDialog({
               <span>
                 <span className="font-medium">Reopen group</span>
                 <span className="block text-xs text-ink-muted">
-                  Clears closed_at so the cohort returns to OPEN (or NOT_STARTED
-                  if effective_from is in the future).
+                  Reopens the cohort to OPEN (or NOT_STARTED if the start date
+                  is in the future).
                 </span>
               </span>
             </label>

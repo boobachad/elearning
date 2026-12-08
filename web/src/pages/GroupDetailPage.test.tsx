@@ -318,17 +318,14 @@ describe("GroupDetailPage", () => {
       expect(summaryFetchCount).toBeGreaterThan(initialSummaryFetches);
     });
 
-    // Now test immediate close_now via Edit lifecycle
-    fireEvent.click(screen.getByRole("button", { name: "Edit lifecycle" }));
-    fireEvent.click(screen.getByLabelText(/Clear effective end date/i));
-    fireEvent.click(screen.getByLabelText(/Close immediately/i));
+    // Now close_now via Close cohort even while existing future effective_to (2026-07-01) is untouched
+    fireEvent.click(screen.getByRole("button", { name: "Close cohort" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
       expect(patchCalls).toHaveLength(2);
     });
     expect(patchCalls[1]).toEqual({
-      clear_effective_to: true,
       close_now: true,
     });
     await waitFor(() => {

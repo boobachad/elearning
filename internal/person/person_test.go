@@ -398,14 +398,14 @@ func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from)
-		VALUES ('tl000001', 'batch=2025', '2025 tl000001', '{"batch":"2025"}', '{"batch":"2025"}', CURRENT_DATE - 30)
+		VALUES ('tl000001', 'batch=2025', '2025 tl000001', '{"batch":"2025"}', '{"batch":"2025"}', (now() AT TIME ZONE 'UTC')::date - 30)
 		RETURNING id
 	`).Scan(&agHistID); err != nil {
 		t.Fatalf("insert agHist: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from)
-		VALUES ('tl000002', 'batch=2026', '2026 tl000002', '{"batch":"2026"}', '{"batch":"2026"}', CURRENT_DATE - 30)
+		VALUES ('tl000002', 'batch=2026', '2026 tl000002', '{"batch":"2026"}', '{"batch":"2026"}', (now() AT TIME ZONE 'UTC')::date - 30)
 		RETURNING id
 	`).Scan(&agCurrID); err != nil {
 		t.Fatalf("insert agCurr: %v", err)
@@ -428,13 +428,13 @@ func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
 
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO special_groups (anchor_id, name, effective_from, closed_at)
-		VALUES ('sg000001', 'Active Club', CURRENT_DATE - 10, NULL) RETURNING id
+		VALUES ('sg000001', 'Active Club', (now() AT TIME ZONE 'UTC')::date - 10, NULL) RETURNING id
 	`).Scan(&sgOpenID); err != nil {
 		t.Fatalf("insert open sg: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO special_groups (anchor_id, name, effective_from, closed_at)
-		VALUES ('sg000002', 'Closed Now Club', CURRENT_DATE - 10, now()) RETURNING id
+		VALUES ('sg000002', 'Closed Now Club', (now() AT TIME ZONE 'UTC')::date - 10, now()) RETURNING id
 	`).Scan(&sgClosedID); err != nil {
 		t.Fatalf("insert closed sg: %v", err)
 	}

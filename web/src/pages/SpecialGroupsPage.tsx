@@ -716,7 +716,8 @@ function EditSpecialGroupDialog({
                   if (
                     nextReopen &&
                     group.effective_to &&
-                    (!businessToday || group.effective_to <= businessToday)
+                    businessToday &&
+                    group.effective_to <= businessToday
                   ) {
                     setClearEffectiveTo(true);
                   }
@@ -726,8 +727,8 @@ function EditSpecialGroupDialog({
               <span>
                 <span className="font-medium">Reopen special group</span>
                 <span className="block text-xs text-ink-muted">
-                  Clears closed_at so the group returns to OPEN (or NOT_STARTED
-                  if effective_from is in the future).
+                  Reopens the group to OPEN (or NOT_STARTED if the start date is
+                  in the future).
                 </span>
               </span>
             </label>

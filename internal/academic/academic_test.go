@@ -1462,6 +1462,36 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 		t.Fatalf("expected gFuture closed via UpdateAcademicGroup, got %+v err=%v", closedFuture, err)
 	}
 
+	// Closing immediately on an OPEN cohort/special group that already has a future effective_to must succeed when effective_to is omitted.
+	gScheduled, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college":  strPtr("LIT"),
+			"batch":    strPtr("2031-2035"),
+			"semester": strPtr("S1"),
+		},
+		EffectiveFrom: today,
+		EffectiveTo:   &tomorrow,
+	})
+	if err != nil {
+		t.Fatalf("create gScheduled: %v", err)
+	}
+	closedSched, err := svc.UpdateAcademicGroup(ctx, gScheduled.Slug, academic.UpdateAcademicGroupInput{CloseNow: true})
+	if err != nil || closedSched.LifecycleState != academic.LifecycleClosed || closedSched.ClosedAt == nil || closedSched.EffectiveTo == nil || !closedSched.EffectiveTo.Equal(tomorrow) {
+		t.Fatalf("expected gScheduled closed via close_now keeping existing effective_to, got %+v err=%v", closedSched, err)
+	}
+	sgSched, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Scheduled Guild",
+		EffectiveFrom: today,
+		EffectiveTo:   &tomorrow,
+	})
+	if err != nil {
+		t.Fatalf("create sgSched: %v", err)
+	}
+	closedSGSched, err := svc.UpdateSpecialGroup(ctx, sgSched.Slug, academic.UpdateSpecialGroupInput{CloseNow: true})
+	if err != nil || closedSGSched.LifecycleState != academic.LifecycleClosed || closedSGSched.ClosedAt == nil || closedSGSched.EffectiveTo == nil || !closedSGSched.EffectiveTo.Equal(tomorrow) {
+		t.Fatalf("expected sgSched closed via close_now keeping existing effective_to, got %+v err=%v", closedSGSched, err)
+	}
+
 	// Reopen gSameDay, then close again with EffectiveTo=nil so BulkPromoteCohorts preservation is verified.
 	reopened, err := svc.UpdateAcademicGroup(ctx, gSameDay.Slug, academic.UpdateAcademicGroupInput{ClearClosedAt: true})
 	if err != nil || reopened.LifecycleState != academic.LifecycleOpen || reopened.ClosedAt != nil {
