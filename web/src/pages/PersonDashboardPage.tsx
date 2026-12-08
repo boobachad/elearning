@@ -8,6 +8,13 @@ import {
 import { useAuth } from "../auth/AuthProvider";
 import { AlertBanner } from "../components/AlertBanner";
 
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) {
+    return "—";
+  }
+  return iso.slice(0, 10);
+}
+
 function formatTimestamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -29,6 +36,27 @@ function StatusBadge({ status }: { status: string }) {
       className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${classes}`}
     >
       {status}
+    </span>
+  );
+}
+
+function MembershipBadge({ isActive }: { isActive: boolean | null }) {
+  if (isActive === null) {
+    return (
+      <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
+        Allocated instructor
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-medium ${
+        isActive
+          ? "border-status-green-border bg-status-green-soft text-status-green-text"
+          : "border-status-slate-border bg-status-slate-soft text-status-slate-text"
+      }`}
+    >
+      {isActive ? "Active" : "Ended"}
     </span>
   );
 }
@@ -210,8 +238,22 @@ export function PersonDashboardPage() {
                     <p className="font-mono text-xs text-ink-muted">
                       {group.anchor_id}
                     </p>
+                    {group.membership_is_active !== null &&
+                    (group.membership_started_at ||
+                      group.membership_ended_at) ? (
+                      <p className="text-xs tabular-nums text-ink-muted">
+                        {group.membership_is_active
+                          ? group.membership_ended_at
+                            ? `${formatDate(group.membership_started_at)} – ${formatDate(group.membership_ended_at)}`
+                            : `Started ${formatDate(group.membership_started_at)}`
+                          : `${formatDate(group.membership_started_at)} – ${formatDate(group.membership_ended_at)}`}
+                      </p>
+                    ) : null}
                   </div>
-                  <StatusBadge status={group.lifecycle_state} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MembershipBadge isActive={group.membership_is_active} />
+                    <StatusBadge status={group.lifecycle_state} />
+                  </div>
                 </li>
               ))}
             </ul>

@@ -318,4 +318,88 @@ describe("PersonDashboardPage", () => {
       expect(screen.queryAllByRole("button")).toHaveLength(0);
     },
   );
+
+  it("renders Active, Ended with timeline range, and Allocated instructor badges distinctly", async () => {
+    const viewer: CurrentPersonResponse = {
+      id: OWNER_ID,
+      name: "Viewer Person",
+      email: "viewer@inst.edu",
+      phone: null,
+      account_status: "ACTIVE",
+      roles: ["ADMIN"],
+      active_role: "ADMIN",
+      has_password: true,
+      google_linked: true,
+      enrollment_number: null,
+      employee_id: "EMP-1",
+      created_at: "2026-01-01T00:00:00Z",
+      academic_group_count: 0,
+      special_group_count: 0,
+      academic_groups: [],
+      special_groups: [],
+      session_activity: [],
+    };
+
+    const target: PersonDashboard = {
+      id: OTHER_ID,
+      name: "Meera Nair",
+      email: "meera@inst.edu",
+      phone: null,
+      account_status: "ACTIVE",
+      roles: ["STUDENT", "FACULTY"],
+      enrollment_number: "ENR-2025-111",
+      employee_id: "EMP-902",
+      created_at: "2025-07-01T00:00:00Z",
+      academic_group_count: 3,
+      special_group_count: 0,
+      academic_groups: [
+        {
+          id: "grp-active",
+          anchor_id: "ag-active",
+          label: "BTech / CSE / S4",
+          lifecycle_state: "OPEN",
+          membership_started_at: "2026-01-01T00:00:00Z",
+          membership_ended_at: null,
+          membership_is_active: true,
+        },
+        {
+          id: "grp-ended",
+          anchor_id: "ag-ended",
+          label: "BTech / CSE / S3",
+          lifecycle_state: "CLOSED",
+          membership_started_at: "2025-07-01T00:00:00Z",
+          membership_ended_at: "2025-12-20T00:00:00Z",
+          membership_is_active: false,
+        },
+        {
+          id: "grp-instructor",
+          anchor_id: "ag-inst",
+          label: "BTech / CSE / S1",
+          lifecycle_state: "OPEN",
+          membership_started_at: null,
+          membership_ended_at: null,
+          membership_is_active: null,
+        },
+      ],
+      special_groups: [],
+    };
+
+    renderDashboard(viewer, target);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Meera Nair" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText("Started 2026-01-01")).toBeInTheDocument();
+    expect(screen.getByText("Ended")).toBeInTheDocument();
+    expect(screen.getByText("2025-07-01 – 2025-12-20")).toBeInTheDocument();
+    expect(screen.getByText("Allocated instructor")).toBeInTheDocument();
+    expect(screen.queryByText(/visitor mode/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/impersonation/i)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
 });

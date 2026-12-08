@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Search, UserPlus, X } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -13,12 +13,17 @@ import {
   type SpecialGroupDetail,
   type TeachingSessionSummary,
   toApiRequestError,
+  type UpdateSpecialGroupRequest,
 } from "../api/client";
+import type { components } from "../api/schema";
 import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 import { Combobox, type ComboboxOption } from "../components/Combobox";
 import { SessionTimeline } from "../components/SessionTimeline";
+
+type WorkspaceSummaryResponse =
+  components["schemas"]["WorkspaceSummaryResponse"];
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -50,23 +55,28 @@ function modalDialogRef(dialog: HTMLDialogElement | null) {
   };
 }
 
-function todayDateString(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function CreateSpecialGroupDialog({
+  businessToday,
   onClose,
   onSuccess,
 }: {
+  businessToday?: string;
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [effectiveFrom, setEffectiveFrom] = useState(todayDateString);
+  const [effectiveFrom, setEffectiveFrom] = useState(businessToday ?? "");
+  const [fromTouched, setFromTouched] = useState(false);
   const [effectiveTo, setEffectiveTo] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!fromTouched && !effectiveFrom && businessToday) {
+      setEffectiveFrom(businessToday);
+    }
+  }, [businessToday, effectiveFrom, fromTouched]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -197,7 +207,10 @@ function CreateSpecialGroupDialog({
                 type="date"
                 required
                 value={effectiveFrom}
-                onChange={(event) => setEffectiveFrom(event.target.value)}
+                onChange={(event) => {
+                  setFromTouched(true);
+                  setEffectiveFrom(event.target.value);
+                }}
                 className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
               />
             </div>
@@ -244,23 +257,52 @@ function CreateSpecialGroupDialog({
 
 function CloseSpecialGroupDialog({
   group,
+  businessToday,
   onClose,
   onSuccess,
 }: {
   group: SpecialGroupDetail;
+  businessToday?: string;
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
-  const [effectiveTo, setEffectiveTo] = useState(todayDateString);
+  const [closeNow, setCloseNow] = useState(true);
+  const [effectiveTo, setEffectiveTo] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
-    if (!effectiveTo) {
-      setErrorMessage("Close date is required.");
-      return;
+
+    if (closeNow) {
+      if (effectiveTo && businessToday && effectiveTo > businessToday) {
+        setErrorMessage(
+          `Close date cannot be in the future when closing immediately (today is ${businessToday}).`,
+        );
+        return;
+      }
+      if (effectiveTo && effectiveTo < group.effective_from) {
+        setErrorMessage("Close date cannot precede effective start date.");
+        return;
+      }
+    } else {
+      if (!effectiveTo) {
+        setErrorMessage(
+          "Close date is required when scheduling a future close.",
+        );
+        return;
+      }
+      if (businessToday && effectiveTo <= businessToday) {
+        setErrorMessage(
+          `Scheduled close date must be after today (${businessToday}).`,
+        );
+        return;
+      }
+      if (effectiveTo < group.effective_from) {
+        setErrorMessage("Close date cannot precede effective start date.");
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -268,8 +310,8 @@ function CloseSpecialGroupDialog({
       const res = await apiClient.PATCH("/api/v1/special-groups/{slug}", {
         params: { path: { slug: group.slug } },
         body: {
-          effective_to: effectiveTo,
-          close_now: effectiveTo <= todayDateString(),
+          close_now: closeNow,
+          ...(effectiveTo ? { effective_to: effectiveTo } : {}),
         },
       });
       if (res.error || !res.data) {
@@ -279,7 +321,11 @@ function CloseSpecialGroupDialog({
           "Unable to close special group.",
         );
       }
-      toast.success(`Closed ${group.name}.`);
+      toast.success(
+        closeNow
+          ? `Closed ${group.name}.`
+          : `Scheduled close for ${group.name} on ${effectiveTo}.`,
+      );
       await onSuccess();
       onClose();
     } catch (err) {
@@ -323,7 +369,7 @@ function CloseSpecialGroupDialog({
 
         <AlertBanner
           variant="warning"
-          message="Closing this special group prevents new teaching sessions once the end date passes."
+          message="Closing this special group prevents new teaching sessions once closed without removing existing members."
         />
 
         {errorMessage ? (
@@ -331,6 +377,40 @@ function CloseSpecialGroupDialog({
         ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <fieldset className="space-y-1.5">
+            <legend className="block text-sm font-medium text-ink-strong">
+              Close timing
+            </legend>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong">
+                <input
+                  type="radio"
+                  name="special-group-close-timing"
+                  checked={closeNow}
+                  onChange={() => {
+                    setCloseNow(true);
+                    setErrorMessage(null);
+                  }}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Close now (immediate)</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong">
+                <input
+                  type="radio"
+                  name="special-group-close-timing"
+                  checked={!closeNow}
+                  onChange={() => {
+                    setCloseNow(false);
+                    setErrorMessage(null);
+                  }}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Schedule future close</span>
+              </label>
+            </div>
+          </fieldset>
+
           <div className="space-y-1.5">
             <label
               htmlFor="close-special-group-date"
@@ -341,11 +421,20 @@ function CloseSpecialGroupDialog({
             <input
               id="close-special-group-date"
               type="date"
-              required
+              required={!closeNow}
               value={effectiveTo}
               onChange={(event) => setEffectiveTo(event.target.value)}
               className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
             />
+            <p className="text-xs text-ink-muted">
+              {closeNow
+                ? businessToday
+                  ? `Optional. Leave blank to close immediately, or choose a date on or before ${businessToday}.`
+                  : "Optional. Leave blank to close immediately without setting an end date."
+                : businessToday
+                  ? `Required. Must be a future date after ${businessToday}.`
+                  : "Required future close date."}
+            </p>
           </div>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
@@ -362,7 +451,303 @@ function CloseSpecialGroupDialog({
               disabled={submitting}
               className="inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-60"
             >
-              Close group
+              Confirm close group
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+function EditSpecialGroupDialog({
+  group,
+  businessToday,
+  initialReopen,
+  onClose,
+  onSuccess,
+}: {
+  group: SpecialGroupDetail;
+  businessToday?: string;
+  initialReopen: boolean;
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+}) {
+  const isClosed = group.lifecycle_state === "CLOSED";
+  const [name, setName] = useState(group.name);
+  const [description, setDescription] = useState(group.description ?? "");
+  const [clearDescription, setClearDescription] = useState(false);
+  const [effectiveFrom, setEffectiveFrom] = useState(group.effective_from);
+  const [effectiveTo, setEffectiveTo] = useState(group.effective_to ?? "");
+  const [clearEffectiveTo, setClearEffectiveTo] = useState(() =>
+    Boolean(
+      initialReopen &&
+        isClosed &&
+        group.effective_to &&
+        (!businessToday || group.effective_to <= businessToday),
+    ),
+  );
+  const [reopenGroup, setReopenGroup] = useState(initialReopen && isClosed);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setErrorMessage("Group name is required.");
+      return;
+    }
+    if (!effectiveFrom) {
+      setErrorMessage("Effective start date is required.");
+      return;
+    }
+    if (!clearEffectiveTo && effectiveTo && effectiveTo < effectiveFrom) {
+      setErrorMessage("Effective end date cannot precede start date.");
+      return;
+    }
+
+    const body: UpdateSpecialGroupRequest = {};
+    if (trimmedName !== group.name) {
+      body.name = trimmedName;
+    }
+    const trimmedDescription = description.trim();
+    if (clearDescription) {
+      if (group.description) {
+        body.clear_description = true;
+      }
+    } else if (trimmedDescription !== (group.description ?? "")) {
+      if (trimmedDescription) {
+        body.description = trimmedDescription;
+      } else {
+        body.clear_description = true;
+      }
+    }
+    if (effectiveFrom !== group.effective_from) {
+      body.effective_from = effectiveFrom;
+    }
+    if (clearEffectiveTo) {
+      body.clear_effective_to = true;
+    } else if (effectiveTo !== (group.effective_to ?? "")) {
+      if (effectiveTo) {
+        body.effective_to = effectiveTo;
+      } else {
+        body.clear_effective_to = true;
+      }
+    }
+    if (isClosed && reopenGroup) {
+      body.clear_closed_at = true;
+    }
+
+    if (Object.keys(body).length === 0) {
+      onClose();
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiClient.PATCH("/api/v1/special-groups/{slug}", {
+        params: { path: { slug: group.slug } },
+        body,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to update special group.",
+        );
+      }
+      toast.success(`Updated ${res.data.name}.`);
+      await onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to update special group.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      aria-labelledby="edit-special-group-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+          <h2
+            id="edit-special-group-title"
+            className="text-lg font-semibold text-ink-strong"
+          >
+            Edit special group
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {errorMessage ? (
+          <AlertBanner variant="error" message={errorMessage} />
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="edit-special-group-name"
+              className="block text-sm font-medium text-ink-strong"
+            >
+              Name
+            </label>
+            <input
+              id="edit-special-group-name"
+              type="text"
+              required
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="edit-special-group-description"
+              className="block text-sm font-medium text-ink-strong"
+            >
+              Description (optional)
+            </label>
+            <textarea
+              id="edit-special-group-description"
+              rows={2}
+              disabled={clearDescription}
+              value={clearDescription ? "" : description}
+              onChange={(event) => {
+                setClearDescription(false);
+                setDescription(event.target.value);
+              }}
+              className="w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong disabled:bg-surface-muted disabled:opacity-60"
+            />
+            {group.description ? (
+              <label className="flex items-center gap-2 text-sm text-ink-strong">
+                <input
+                  type="checkbox"
+                  checked={clearDescription}
+                  onChange={(event) =>
+                    setClearDescription(event.target.checked)
+                  }
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Clear description</span>
+              </label>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-special-group-from"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective from
+              </label>
+              <input
+                id="edit-special-group-from"
+                type="date"
+                required
+                value={effectiveFrom}
+                onChange={(event) => setEffectiveFrom(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-special-group-to"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective to (optional)
+              </label>
+              <input
+                id="edit-special-group-to"
+                type="date"
+                disabled={clearEffectiveTo}
+                value={clearEffectiveTo ? "" : effectiveTo}
+                onChange={(event) => {
+                  setClearEffectiveTo(false);
+                  setEffectiveTo(event.target.value);
+                }}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong disabled:bg-surface-muted disabled:opacity-60"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-ink-strong">
+            <input
+              type="checkbox"
+              checked={clearEffectiveTo}
+              onChange={(event) => setClearEffectiveTo(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span>Clear effective end date (set ongoing)</span>
+          </label>
+
+          {isClosed ? (
+            <label className="flex items-start gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3 text-sm text-ink-strong">
+              <input
+                type="checkbox"
+                checked={reopenGroup}
+                onChange={(event) => {
+                  const nextReopen = event.target.checked;
+                  setReopenGroup(nextReopen);
+                  if (
+                    nextReopen &&
+                    group.effective_to &&
+                    (!businessToday || group.effective_to <= businessToday)
+                  ) {
+                    setClearEffectiveTo(true);
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">Reopen special group</span>
+                <span className="block text-xs text-ink-muted">
+                  Clears closed_at so the group returns to OPEN (or NOT_STARTED
+                  if effective_from is in the future).
+                </span>
+              </span>
+            </label>
+          ) : null}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+            >
+              Save changes
             </button>
           </div>
         </form>
@@ -562,13 +947,16 @@ function SpecialGroupAssignDialog({
 function SpecialGroupDetailView({
   slug,
   canManage,
+  businessToday,
 }: {
   slug: string;
   canManage: boolean;
+  businessToday?: string;
 }) {
   const { person } = useAuth();
   const queryClient = useQueryClient();
   const [closeOpen, setCloseOpen] = useState(false);
+  const [editState, setEditState] = useState<{ reopen: boolean } | null>(null);
   const [assignMode, setAssignMode] = useState<
     "members" | "instructors" | null
   >(null);
@@ -618,6 +1006,7 @@ function SpecialGroupDetailView({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["special-group", slug] }),
       queryClient.invalidateQueries({ queryKey: ["special-groups"] }),
+      queryClient.invalidateQueries({ queryKey: ["workspace-summary"] }),
     ]);
   };
 
@@ -748,14 +1137,33 @@ function SpecialGroupDetailView({
           </div>
         </div>
 
-        {canManage && group.lifecycle_state !== "CLOSED" ? (
-          <button
-            type="button"
-            onClick={() => setCloseOpen(true)}
-            className="inline-flex h-9 items-center rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft"
-          >
-            Close group
-          </button>
+        {canManage ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditState({ reopen: false })}
+              className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+            >
+              Edit group
+            </button>
+            {group.lifecycle_state === "CLOSED" ? (
+              <button
+                type="button"
+                onClick={() => setEditState({ reopen: true })}
+                className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                Reopen group
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCloseOpen(true)}
+                className="inline-flex h-9 items-center rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft"
+              >
+                Close group
+              </button>
+            )}
+          </div>
         ) : null}
       </header>
 
@@ -989,7 +1397,18 @@ function SpecialGroupDetailView({
       {closeOpen ? (
         <CloseSpecialGroupDialog
           group={group}
+          businessToday={businessToday}
           onClose={() => setCloseOpen(false)}
+          onSuccess={refreshDetail}
+        />
+      ) : null}
+
+      {editState ? (
+        <EditSpecialGroupDialog
+          group={group}
+          businessToday={businessToday}
+          initialReopen={editState.reopen}
+          onClose={() => setEditState(null)}
           onSuccess={refreshDetail}
         />
       ) : null}
@@ -1019,6 +1438,24 @@ export function SpecialGroupsPage() {
   const canManage = person ? canManageAcademic(person.active_role) : false;
   const trimmedSearch = searchQuery.trim();
 
+  const workspaceSummaryQuery = useQuery({
+    queryKey: ["workspace-summary"],
+    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load workspace summary.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const businessToday = workspaceSummaryQuery.data?.business_today;
+
   const listQuery = useQuery({
     queryKey: ["special-groups", "list", lifecycle, trimmedSearch],
     enabled: !slug,
@@ -1044,7 +1481,13 @@ export function SpecialGroupsPage() {
   });
 
   if (slug) {
-    return <SpecialGroupDetailView slug={slug} canManage={canManage} />;
+    return (
+      <SpecialGroupDetailView
+        slug={slug}
+        canManage={canManage}
+        businessToday={businessToday}
+      />
+    );
   }
 
   const groups = listQuery.data ?? [];
@@ -1194,11 +1637,15 @@ export function SpecialGroupsPage() {
 
       {createOpen ? (
         <CreateSpecialGroupDialog
+          businessToday={businessToday}
           onClose={() => setCreateOpen(false)}
           onSuccess={async () => {
-            await queryClient.invalidateQueries({
-              queryKey: ["special-groups"],
-            });
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["special-groups"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["workspace-summary"],
+              }),
+            ]);
           }}
         />
       ) : null}

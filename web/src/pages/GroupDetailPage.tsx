@@ -15,6 +15,7 @@ import {
   type TeachingSessionSummary,
   toApiRequestError,
 } from "../api/client";
+import type { components } from "../api/schema";
 import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic, canStartSession } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
@@ -52,12 +53,18 @@ function parseDownloadFilename(
   return match?.[1] ? match[1] : fallback;
 }
 
+type WorkspaceSummaryResponse =
+  components["schemas"]["WorkspaceSummaryResponse"];
+type UpdateAcademicGroupRequest =
+  components["schemas"]["UpdateAcademicGroupRequest"];
+
 type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
 type PlacementModalState =
   | { kind: "place" }
   | { kind: "progression"; member: RosterMember }
   | { kind: "correction"; member: RosterMember }
   | { kind: "conclude"; member: RosterMember };
+type LifecycleAction = "edit" | "close" | "reopen";
 
 const LIFECYCLE_BADGE_CLASSES: Record<GroupLifecycleState, string> = {
   OPEN: "border-status-green-border bg-status-green-soft text-status-green-text",
@@ -582,6 +589,275 @@ function AssignGuestInstructorDialog({
   );
 }
 
+function EditGroupLifecycleDialog({
+  group,
+  businessToday,
+  initialAction,
+  onClose,
+  onSuccess,
+}: {
+  group: AcademicGroupDetail;
+  businessToday?: string;
+  initialAction: LifecycleAction;
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+}) {
+  const isClosed = group.lifecycle_state === "CLOSED";
+  const [effectiveFrom, setEffectiveFrom] = useState(group.effective_from);
+  const [effectiveTo, setEffectiveTo] = useState(group.effective_to ?? "");
+  const [clearEffectiveTo, setClearEffectiveTo] = useState(() =>
+    Boolean(
+      initialAction === "reopen" &&
+        isClosed &&
+        group.effective_to &&
+        (!businessToday || group.effective_to <= businessToday),
+    ),
+  );
+  const [closeNow, setCloseNow] = useState(
+    initialAction === "close" && !isClosed,
+  );
+  const [reopenGroup, setReopenGroup] = useState(
+    initialAction === "reopen" && isClosed,
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!effectiveFrom) {
+      setErrorMessage("Effective start date is required.");
+      return;
+    }
+    if (!clearEffectiveTo && effectiveTo && effectiveTo < effectiveFrom) {
+      setErrorMessage("Effective end date cannot precede start date.");
+      return;
+    }
+    if (
+      closeNow &&
+      !clearEffectiveTo &&
+      effectiveTo &&
+      businessToday &&
+      effectiveTo > businessToday
+    ) {
+      setErrorMessage(
+        `Close date cannot be in the future when closing immediately (today is ${businessToday}).`,
+      );
+      return;
+    }
+
+    const body: UpdateAcademicGroupRequest = {};
+    if (effectiveFrom !== group.effective_from) {
+      body.effective_from = effectiveFrom;
+    }
+    if (clearEffectiveTo) {
+      body.clear_effective_to = true;
+    } else if (effectiveTo !== (group.effective_to ?? "")) {
+      if (effectiveTo) {
+        body.effective_to = effectiveTo;
+      } else {
+        body.clear_effective_to = true;
+      }
+    }
+    if (isClosed && reopenGroup) {
+      body.clear_closed_at = true;
+    } else if (!isClosed && closeNow) {
+      body.close_now = true;
+    }
+
+    if (Object.keys(body).length === 0) {
+      onClose();
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiClient.PATCH("/api/v1/academic-groups/{slug}", {
+        params: { path: { slug: group.slug } },
+        body,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to update academic group.",
+        );
+      }
+      toast.success(`Updated ${res.data.label}.`);
+      await onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to update academic group.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      aria-labelledby="detail-edit-group-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+          <div className="min-w-0">
+            <h2
+              id="detail-edit-group-title"
+              className="text-lg font-semibold text-ink-strong"
+            >
+              Edit group lifecycle
+            </h2>
+            <p className="truncate text-xs text-ink-muted">{group.label}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {!isClosed && closeNow && group.active_student_count > 0 ? (
+          <AlertBanner
+            variant="warning"
+            title="Active students remain"
+            message={`${group.active_student_count} active ${group.active_student_count === 1 ? "student remains" : "students remain"} placed in this cohort. Closing sets lifecycle_state to CLOSED without ending student placements.`}
+          />
+        ) : null}
+
+        {errorMessage ? (
+          <AlertBanner variant="error" message={errorMessage} />
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="detail-edit-group-from"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective from
+              </label>
+              <input
+                id="detail-edit-group-from"
+                type="date"
+                required
+                value={effectiveFrom}
+                onChange={(event) => setEffectiveFrom(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="detail-edit-group-to"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Effective to (optional)
+              </label>
+              <input
+                id="detail-edit-group-to"
+                type="date"
+                disabled={clearEffectiveTo}
+                value={clearEffectiveTo ? "" : effectiveTo}
+                onChange={(event) => {
+                  setClearEffectiveTo(false);
+                  setEffectiveTo(event.target.value);
+                }}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong disabled:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-ink-strong">
+            <input
+              type="checkbox"
+              checked={clearEffectiveTo}
+              onChange={(event) => setClearEffectiveTo(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span>Clear effective end date (set ongoing)</span>
+          </label>
+
+          {isClosed ? (
+            <label className="flex items-start gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3 text-sm text-ink-strong">
+              <input
+                type="checkbox"
+                checked={reopenGroup}
+                onChange={(event) => {
+                  const nextReopen = event.target.checked;
+                  setReopenGroup(nextReopen);
+                  if (
+                    nextReopen &&
+                    group.effective_to &&
+                    (!businessToday || group.effective_to <= businessToday)
+                  ) {
+                    setClearEffectiveTo(true);
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">Reopen group</span>
+                <span className="block text-xs text-ink-muted">
+                  Clears closed_at so the cohort returns to OPEN (or NOT_STARTED
+                  if effective_from is in the future).
+                </span>
+              </span>
+            </label>
+          ) : (
+            <label className="flex items-start gap-2 rounded-sm border border-status-amber-border bg-status-amber-soft p-3 text-sm text-status-amber-text">
+              <input
+                type="checkbox"
+                checked={closeNow}
+                onChange={(event) => setCloseNow(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">Close immediately</span>
+                <span className="block text-xs">
+                  Marks this {group.lifecycle_state} cohort CLOSED right now
+                  without mutating student placements.
+                </span>
+              </span>
+            </label>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+            >
+              Save changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
 /** Academic group detail page with canonical link, Sessions, Subjects, Roster, and Instructors tabs. */
 export function GroupDetailPage() {
   const { slug = "" } = useParams<{ slug: string }>();
@@ -593,11 +869,31 @@ export function GroupDetailPage() {
     useState<PlacementModalState | null>(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [promoteModalOpen, setPromoteModalOpen] = useState(false);
+  const [lifecycleAction, setLifecycleAction] =
+    useState<LifecycleAction | null>(null);
   const [exportingRosterCsv, setExportingRosterCsv] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const canManage = person ? canManageAcademic(person.active_role) : false;
+
+  const workspaceSummaryQuery = useQuery({
+    queryKey: ["workspace-summary"],
+    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load workspace summary.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
+  const businessToday = workspaceSummaryQuery.data?.business_today;
 
   const detailQuery = useQuery({
     queryKey: ["academic-group", slug],
@@ -665,6 +961,7 @@ export function GroupDetailPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["academic-group", slug] }),
       queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
+      queryClient.invalidateQueries({ queryKey: ["workspace-summary"] }),
     ]);
   };
 
@@ -824,6 +1121,30 @@ export function GroupDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             {canManage ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => setLifecycleAction("edit")}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  Edit lifecycle
+                </button>
+                {group.lifecycle_state === "CLOSED" ? (
+                  <button
+                    type="button"
+                    onClick={() => setLifecycleAction("reopen")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                  >
+                    Reopen cohort
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setLifecycleAction("close")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-status-red-border bg-surface px-3 text-sm font-medium text-status-red-text hover:bg-status-red-soft"
+                  >
+                    Close cohort
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={exportingRosterCsv}
@@ -1106,12 +1427,19 @@ export function GroupDetailPage() {
                   {members.map((member) => (
                     <tr key={member.membership_id} className="hover:bg-canvas">
                       <td className="px-4 py-3">
-                        <Link
-                          to={`/persons/${member.student_id}`}
-                          className="font-medium text-primary hover:underline"
-                        >
-                          {member.name}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/persons/${member.student_id}`}
+                            className="font-medium text-primary hover:underline"
+                          >
+                            {member.name}
+                          </Link>
+                          {member.origin_intake ? (
+                            <span className="inline-flex items-center rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs font-medium text-ink-body">
+                              From {member.origin_intake}
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="text-xs text-ink-muted">{member.email}</p>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-ink-strong">
@@ -1278,6 +1606,16 @@ export function GroupDetailPage() {
             </div>
           )}
         </section>
+      ) : null}
+
+      {lifecycleAction ? (
+        <EditGroupLifecycleDialog
+          group={group}
+          businessToday={businessToday}
+          initialAction={lifecycleAction}
+          onClose={() => setLifecycleAction(null)}
+          onSuccess={refreshGroup}
+        />
       ) : null}
 
       {placementModal ? (
