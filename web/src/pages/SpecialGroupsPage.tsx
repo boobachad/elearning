@@ -987,9 +987,12 @@ function SpecialGroupDetailView({
   const sessionsQuery = useQuery({
     queryKey: ["sessions", "special-group", groupId],
     enabled: Boolean(groupId),
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryFn: async (): Promise<{
+      items: TeachingSessionSummary[];
+      totalCount: number;
+    }> => {
       const res = await apiClient.GET("/api/v1/sessions", {
-        params: { query: { special_group_id: groupId } },
+        params: { query: { special_group_id: groupId, limit: 200 } },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -998,7 +1001,10 @@ function SpecialGroupDetailView({
           "Unable to load teaching sessions.",
         );
       }
-      return res.data.items;
+      return {
+        items: res.data.items,
+        totalCount: res.data.total_count ?? res.data.items.length,
+      };
     },
     retry: false,
   });
@@ -1178,7 +1184,11 @@ function SpecialGroupDetailView({
       >
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <h2 className="text-base font-semibold text-ink-strong">
-            Teaching sessions ({(sessionsQuery.data ?? []).length})
+            Teaching sessions (
+            {sessionsQuery.data?.totalCount ??
+              sessionsQuery.data?.items.length ??
+              0}
+            )
           </h2>
 
           {person &&
@@ -1206,9 +1216,24 @@ function SpecialGroupDetailView({
             />
           </div>
         ) : person ? (
-          <div className="border-t border-border-hairline p-4">
+          <div className="border-t border-border-hairline p-4 space-y-3">
+            {sessionsQuery.data &&
+            sessionsQuery.data.totalCount > sessionsQuery.data.items.length ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-surface-tint px-3.5 py-2 text-xs text-ink-strong">
+                <span className="tabular-nums">
+                  Showing {sessionsQuery.data.items.length} of{" "}
+                  {sessionsQuery.data.totalCount} teaching sessions.
+                </span>
+                <Link
+                  to="/sessions"
+                  className="font-medium text-primary hover:underline"
+                >
+                  View all in Sessions
+                </Link>
+              </div>
+            ) : null}
             <SessionTimeline
-              sessions={sessionsQuery.data ?? []}
+              sessions={sessionsQuery.data?.items ?? []}
               viewerRole={person.active_role}
               viewerId={person.id}
               emptyMessage="No teaching sessions recorded for this special group."

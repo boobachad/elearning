@@ -922,12 +922,15 @@ export function GroupDetailPage() {
   const groupSessionsQuery = useQuery({
     queryKey: ["sessions", "academic-group", groupId],
     enabled: Boolean(groupId),
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryFn: async (): Promise<{
+      items: TeachingSessionSummary[];
+      totalCount: number;
+    }> => {
       const res = await apiClient.GET("/api/v1/sessions", {
-        params: { query: { academic_group_id: groupId } },
+        params: { query: { academic_group_id: groupId, limit: 200 } },
       });
       if (res.response.status === 404) {
-        return [];
+        return { items: [], totalCount: 0 };
       }
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -936,7 +939,10 @@ export function GroupDetailPage() {
           "Unable to load teaching sessions.",
         );
       }
-      return res.data.items;
+      return {
+        items: res.data.items,
+        totalCount: res.data.total_count ?? res.data.items.length,
+      };
     },
     retry: false,
   });
@@ -1264,9 +1270,25 @@ export function GroupDetailPage() {
                 />
               </div>
             ) : person ? (
-              <div className="border-t border-border-hairline p-4">
+              <div className="border-t border-border-hairline p-4 space-y-3">
+                {groupSessionsQuery.data &&
+                groupSessionsQuery.data.totalCount >
+                  groupSessionsQuery.data.items.length ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-surface-tint px-3.5 py-2 text-xs text-ink-strong">
+                    <span className="tabular-nums">
+                      Showing {groupSessionsQuery.data.items.length} of{" "}
+                      {groupSessionsQuery.data.totalCount} teaching sessions.
+                    </span>
+                    <Link
+                      to="/sessions"
+                      className="font-medium text-primary hover:underline"
+                    >
+                      View all in Sessions
+                    </Link>
+                  </div>
+                ) : null}
                 <SessionTimeline
-                  sessions={groupSessionsQuery.data ?? []}
+                  sessions={groupSessionsQuery.data?.items ?? []}
                   viewerRole={person.active_role}
                   viewerId={person.id}
                   emptyMessage="No teaching sessions recorded for this cohort."

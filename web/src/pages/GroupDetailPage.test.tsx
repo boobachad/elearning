@@ -411,4 +411,66 @@ describe("GroupDetailPage", () => {
       expect(screen.getByText("OPEN")).toBeInTheDocument();
     });
   });
+
+  it("queries /api/v1/sessions with limit=200 and displays truncation banner when total_count > items.length", async () => {
+    const detail = makeGroupDetail();
+    const sessionUrls: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeViewer("STUDENT"));
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === `/api/v1/academic-groups/${detail.slug}`) {
+        return jsonResponse(detail);
+      }
+      if (url.pathname === `/api/v1/academic-groups/${detail.slug}/roster`) {
+        return jsonResponse({ academic_group: detail, members: [] });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        sessionUrls.push(url.search);
+        return jsonResponse({
+          items: [
+            {
+              id: "44444444-4444-4444-4444-444444444444",
+              anchor_id: "sess0001",
+              slug: "lecture-1-sess0001",
+              title: "Lecture 1",
+              group_type: "ACADEMIC",
+              subject_id: null,
+              subject_code: "CS101",
+              subject_name: "Algorithms",
+              instructor_id: "22222222-2222-2222-2222-222222222222",
+              instructor_name: "Dr. Rao",
+              lifecycle_state: "ENDED",
+              started_at: "2026-06-01T09:00:00Z",
+              ended_at: "2026-06-01T10:00:00Z",
+              editable_until: "2026-06-02T10:00:00Z",
+              created_at: "2026-06-01T09:00:00Z",
+              updated_at: "2026-06-01T10:00:00Z",
+              groups: [],
+            },
+          ],
+          total_count: 250,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderGroupDetail(detail.slug);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Showing 1 of 250 teaching sessions."),
+      ).toBeInTheDocument();
+    });
+    expect(sessionUrls[0]).toContain("limit=200");
+    expect(
+      screen.getByRole("link", { name: "View all in Sessions" }),
+    ).toHaveAttribute("href", "/sessions");
+  });
 });
