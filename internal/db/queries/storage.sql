@@ -6,7 +6,7 @@ SELECT
     ended_at,
     CASE
         WHEN ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state
 FROM teaching_sessions
@@ -20,7 +20,7 @@ SELECT
     ended_at,
     CASE
         WHEN ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state
 FROM teaching_sessions
@@ -63,6 +63,17 @@ SELECT (
           AND ts.group_type = 'ACADEMIC'
           AND agm.student_id = $2
           AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+          AND (
+              ts.sub_batch_id IS NULL
+              OR EXISTS (
+                  SELECT 1
+                  FROM academic_sub_batch_memberships sbm
+                  WHERE sbm.parent_membership_id = agm.id
+                    AND sbm.sub_batch_id = ts.sub_batch_id
+                    AND ts.created_at >= sbm.started_at
+                    AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+              )
+          )
     ) OR EXISTS (
         SELECT 1
         FROM teaching_sessions ts

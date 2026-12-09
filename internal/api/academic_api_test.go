@@ -1206,3 +1206,141 @@ func TestLifecycleCloseNowReopenActiveCountsAndWorkspaceSummaryHTTP(t *testing.T
 		t.Fatalf("expected 2 special_group.update audit logs (close + reopen), got %d", sgUpdateAudit)
 	}
 }
+
+func TestSubjectsCrossCohortVisibilityAndForSessionStartHTTP(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool, time.UTC)
+	empGuest := "GST-SUBJ-1"
+	guest, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Guest Subj", Email: "guest@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empGuest,
+	})
+	if err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	enrStu := "ENR-SUBJ-1"
+	stu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student Subj", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	acSvc := academic.NewService(pool, time.UTC)
+	if _, err := acSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
+		{Position: 1, Key: "college", Label: "College", IsRequired: true},
+		{Position: 2, Key: "batch", Label: "Batch", IsRequired: true},
+	}); err != nil {
+		t.Fatalf("PutHierarchy: %v", err)
+	}
+	today := time.Now().UTC()
+	c1, b1 := "SOE", "2026"
+	ag1, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{"college": &c1, "batch": &b1}, EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create ag1: %v", err)
+	}
+	b2 := "2027"
+	ag2, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{"college": &c1, "batch": &b2}, EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create ag2: %v", err)
+	}
+	sg, err := acSvc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name: "Cross Cohort Studio", EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sg: %v", err)
+	}
+
+	subj1, err := acSvc.CreateSubject(ctx, "CS101", "Systems")
+	if err != nil {
+		t.Fatalf("create subj1: %v", err)
+	}
+	subj2, err := acSvc.CreateSubject(ctx, "DES201", "Design Thinking")
+	if err != nil {
+		t.Fatalf("create subj2: %v", err)
+	}
+	if _, err := acSvc.MapSubjectToGroups(ctx, subj1.ID, []uuid.UUID{ag1.ID}); err != nil {
+		t.Fatalf("map subj1: %v", err)
+	}
+	if _, err := acSvc.MapSubjectToGroups(ctx, subj2.ID, []uuid.UUID{ag2.ID}); err != nil {
+		t.Fatalf("map subj2: %v", err)
+	}
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag1.ID, today.AddDate(0, -1, 0)); err != nil {
+		t.Fatalf("place student in ag1: %v", err)
+	}
+	if _, err := acSvc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu.ID}); err != nil {
+		t.Fatalf("add student to sg: %v", err)
+	}
+
+	guestC := signInRole(t, srv.URL, "guest-tok")
+	stuC := signInRole(t, srv.URL, "student-tok")
+
+	// Unallocated guest with for_session_start=true gets 0 subjects.
+	res := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects?for_session_start=true&include_group_ids=true", nil, &guestC)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 unallocated guest subjects, got %d (%s)", res.status, res.body)
+	}
+	if got := decodeJSON[api.SubjectListResponse](t, res.body); len(got.Items) != 0 {
+		t.Fatalf("expected 0 subjects for unallocated guest, got %+v", got)
+	}
+
+	// Allocate guest to SpecialGroup sg -> for_session_start=true returns both subjects with academic_group_ids empty/omitted.
+	if _, err := acSvc.AddSpecialGroupInstructors(ctx, sg.Slug, []uuid.UUID{guest.ID}); err != nil {
+		t.Fatalf("allocate guest to sg: %v", err)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects?for_session_start=true&include_group_ids=true", nil, &guestC)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 sg-allocated guest subjects, got %d (%s)", res.status, res.body)
+	}
+	guestStart := decodeJSON[api.SubjectListResponse](t, res.body)
+	if len(guestStart.Items) != 2 {
+		t.Fatalf("expected 2 subjects for sg-allocated guest, got %+v", guestStart)
+	}
+	for _, item := range guestStart.Items {
+		if item.AcademicGroupIds != nil && len(*item.AcademicGroupIds) != 0 {
+			t.Fatalf("expected empty/omitted academic_group_ids for guest for_session_start=true, got %+v", item)
+		}
+	}
+
+	// Student with for_session_start=true still only sees subj1 (not subj2).
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects?for_session_start=true&include_group_ids=true", nil, &stuC)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 student subjects, got %d (%s)", res.status, res.body)
+	}
+	stuStart := decodeJSON[api.SubjectListResponse](t, res.body)
+	if len(stuStart.Items) != 1 || uuid.UUID(stuStart.Items[0].Id) != subj1.ID {
+		t.Fatalf("expected student to see only subj1, got %+v", stuStart)
+	}
+
+	// Guest starts a SPECIAL session on sg tagged with subj2 -> student now sees subj2 too, with academic_group_ids empty!
+	sessRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
+		"title":            "Cross Cohort Design",
+		"group_type":       "SPECIAL",
+		"subject_id":       subj2.ID,
+		"special_group_ids": []uuid.UUID{sg.ID},
+	}, &guestC)
+	if sessRes.status != http.StatusCreated {
+		t.Fatalf("expected 201 special session with subject_id, got %d (%s)", sessRes.status, sessRes.body)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/subjects?include_group_ids=true", nil, &stuC)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 student cross-cohort subjects, got %d (%s)", res.status, res.body)
+	}
+	stuCross := decodeJSON[api.SubjectListResponse](t, res.body)
+	if len(stuCross.Items) != 2 || uuid.UUID(stuCross.Items[1].Id) != subj2.ID {
+		t.Fatalf("expected student to see [subj1, subj2], got %+v", stuCross)
+	}
+	if stuCross.Items[1].AcademicGroupIds != nil && len(*stuCross.Items[1].AcademicGroupIds) != 0 {
+		t.Fatalf("expected non-member ag2 omitted from subj2 academic_group_ids, got %+v", stuCross.Items[1])
+	}
+}

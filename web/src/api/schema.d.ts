@@ -862,6 +862,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sessions/calendar-summary": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Summarize visible teaching session counts per day in the requested timezone */
+    get: operations["getSessionsCalendarSummary"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/sessions/{slug}": {
     parameters: {
       query?: never;
@@ -1755,6 +1772,16 @@ export interface components {
     };
     TeachingSessionListResponse: {
       items: components["schemas"]["TeachingSessionSummary"][];
+      total_count: number;
+    };
+    SessionCalendarDaySummary: {
+      /** Format: date */
+      date: string;
+      total_count: number;
+      live_count: number;
+    };
+    SessionCalendarSummaryResponse: {
+      days: components["schemas"]["SessionCalendarDaySummary"][];
     };
     SessionTextBlock: {
       /** Format: uuid */
@@ -4888,6 +4915,7 @@ export interface operations {
         q?: string;
         academic_group_id?: string;
         include_group_ids?: boolean;
+        for_session_start?: boolean;
       };
       header?: never;
       path?: never;
@@ -5117,6 +5145,11 @@ export interface operations {
         subject_id?: string;
         lifecycle_state?: components["schemas"]["SessionLifecycleFilter"];
         q?: string;
+        sub_batch_id?: string;
+        from?: string;
+        to?: string;
+        limit?: number;
+        offset?: number;
       };
       header?: never;
       path?: never;
@@ -5213,6 +5246,55 @@ export interface operations {
       };
       /** @description A participating group already has a LIVE session */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getSessionsCalendarSummary: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+        tz?: string;
+        group_type?: components["schemas"]["SessionGroupType"];
+        academic_group_id?: string;
+        special_group_id?: string;
+        sub_batch_id?: string;
+        subject_id?: string;
+        lifecycle_state?: components["schemas"]["SessionLifecycleFilter"];
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Per-day teaching session totals and live counts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionCalendarSummaryResponse"];
+        };
+      };
+      /** @description Invalid calendar range, timezone, or filter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
         headers: {
           [name: string]: unknown;
         };

@@ -434,7 +434,7 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSessions student1: %v", err)
 	}
-	if len(stuList) != 1 || stuList[0].ID != sBefore.ID {
+	if len(stuList.Items) != 1 || stuList.Items[0].ID != sBefore.ID || stuList.TotalCount != 1 {
 		t.Fatalf("expected only sBefore for student1, got %+v", stuList)
 	}
 	if _, err := fx.svc.GetSessionBySlug(ctx, fx.student1, sBefore.Slug); err != nil {
@@ -445,8 +445,8 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 
 	// No Peeping: peer Faculty B sees sAfter in ListSessions metadata, but gets 403 on GetSessionBySlug!
 	facBList, err := fx.svc.ListSessions(ctx, fx.facB, session.ListSessionsFilter{})
-	if err != nil || len(facBList) != 2 {
-		t.Fatalf("expected 2 metadata sessions for peer facB, got len=%d err=%v", len(facBList), err)
+	if err != nil || len(facBList.Items) != 2 || facBList.TotalCount != 2 {
+		t.Fatalf("expected 2 metadata sessions for peer facB, got len=%d total=%d err=%v", len(facBList.Items), facBList.TotalCount, err)
 	}
 	_, err = fx.svc.GetSessionBySlug(ctx, fx.facB, sAfter.Slug)
 	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
@@ -482,4 +482,242 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 	}
 	_, err = fx.svc.UpdateSession(ctx, fx.guest, specSess.Slug, session.UpdateSessionInput{Title: "Should Fail"})
 	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
+}
+
+func TestListSessionsBoundedPaginationDateWindowAndSubBatchTenure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupSessionFixture(t)
+
+	// Invalid pagination and date bounds return 400 BAD_REQUEST.
+	now := time.Now().UTC().Truncate(time.Second)
+	later := now.Add(time.Hour)
+	_, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{From: &later, To: &now})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Limit: -1})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Limit: 201})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Offset: -1})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	// Place student1 in ag1 at T-10d and create two sub-batches A1 and A2.
+	tMinus10 := now.AddDate(0, 0, -10)
+	tMinus5 := now.AddDate(0, 0, -5)
+	tMinus4 := now.AddDate(0, 0, -4)
+	tMinus3 := now.AddDate(0, 0, -3)
+	tMinus2 := now.AddDate(0, 0, -2)
+	tMinus1 := now.AddDate(0, 0, -1)
+
+	placement, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus10)
+	if err != nil {
+		t.Fatalf("CreateInitialPlacement: %v", err)
+	}
+
+	var sbA1, sbA2 uuid.UUID
+	if err := fx.pool.QueryRow(ctx,
+		`INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'sba10001', 'A1') RETURNING id`,
+		fx.ag1.ID,
+	).Scan(&sbA1); err != nil {
+		t.Fatalf("insert sub-batch A1: %v", err)
+	}
+	if err := fx.pool.QueryRow(ctx,
+		`INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'sba20002', 'A2') RETURNING id`,
+		fx.ag1.ID,
+	).Scan(&sbA2); err != nil {
+		t.Fatalf("insert sub-batch A2: %v", err)
+	}
+
+	// Student1 is in A1 [T-5d, T-2d), then switches to A2 [T-2d, NULL).
+	if _, err := fx.pool.Exec(ctx,
+		`INSERT INTO academic_sub_batch_memberships (academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at)
+		 VALUES ($1, $2, $3, $4, $5, $6), ($1, $7, $3, $4, $6, NULL)`,
+		fx.ag1.ID, sbA1, placement.ID, fx.student1.PersonID, tMinus5, tMinus2, sbA2,
+	); err != nil {
+		t.Fatalf("insert sub-batch memberships: %v", err)
+	}
+
+	mkEndedSession := func(title string, started, ended time.Time, subBatchID *uuid.UUID) session.SessionDetail {
+		created, cErr := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+			Title:            title,
+			GroupType:        session.GroupTypeAcademic,
+			SubjectID:        &fx.subCS101.ID,
+			AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		})
+		if cErr != nil {
+			t.Fatalf("create %s: %v", title, cErr)
+		}
+		if _, eErr := fx.svc.EndSession(ctx, fx.facA, created.Slug); eErr != nil {
+			t.Fatalf("end %s: %v", title, eErr)
+		}
+		if _, uErr := fx.pool.Exec(ctx,
+			`UPDATE teaching_sessions SET started_at = $1, created_at = $1, ended_at = $2, sub_batch_id = $3 WHERE id = $4`,
+			started, ended, subBatchID, created.ID,
+		); uErr != nil {
+			t.Fatalf("update %s timestamps: %v", title, uErr)
+		}
+		return created
+	}
+
+	// s1: whole cohort (sub_batch_id NULL) at T-4d (LOCKED).
+	s1 := mkEndedSession("Whole Cohort S1", tMinus4, tMinus4.Add(time.Hour), nil)
+	// s2: A1 at T-3d (LOCKED) -> visible to student1.
+	s2 := mkEndedSession("Lab A1 S2", tMinus3, tMinus3.Add(time.Hour), &sbA1)
+	// s3: A2 at T-3d (LOCKED) -> BEFORE student1 joined A2 at T-2d -> HIDDEN from student1!
+	s3 := mkEndedSession("Lab A2 Early S3", tMinus3.Add(2*time.Hour), tMinus3.Add(3*time.Hour), &sbA2)
+	// s4: A2 at T-1d (ENDED: ended 23h ago -> within 24h) -> visible to student1.
+	s4 := mkEndedSession("Lab A2 Current S4", tMinus1, now.Add(-23*time.Hour), &sbA2)
+	// s5: whole cohort LIVE at now.
+	s5, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title:            "Live Now S5",
+		GroupType:        session.GroupTypeAcademic,
+		SubjectID:        &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	if err != nil {
+		t.Fatalf("create s5: %v", err)
+	}
+	if _, err := fx.pool.Exec(ctx, `UPDATE teaching_sessions SET started_at = $1, created_at = $1 WHERE id = $2`, now, s5.ID); err != nil {
+		t.Fatalf("update s5 started_at: %v", err)
+	}
+
+	// Pagination for faculty: total 5, limit=2 offset=0 -> [s5, s4]; offset=2 -> [s3, s2]; offset=4 -> [s1].
+	p1, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Limit: 2, Offset: 0})
+	if err != nil || p1.TotalCount != 5 || len(p1.Items) != 2 || p1.Items[0].ID != s5.ID || p1.Items[1].ID != s4.ID {
+		t.Fatalf("unexpected page 1: %+v err=%v", p1, err)
+	}
+	p2, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Limit: 2, Offset: 2})
+	if err != nil || p2.TotalCount != 5 || len(p2.Items) != 2 || p2.Items[0].ID != s3.ID || p2.Items[1].ID != s2.ID {
+		t.Fatalf("unexpected page 2: %+v err=%v", p2, err)
+	}
+	p3, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{Limit: 2, Offset: 4})
+	if err != nil || p3.TotalCount != 5 || len(p3.Items) != 1 || p3.Items[0].ID != s1.ID {
+		t.Fatalf("unexpected page 3: %+v err=%v", p3, err)
+	}
+
+	// Half-open [from, to) on started_at: [tMinus3, tMinus1) includes s3, s2 and excludes s4 (started_at == tMinus1) and s1 (tMinus4).
+	winRes, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{From: &tMinus3, To: &tMinus1})
+	if err != nil || winRes.TotalCount != 2 || len(winRes.Items) != 2 || winRes.Items[0].ID != s3.ID || winRes.Items[1].ID != s2.ID {
+		t.Fatalf("unexpected [from, to) result: %+v err=%v", winRes, err)
+	}
+
+	// Student1 visibility: sees s5, s4, s2, s1 (4 total), EXCLUDES s3 (A2 before T-2d)!
+	stuRes, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{})
+	if err != nil || stuRes.TotalCount != 4 || len(stuRes.Items) != 4 {
+		t.Fatalf("expected 4 sessions for student1, got %+v err=%v", stuRes, err)
+	}
+	for _, item := range stuRes.Items {
+		if item.ID == s3.ID {
+			t.Fatalf("student1 leaked pre-switch sub-batch session s3")
+		}
+	}
+
+	// Filter by sub_batch_id = sbA2: facA sees s4 & s3 (2), student1 sees only s4 (1).
+	facSub, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{SubBatchID: &sbA2})
+	if err != nil || facSub.TotalCount != 2 || len(facSub.Items) != 2 {
+		t.Fatalf("expected 2 sbA2 sessions for facA, got %+v err=%v", facSub, err)
+	}
+	stuSub, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{SubBatchID: &sbA2})
+	if err != nil || stuSub.TotalCount != 1 || len(stuSub.Items) != 1 || stuSub.Items[0].ID != s4.ID {
+		t.Fatalf("expected 1 sbA2 session (s4) for student1, got %+v err=%v", stuSub, err)
+	}
+
+	// Sargable 24h lifecycle filter check: LIVE=[s5], ENDED=[s4], LOCKED=[s3,s2,s1].
+	endedRes, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{LifecycleState: session.LifecycleEnded})
+	if err != nil || endedRes.TotalCount != 1 || len(endedRes.Items) != 1 || endedRes.Items[0].ID != s4.ID {
+		t.Fatalf("expected 1 ENDED session (s4), got %+v err=%v", endedRes, err)
+	}
+	lockedRes, err := fx.svc.ListSessions(ctx, fx.facA, session.ListSessionsFilter{LifecycleState: session.LifecycleLocked})
+	if err != nil || lockedRes.TotalCount != 3 || len(lockedRes.Items) != 3 {
+		t.Fatalf("expected 3 LOCKED sessions, got %+v err=%v", lockedRes, err)
+	}
+}
+
+func TestGetCalendarSummaryValidationTimezoneAndVisibility(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupSessionFixture(t)
+
+	from := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+
+	// Invalid inputs -> 400 BAD_REQUEST.
+	_, err := fx.svc.GetCalendarSummary(ctx, fx.facA, session.CalendarSummaryFilter{From: to, To: from})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.GetCalendarSummary(ctx, fx.facA, session.CalendarSummaryFilter{From: from, To: from.Add(62*24*time.Hour + time.Second)})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.GetCalendarSummary(ctx, fx.facA, session.CalendarSummaryFilter{From: from, To: to, TZ: "Local"})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.GetCalendarSummary(ctx, fx.facA, session.CalendarSummaryFilter{From: from, To: to, TZ: "Invalid/Zone"})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	// Boundary: exact 62 days succeeds.
+	ok62, err := fx.svc.GetCalendarSummary(ctx, fx.facA, session.CalendarSummaryFilter{From: from, To: from.Add(62 * 24 * time.Hour)})
+	if err != nil || len(ok62.Days) != 0 {
+		t.Fatalf("expected empty 62d summary, got %+v err=%v", ok62, err)
+	}
+
+	// Create 2 sessions:
+	// 1) ag1 LIVE at 2026-05-01T20:00:00Z (UTC date 2026-05-01, Asia/Kolkata date 2026-05-02).
+	// 2) sg1 ENDED at 2026-05-01T10:00:00Z (both UTC & Asia/Kolkata date 2026-05-01).
+	sAcad, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Evening Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	if err != nil {
+		t.Fatalf("create sAcad: %v", err)
+	}
+	if _, err := fx.pool.Exec(ctx, `UPDATE teaching_sessions SET started_at = $1, created_at = $1 WHERE id = $2`,
+		time.Date(2026, 5, 1, 20, 0, 0, 0, time.UTC), sAcad.ID); err != nil {
+		t.Fatalf("set sAcad started_at: %v", err)
+	}
+
+	sSpec, err := fx.svc.CreateSession(ctx, fx.guest, session.CreateSessionInput{
+		Title: "Special Morning", GroupType: session.GroupTypeSpecial, SubjectID: &fx.subCS101.ID,
+		SpecialGroupIDs: []uuid.UUID{fx.sg1.ID},
+	})
+	if err != nil {
+		t.Fatalf("create sSpec: %v", err)
+	}
+	if _, err := fx.svc.EndSession(ctx, fx.guest, sSpec.Slug); err != nil {
+		t.Fatalf("end sSpec: %v", err)
+	}
+	if _, err := fx.pool.Exec(ctx, `UPDATE teaching_sessions SET started_at = $1, created_at = $1, ended_at = $2 WHERE id = $3`,
+		time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
+		time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC),
+		sSpec.ID); err != nil {
+		t.Fatalf("set sSpec timestamps: %v", err)
+	}
+
+	// Admin in UTC: 2026-05-01 has total_count=2, live_count=1.
+	utcRes, err := fx.svc.GetCalendarSummary(ctx, fx.admin, session.CalendarSummaryFilter{From: from, To: to, TZ: "UTC"})
+	if err != nil || len(utcRes.Days) != 1 || utcRes.Days[0].Date.Format("2006-01-02") != "2026-05-01" || utcRes.Days[0].TotalCount != 2 || utcRes.Days[0].LiveCount != 1 {
+		t.Fatalf("unexpected UTC calendar summary: %+v err=%v", utcRes, err)
+	}
+
+	// Admin in Asia/Kolkata: 2026-05-01 has (total=1, live=0), 2026-05-02 has (total=1, live=1).
+	istRes, err := fx.svc.GetCalendarSummary(ctx, fx.admin, session.CalendarSummaryFilter{From: from, To: to, TZ: "Asia/Kolkata"})
+	if err != nil || len(istRes.Days) != 2 ||
+		istRes.Days[0].Date.Format("2006-01-02") != "2026-05-01" || istRes.Days[0].TotalCount != 1 || istRes.Days[0].LiveCount != 0 ||
+		istRes.Days[1].Date.Format("2006-01-02") != "2026-05-02" || istRes.Days[1].TotalCount != 1 || istRes.Days[1].LiveCount != 1 {
+		t.Fatalf("unexpected IST calendar summary: %+v err=%v", istRes, err)
+	}
+
+	// Student2 is only in sg1 (not ag1): sees only 2026-05-01 total=1, live=0 even in Asia/Kolkata.
+	stu2Res, err := fx.svc.GetCalendarSummary(ctx, fx.student2, session.CalendarSummaryFilter{From: from, To: to, TZ: "Asia/Kolkata"})
+	if err != nil || len(stu2Res.Days) != 1 || stu2Res.Days[0].Date.Format("2006-01-02") != "2026-05-01" || stu2Res.Days[0].TotalCount != 1 || stu2Res.Days[0].LiveCount != 0 {
+		t.Fatalf("unexpected student2 calendar summary: %+v err=%v", stu2Res, err)
+	}
+
+	// Peer facB (not allocated to sg1): sees only ag1 (2026-05-02 in Asia/Kolkata).
+	facBRes, err := fx.svc.GetCalendarSummary(ctx, fx.facB, session.CalendarSummaryFilter{From: from, To: to, TZ: "Asia/Kolkata"})
+	if err != nil || len(facBRes.Days) != 1 || facBRes.Days[0].Date.Format("2006-01-02") != "2026-05-02" || facBRes.Days[0].TotalCount != 1 || facBRes.Days[0].LiveCount != 1 {
+		t.Fatalf("unexpected facB calendar summary: %+v err=%v", facBRes, err)
+	}
 }

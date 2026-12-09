@@ -13,20 +13,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ListSubjectsFilter holds optional filters for listing visible Subjects.
+type ListSubjectsFilter struct {
+	Query           string
+	AcademicGroupID *uuid.UUID
+	IncludeGroupIDs bool
+	ForSessionStart bool
+}
+
 // ListSubjects lists globally defined Subjects scoped by caller visibility and optional filters.
-func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, query string, academicGroupID *uuid.UUID, includeGroupIDs bool) ([]Subject, error) {
+func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, filter ListSubjectsFilter) ([]Subject, error) {
 	var searchArg *string
-	if trimmed := strings.TrimSpace(query); trimmed != "" {
+	if trimmed := strings.TrimSpace(filter.Query); trimmed != "" {
 		pattern := escapeLikePattern(trimmed)
 		searchArg = &pattern
 	}
 	var groupArg pgtype.UUID
-	if academicGroupID != nil && *academicGroupID != uuid.Nil {
-		groupArg = pgUUID(*academicGroupID)
+	if filter.AcademicGroupID != nil && *filter.AcademicGroupID != uuid.Nil {
+		groupArg = pgUUID(*filter.AcademicGroupID)
 	}
 
 	rows, err := s.queries.ListSubjects(ctx, db.ListSubjectsParams{
-		IncludeGroupIds: includeGroupIDs,
+		IncludeGroupIds: filter.IncludeGroupIDs,
+		ForSessionStart: filter.ForSessionStart,
 		SearchLike:      searchArg,
 		AcademicGroupID: groupArg,
 		ViewerRole:      string(viewer.ActiveRole),
@@ -43,7 +52,7 @@ func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal
 			return nil, fmt.Errorf("decode subject id: %w", idErr)
 		}
 		var groupIDs []uuid.UUID
-		if includeGroupIDs {
+		if filter.IncludeGroupIDs {
 			groupIDs = make([]uuid.UUID, 0, len(r.AcademicGroupIds))
 			for _, pgGID := range r.AcademicGroupIds {
 				gid, gErr := uuidFromPG(pgGID)

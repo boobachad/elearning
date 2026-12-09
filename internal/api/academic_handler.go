@@ -1060,8 +1060,14 @@ func (s *Server) ListSubjects(ctx context.Context, request ListSubjectsRequestOb
 		groupID = &id
 	}
 	includeGroupIDs := request.Params.IncludeGroupIds != nil && *request.Params.IncludeGroupIds
+	forSessionStart := request.Params.ForSessionStart != nil && *request.Params.ForSessionStart
 
-	subjects, err := s.academic.ListSubjects(ctx, session, q, groupID, includeGroupIDs)
+	subjects, err := s.academic.ListSubjects(ctx, session, academic.ListSubjectsFilter{
+		Query:           q,
+		AcademicGroupID: groupID,
+		IncludeGroupIDs: includeGroupIDs,
+		ForSessionStart: forSessionStart,
+	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if handled && status == http.StatusBadRequest {

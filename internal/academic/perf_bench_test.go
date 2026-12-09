@@ -953,7 +953,7 @@ func TestScaleBaseline(t *testing.T) {
 			return len(people), people, pErr
 		}),
 		measure("ListSubjects(ADMIN, all)", func() (int, any, error) {
-			subjects, sErr := acadSvc.ListSubjects(ctx, admin, "", nil, false)
+			subjects, sErr := acadSvc.ListSubjects(ctx, admin, academic.ListSubjectsFilter{})
 			return len(subjects), subjects, sErr
 		}),
 	}

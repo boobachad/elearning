@@ -30,6 +30,89 @@ func (s *Server) ListSessions(ctx context.Context, request ListSessionsRequestOb
 		id := uuid.UUID(*request.Params.SpecialGroupId)
 		filter.SpecialGroupID = &id
 	}
+	if request.Params.SubBatchId != nil {
+		id := uuid.UUID(*request.Params.SubBatchId)
+		filter.SubBatchID = &id
+	}
+	if request.Params.SubjectId != nil {
+		id := uuid.UUID(*request.Params.SubjectId)
+		filter.SubjectID = &id
+	}
+	if request.Params.LifecycleState != nil {
+		filter.LifecycleState = string(*request.Params.LifecycleState)
+	}
+	if request.Params.Q != nil {
+		filter.Query = *request.Params.Q
+	}
+	if request.Params.From != nil {
+		t := *request.Params.From
+		filter.From = &t
+	}
+	if request.Params.To != nil {
+		t := *request.Params.To
+		filter.To = &t
+	}
+	limit := 100
+	if request.Params.Limit != nil {
+		if *request.Params.Limit < 1 || *request.Params.Limit > 200 {
+			return ListSessions400JSONResponse{Code: session.ErrCodeBadRequest, Message: "limit must be between 1 and 200"}, nil
+		}
+		limit = *request.Params.Limit
+	}
+	offset := 0
+	if request.Params.Offset != nil {
+		if *request.Params.Offset < 0 {
+			return ListSessions400JSONResponse{Code: session.ErrCodeBadRequest, Message: "offset must be >= 0"}, nil
+		}
+		offset = *request.Params.Offset
+	}
+	filter.Limit = limit
+	filter.Offset = offset
+
+	res, err := s.session.ListSessions(ctx, viewer, filter)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if handled && status == http.StatusBadRequest {
+			return ListSessions400JSONResponse(errResp), nil
+		}
+		return nil, err
+	}
+
+	out := make([]TeachingSessionSummary, 0, len(res.Items))
+	for _, item := range res.Items {
+		out = append(out, toAPISessionSummary(item))
+	}
+	return ListSessions200JSONResponse{Items: out, TotalCount: res.TotalCount}, nil
+}
+
+func (s *Server) GetSessionsCalendarSummary(ctx context.Context, request GetSessionsCalendarSummaryRequestObject) (GetSessionsCalendarSummaryResponseObject, error) {
+	viewer, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return GetSessionsCalendarSummary401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	filter := session.CalendarSummaryFilter{
+		From: request.Params.From,
+		To:   request.Params.To,
+	}
+	if request.Params.Tz != nil {
+		filter.TZ = *request.Params.Tz
+	}
+	if request.Params.GroupType != nil {
+		filter.GroupType = string(*request.Params.GroupType)
+	}
+	if request.Params.AcademicGroupId != nil {
+		id := uuid.UUID(*request.Params.AcademicGroupId)
+		filter.AcademicGroupID = &id
+	}
+	if request.Params.SpecialGroupId != nil {
+		id := uuid.UUID(*request.Params.SpecialGroupId)
+		filter.SpecialGroupID = &id
+	}
+	if request.Params.SubBatchId != nil {
+		id := uuid.UUID(*request.Params.SubBatchId)
+		filter.SubBatchID = &id
+	}
 	if request.Params.SubjectId != nil {
 		id := uuid.UUID(*request.Params.SubjectId)
 		filter.SubjectID = &id
@@ -41,20 +124,24 @@ func (s *Server) ListSessions(ctx context.Context, request ListSessionsRequestOb
 		filter.Query = *request.Params.Q
 	}
 
-	items, err := s.session.ListSessions(ctx, viewer, filter)
+	res, err := s.session.GetCalendarSummary(ctx, viewer, filter)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if handled && status == http.StatusBadRequest {
-			return ListSessions400JSONResponse(errResp), nil
+			return GetSessionsCalendarSummary400JSONResponse(errResp), nil
 		}
 		return nil, err
 	}
 
-	out := make([]TeachingSessionSummary, 0, len(items))
-	for _, item := range items {
-		out = append(out, toAPISessionSummary(item))
+	days := make([]SessionCalendarDaySummary, 0, len(res.Days))
+	for _, d := range res.Days {
+		days = append(days, SessionCalendarDaySummary{
+			Date:       openapi_types.Date{Time: d.Date},
+			TotalCount: d.TotalCount,
+			LiveCount:  d.LiveCount,
+		})
 	}
-	return ListSessions200JSONResponse{Items: out}, nil
+	return GetSessionsCalendarSummary200JSONResponse{Days: days}, nil
 }
 
 func (s *Server) CreateSession(ctx context.Context, request CreateSessionRequestObject) (CreateSessionResponseObject, error) {

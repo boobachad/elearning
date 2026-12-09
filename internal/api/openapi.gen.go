@@ -1162,6 +1162,18 @@ type SessionActivityItem struct {
 	RevokedAt     *time.Time         `json:"revoked_at"`
 }
 
+// SessionCalendarDaySummary defines model for SessionCalendarDaySummary.
+type SessionCalendarDaySummary struct {
+	Date       openapi_types.Date `json:"date"`
+	LiveCount  int                `json:"live_count"`
+	TotalCount int                `json:"total_count"`
+}
+
+// SessionCalendarSummaryResponse defines model for SessionCalendarSummaryResponse.
+type SessionCalendarSummaryResponse struct {
+	Days []SessionCalendarDaySummary `json:"days"`
+}
+
 // SessionGroupSummary defines model for SessionGroupSummary.
 type SessionGroupSummary struct {
 	AnchorId  string             `json:"anchor_id"`
@@ -1314,7 +1326,8 @@ type TeachingSessionDetail struct {
 
 // TeachingSessionListResponse defines model for TeachingSessionListResponse.
 type TeachingSessionListResponse struct {
-	Items []TeachingSessionSummary `json:"items"`
+	Items      []TeachingSessionSummary `json:"items"`
+	TotalCount int                      `json:"total_count"`
 }
 
 // TeachingSessionSummary defines model for TeachingSessionSummary.
@@ -1476,6 +1489,25 @@ type ListSessionsParams struct {
 	SubjectId       *openapi_types.UUID     `form:"subject_id,omitempty" json:"subject_id,omitempty"`
 	LifecycleState  *SessionLifecycleFilter `form:"lifecycle_state,omitempty" json:"lifecycle_state,omitempty"`
 	Q               *string                 `form:"q,omitempty" json:"q,omitempty"`
+	SubBatchId      *openapi_types.UUID     `form:"sub_batch_id,omitempty" json:"sub_batch_id,omitempty"`
+	From            *time.Time              `form:"from,omitempty" json:"from,omitempty"`
+	To              *time.Time              `form:"to,omitempty" json:"to,omitempty"`
+	Limit           *int                    `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset          *int                    `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetSessionsCalendarSummaryParams defines parameters for GetSessionsCalendarSummary.
+type GetSessionsCalendarSummaryParams struct {
+	From            time.Time               `form:"from" json:"from"`
+	To              time.Time               `form:"to" json:"to"`
+	Tz              *string                 `form:"tz,omitempty" json:"tz,omitempty"`
+	GroupType       *SessionGroupType       `form:"group_type,omitempty" json:"group_type,omitempty"`
+	AcademicGroupId *openapi_types.UUID     `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
+	SpecialGroupId  *openapi_types.UUID     `form:"special_group_id,omitempty" json:"special_group_id,omitempty"`
+	SubBatchId      *openapi_types.UUID     `form:"sub_batch_id,omitempty" json:"sub_batch_id,omitempty"`
+	SubjectId       *openapi_types.UUID     `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+	LifecycleState  *SessionLifecycleFilter `form:"lifecycle_state,omitempty" json:"lifecycle_state,omitempty"`
+	Q               *string                 `form:"q,omitempty" json:"q,omitempty"`
 }
 
 // ListSpecialGroupsParams defines parameters for ListSpecialGroups.
@@ -1489,6 +1521,7 @@ type ListSubjectsParams struct {
 	Q               *string             `form:"q,omitempty" json:"q,omitempty"`
 	AcademicGroupId *openapi_types.UUID `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
 	IncludeGroupIds *bool               `form:"include_group_ids,omitempty" json:"include_group_ids,omitempty"`
+	ForSessionStart *bool               `form:"for_session_start,omitempty" json:"for_session_start,omitempty"`
 }
 
 // CreateAcademicGroupJSONRequestBody defines body for CreateAcademicGroup for application/json ContentType.
@@ -1781,6 +1814,9 @@ type ServerInterface interface {
 	// CreateSession Start a combined teaching session after validating all 6 pre-start gates
 	// (POST /api/v1/sessions)
 	CreateSession(w http.ResponseWriter, r *http.Request)
+	// GetSessionsCalendarSummary Summarize visible teaching session counts per day in the requested timezone
+	// (GET /api/v1/sessions/calendar-summary)
+	GetSessionsCalendarSummary(w http.ResponseWriter, r *http.Request, params GetSessionsCalendarSummaryParams)
 	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
 	// (DELETE /api/v1/sessions/{slug})
 	DeleteSession(w http.ResponseWriter, r *http.Request, slug string)
@@ -2182,6 +2218,12 @@ func (_ Unimplemented) ListSessions(w http.ResponseWriter, r *http.Request, para
 // CreateSession Start a combined teaching session after validating all 6 pre-start gates
 // (POST /api/v1/sessions)
 func (_ Unimplemented) CreateSession(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSessionsCalendarSummary Summarize visible teaching session counts per day in the requested timezone
+// (GET /api/v1/sessions/calendar-summary)
+func (_ Unimplemented) GetSessionsCalendarSummary(w http.ResponseWriter, r *http.Request, params GetSessionsCalendarSummaryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3627,6 +3669,71 @@ func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ------------- Optional query parameter "sub_batch_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sub_batch_id", r.URL.Query(), &params.SubBatchId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sub_batch_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sub_batch_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSessions(w, r, params)
 	}))
@@ -3643,6 +3750,156 @@ func (siw *ServerInterfaceWrapper) CreateSession(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSessionsCalendarSummary operation middleware
+func (siw *ServerInterfaceWrapper) GetSessionsCalendarSummary(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSessionsCalendarSummaryParams
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tz" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tz", r.URL.Query(), &params.Tz, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tz"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tz", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "group_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "group_type", r.URL.Query(), &params.GroupType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "group_type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group_type", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "academic_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "academic_group_id", r.URL.Query(), &params.AcademicGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "academic_group_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "academic_group_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "special_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "special_group_id", r.URL.Query(), &params.SpecialGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "special_group_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "special_group_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sub_batch_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sub_batch_id", r.URL.Query(), &params.SubBatchId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sub_batch_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sub_batch_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "lifecycle_state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lifecycle_state", r.URL.Query(), &params.LifecycleState, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lifecycle_state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lifecycle_state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSessionsCalendarSummary(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4317,6 +4574,19 @@ func (siw *ServerInterfaceWrapper) ListSubjects(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ------------- Optional query parameter "for_session_start" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "for_session_start", r.URL.Query(), &params.ForSessionStart, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "for_session_start"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "for_session_start", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSubjects(w, r, params)
 	}))
@@ -4737,6 +5007,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/sessions", wrapper.CreateSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/sessions/calendar-summary", wrapper.GetSessionsCalendarSummary)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/sessions/{slug}", wrapper.DeleteSession)
@@ -8550,6 +8823,56 @@ func (response CreateSession409JSONResponse) VisitCreateSessionResponse(w http.R
 	return err
 }
 
+type GetSessionsCalendarSummaryRequestObject struct {
+	Params GetSessionsCalendarSummaryParams
+}
+
+type GetSessionsCalendarSummaryResponseObject interface {
+	VisitGetSessionsCalendarSummaryResponse(w http.ResponseWriter) error
+}
+
+type GetSessionsCalendarSummary200JSONResponse SessionCalendarSummaryResponse
+
+func (response GetSessionsCalendarSummary200JSONResponse) VisitGetSessionsCalendarSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionsCalendarSummary400JSONResponse ErrorResponse
+
+func (response GetSessionsCalendarSummary400JSONResponse) VisitGetSessionsCalendarSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionsCalendarSummary401JSONResponse ErrorResponse
+
+func (response GetSessionsCalendarSummary401JSONResponse) VisitGetSessionsCalendarSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteSessionRequestObject struct {
 	Slug string `json:"slug"`
 }
@@ -10733,6 +11056,9 @@ type StrictServerInterface interface {
 	// CreateSession Start a combined teaching session after validating all 6 pre-start gates
 	// (POST /api/v1/sessions)
 	CreateSession(ctx context.Context, request CreateSessionRequestObject) (CreateSessionResponseObject, error)
+	// GetSessionsCalendarSummary Summarize visible teaching session counts per day in the requested timezone
+	// (GET /api/v1/sessions/calendar-summary)
+	GetSessionsCalendarSummary(ctx context.Context, request GetSessionsCalendarSummaryRequestObject) (GetSessionsCalendarSummaryResponseObject, error)
 	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
 	// (DELETE /api/v1/sessions/{slug})
 	DeleteSession(ctx context.Context, request DeleteSessionRequestObject) (DeleteSessionResponseObject, error)
@@ -12358,6 +12684,32 @@ func (sh *strictHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateSessionResponseObject); ok {
 		if err := validResponse.VisitCreateSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSessionsCalendarSummary operation middleware
+func (sh *strictHandler) GetSessionsCalendarSummary(w http.ResponseWriter, r *http.Request, params GetSessionsCalendarSummaryParams) {
+	var request GetSessionsCalendarSummaryRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSessionsCalendarSummary(ctx, request.(GetSessionsCalendarSummaryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSessionsCalendarSummary")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSessionsCalendarSummaryResponseObject); ok {
+		if err := validResponse.VisitGetSessionsCalendarSummaryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

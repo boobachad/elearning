@@ -102,7 +102,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -128,7 +128,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -150,7 +150,7 @@ SELECT
     ended_at,
     CASE
         WHEN ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     created_at,
@@ -190,7 +190,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -217,17 +217,24 @@ WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_ty
             AND sg.special_group_id = sqlc.narg(special_group_id)::uuid
       )
   )
+  AND (sqlc.narg(sub_batch_id)::uuid IS NULL OR ts.sub_batch_id = sqlc.narg(sub_batch_id)::uuid)
   AND (sqlc.narg(subject_id)::uuid IS NULL OR ts.subject_id = sqlc.narg(subject_id)::uuid)
+  AND (sqlc.narg(from_ts)::timestamptz IS NULL OR ts.started_at >= sqlc.narg(from_ts)::timestamptz)
+  AND (sqlc.narg(to_ts)::timestamptz IS NULL OR ts.started_at < sqlc.narg(to_ts)::timestamptz)
   AND (
       sqlc.narg(lifecycle_state)::text IS NULL
       OR sqlc.narg(lifecycle_state)::text = 'ALL'
+      OR (sqlc.narg(lifecycle_state)::text = 'LIVE' AND ts.ended_at IS NULL)
       OR (
-          CASE
-              WHEN ts.ended_at IS NULL THEN 'LIVE'
-              WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
-              ELSE 'LOCKED'
-          END
-      ) = sqlc.narg(lifecycle_state)::text
+          sqlc.narg(lifecycle_state)::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          sqlc.narg(lifecycle_state)::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
   )
   AND (
       sqlc.narg(search_like)::text IS NULL
@@ -298,6 +305,17 @@ WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_ty
                       WHERE sg.session_id = ts.id
                         AND agm.student_id = sqlc.arg(viewer_id)::uuid
                         AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
                   )
               )
               OR (
@@ -314,7 +332,291 @@ WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_ty
           )
       )
   )
-ORDER BY ts.started_at DESC, ts.created_at DESC;
+ORDER BY ts.started_at DESC, ts.created_at DESC, ts.id DESC
+LIMIT sqlc.arg(page_limit)::int OFFSET sqlc.arg(page_offset)::int;
+
+-- name: CountTeachingSessions :one
+SELECT COUNT(*)::bigint AS total_count
+FROM teaching_sessions ts
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_type)::text)
+  AND (
+      sqlc.narg(academic_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.academic_group_id = sqlc.narg(academic_group_id)::uuid
+      )
+  )
+  AND (
+      sqlc.narg(special_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.special_group_id = sqlc.narg(special_group_id)::uuid
+      )
+  )
+  AND (sqlc.narg(sub_batch_id)::uuid IS NULL OR ts.sub_batch_id = sqlc.narg(sub_batch_id)::uuid)
+  AND (sqlc.narg(subject_id)::uuid IS NULL OR ts.subject_id = sqlc.narg(subject_id)::uuid)
+  AND (sqlc.narg(from_ts)::timestamptz IS NULL OR ts.started_at >= sqlc.narg(from_ts)::timestamptz)
+  AND (sqlc.narg(to_ts)::timestamptz IS NULL OR ts.started_at < sqlc.narg(to_ts)::timestamptz)
+  AND (
+      sqlc.narg(lifecycle_state)::text IS NULL
+      OR sqlc.narg(lifecycle_state)::text = 'ALL'
+      OR (sqlc.narg(lifecycle_state)::text = 'LIVE' AND ts.ended_at IS NULL)
+      OR (
+          sqlc.narg(lifecycle_state)::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          sqlc.narg(lifecycle_state)::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
+  )
+  AND (
+      sqlc.narg(search_like)::text IS NULL
+      OR ts.title ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+  )
+  AND (
+      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          sqlc.arg(viewer_role)::text = 'FACULTY'
+          AND (
+              ts.instructor_id = sqlc.arg(viewer_id)::uuid
+              OR ts.group_type = 'ACADEMIC'
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_instructor_allocations agia
+                        ON agia.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND agia.revoked_at IS NULL
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'STUDENT'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_memberships agm
+                        ON agm.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_memberships sgm
+                        ON sgm.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                  )
+              )
+          )
+      )
+  );
+
+-- name: GetSessionsCalendarSummary :many
+SELECT
+    (ts.started_at AT TIME ZONE sqlc.arg(tz)::text)::date AS day_date,
+    COUNT(*)::int AS total_count,
+    COUNT(*) FILTER (WHERE ts.ended_at IS NULL)::int AS live_count
+FROM teaching_sessions ts
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE ts.started_at >= sqlc.arg(from_ts)::timestamptz
+  AND ts.started_at < sqlc.arg(to_ts)::timestamptz
+  AND (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_type)::text)
+  AND (
+      sqlc.narg(academic_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.academic_group_id = sqlc.narg(academic_group_id)::uuid
+      )
+  )
+  AND (
+      sqlc.narg(special_group_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.special_group_id = sqlc.narg(special_group_id)::uuid
+      )
+  )
+  AND (sqlc.narg(sub_batch_id)::uuid IS NULL OR ts.sub_batch_id = sqlc.narg(sub_batch_id)::uuid)
+  AND (sqlc.narg(subject_id)::uuid IS NULL OR ts.subject_id = sqlc.narg(subject_id)::uuid)
+  AND (
+      sqlc.narg(lifecycle_state)::text IS NULL
+      OR sqlc.narg(lifecycle_state)::text = 'ALL'
+      OR (sqlc.narg(lifecycle_state)::text = 'LIVE' AND ts.ended_at IS NULL)
+      OR (
+          sqlc.narg(lifecycle_state)::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          sqlc.narg(lifecycle_state)::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
+  )
+  AND (
+      sqlc.narg(search_like)::text IS NULL
+      OR ts.title ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+  )
+  AND (
+      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          sqlc.arg(viewer_role)::text = 'FACULTY'
+          AND (
+              ts.instructor_id = sqlc.arg(viewer_id)::uuid
+              OR ts.group_type = 'ACADEMIC'
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_instructor_allocations agia
+                        ON agia.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND agia.revoked_at IS NULL
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          sqlc.arg(viewer_role)::text = 'STUDENT'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_memberships agm
+                        ON agm.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_memberships sgm
+                        ON sgm.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                  )
+              )
+          )
+      )
+  )
+GROUP BY 1
+ORDER BY 1 ASC;
 
 -- name: UpdateTeachingSessionTitle :exec
 UPDATE teaching_sessions

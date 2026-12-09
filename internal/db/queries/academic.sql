@@ -864,11 +864,35 @@ SELECT
         WHERE sagc.subject_id = s.id
     ) AS mapped_group_count,
     CASE
-        WHEN sqlc.arg(include_group_ids)::boolean THEN COALESCE(
+        WHEN sqlc.arg(include_group_ids)::boolean
+         AND NOT (sqlc.arg(for_session_start)::boolean AND sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR')
+        THEN COALESCE(
             ARRAY(
                 SELECT sag.academic_group_id
                 FROM subject_academic_groups sag
                 WHERE sag.subject_id = s.id
+                  AND (
+                      sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+                      OR (
+                          sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+                          AND EXISTS (
+                              SELECT 1
+                              FROM academic_group_instructor_allocations agia
+                              WHERE agia.academic_group_id = sag.academic_group_id
+                                AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                                AND agia.revoked_at IS NULL
+                          )
+                      )
+                      OR (
+                          sqlc.arg(viewer_role)::text = 'STUDENT'
+                          AND EXISTS (
+                              SELECT 1
+                              FROM academic_group_memberships agm
+                              WHERE agm.academic_group_id = sag.academic_group_id
+                                AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                          )
+                      )
+                  )
                 ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
             ),
             ARRAY[]::uuid[]
@@ -888,29 +912,136 @@ WHERE (
           FROM subject_academic_groups sag
           WHERE sag.subject_id = s.id
             AND sag.academic_group_id = sqlc.narg(academic_group_id)::uuid
+            AND (
+                sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+                OR (
+                    sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM academic_group_instructor_allocations agia
+                        WHERE agia.academic_group_id = sag.academic_group_id
+                          AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                          AND agia.revoked_at IS NULL
+                    )
+                )
+                OR (
+                    sqlc.arg(viewer_role)::text = 'STUDENT'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM academic_group_memberships agm
+                        WHERE agm.academic_group_id = sag.academic_group_id
+                          AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                    )
+                )
+            )
       )
   )
   AND (
       sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
           sqlc.arg(viewer_role)::text = 'GUEST_INSTRUCTOR'
-          AND EXISTS (
-              SELECT 1
-              FROM subject_academic_groups sag
-              JOIN academic_group_instructor_allocations agia ON agia.academic_group_id = sag.academic_group_id
-              WHERE sag.subject_id = s.id
-                AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
-                AND agia.revoked_at IS NULL
+          AND (
+              (
+                  sqlc.arg(for_session_start)::boolean = true
+                  AND EXISTS (
+                      SELECT 1
+                      FROM special_group_instructor_allocations sgia
+                      WHERE sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM subject_academic_groups sag
+                  JOIN academic_group_instructor_allocations agia ON agia.academic_group_id = sag.academic_group_id
+                  WHERE sag.subject_id = s.id
+                    AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                    AND agia.revoked_at IS NULL
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM teaching_sessions ts
+                  WHERE ts.subject_id = s.id
+                    AND (
+                        (
+                            ts.group_type = 'ACADEMIC'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN academic_group_instructor_allocations agia
+                                  ON agia.academic_group_id = sg.academic_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND agia.instructor_id = sqlc.arg(viewer_id)::uuid
+                                  AND agia.revoked_at IS NULL
+                            )
+                        )
+                        OR (
+                            ts.group_type = 'SPECIAL'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN special_group_instructor_allocations sgia
+                                  ON sgia.special_group_id = sg.special_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND sgia.instructor_id = sqlc.arg(viewer_id)::uuid
+                                  AND sgia.revoked_at IS NULL
+                            )
+                        )
+                    )
+              )
           )
       )
       OR (
           sqlc.arg(viewer_role)::text = 'STUDENT'
-          AND EXISTS (
-              SELECT 1
-              FROM subject_academic_groups sag
-              JOIN academic_group_memberships agm ON agm.academic_group_id = sag.academic_group_id
-              WHERE sag.subject_id = s.id
-                AND agm.student_id = sqlc.arg(viewer_id)::uuid
+          AND (
+              EXISTS (
+                  SELECT 1
+                  FROM subject_academic_groups sag
+                  JOIN academic_group_memberships agm ON agm.academic_group_id = sag.academic_group_id
+                  WHERE sag.subject_id = s.id
+                    AND agm.student_id = sqlc.arg(viewer_id)::uuid
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM teaching_sessions ts
+                  WHERE ts.subject_id = s.id
+                    AND (
+                        (
+                            ts.group_type = 'ACADEMIC'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN academic_group_memberships agm
+                                  ON agm.academic_group_id = sg.academic_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND agm.student_id = sqlc.arg(viewer_id)::uuid
+                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                                  AND (
+                                      ts.sub_batch_id IS NULL
+                                      OR EXISTS (
+                                          SELECT 1
+                                          FROM academic_sub_batch_memberships sbm
+                                          WHERE sbm.parent_membership_id = agm.id
+                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND ts.created_at >= sbm.started_at
+                                            AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                                      )
+                                  )
+                            )
+                        )
+                        OR (
+                            ts.group_type = 'SPECIAL'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN special_group_memberships sgm
+                                  ON sgm.special_group_id = sg.special_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                            )
+                        )
+                    )
+              )
           )
       )
   )

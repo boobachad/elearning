@@ -823,7 +823,7 @@ func (d *seedDeps) ensureSubjects(ctx context.Context, admin auth.SessionPrincip
 		subj, err := d.academicSvc.CreateSubject(ctx, spec.code, spec.name)
 		if err != nil {
 			if apiErr, ok := academic.AsError(err); ok && apiErr.Code == academic.ErrCodeSubjectAlreadyExists {
-				existing, listErr := d.academicSvc.ListSubjects(ctx, admin, spec.code, nil, false)
+				existing, listErr := d.academicSvc.ListSubjects(ctx, admin, academic.ListSubjectsFilter{Query: spec.code})
 				if listErr != nil {
 					return nil, fmt.Errorf("list subject %s: %w", spec.code, listErr)
 				}
@@ -1151,12 +1151,12 @@ func (d *seedDeps) ensureSessions(
 		},
 	}
 
-	existingSessions, err := d.sessionSvc.ListSessions(ctx, admin, session.ListSessionsFilter{})
+	existingSessions, err := d.sessionSvc.ListSessions(ctx, admin, session.ListSessionsFilter{Limit: 200})
 	if err != nil {
 		return fmt.Errorf("list existing sessions: %w", err)
 	}
-	existingByTitle := make(map[string]session.SessionSummary, len(existingSessions))
-	for _, s := range existingSessions {
+	existingByTitle := make(map[string]session.SessionSummary, len(existingSessions.Items))
+	for _, s := range existingSessions.Items {
 		existingByTitle[strings.ToLower(strings.TrimSpace(s.Title))] = s
 	}
 

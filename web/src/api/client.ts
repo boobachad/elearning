@@ -96,6 +96,10 @@ export type TeachingSessionSummary =
   components["schemas"]["TeachingSessionSummary"];
 export type TeachingSessionListResponse =
   components["schemas"]["TeachingSessionListResponse"];
+export type SessionCalendarDaySummary =
+  components["schemas"]["SessionCalendarDaySummary"];
+export type SessionCalendarSummaryResponse =
+  components["schemas"]["SessionCalendarSummaryResponse"];
 export type SessionTextBlock = components["schemas"]["SessionTextBlock"];
 export type SessionTextBlockListResponse =
   components["schemas"]["SessionTextBlockListResponse"];

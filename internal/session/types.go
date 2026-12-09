@@ -167,9 +167,46 @@ type ListSessionsFilter struct {
 	GroupType       string
 	AcademicGroupID *uuid.UUID
 	SpecialGroupID  *uuid.UUID
+	SubBatchID      *uuid.UUID
 	SubjectID       *uuid.UUID
 	LifecycleState  string
 	Query           string
+	From            *time.Time
+	To              *time.Time
+	Limit           int
+	Offset          int
+}
+
+// ListSessionsResult holds paginated TeachingSession metadata summaries and total matching count.
+type ListSessionsResult struct {
+	Items      []SessionSummary
+	TotalCount int
+}
+
+// CalendarSummaryFilter holds parameters for summarizing sessions by calendar date in a timezone.
+type CalendarSummaryFilter struct {
+	From            time.Time
+	To              time.Time
+	TZ              string
+	GroupType       string
+	AcademicGroupID *uuid.UUID
+	SpecialGroupID  *uuid.UUID
+	SubBatchID      *uuid.UUID
+	SubjectID       *uuid.UUID
+	LifecycleState  string
+	Query           string
+}
+
+// CalendarDaySummary represents per-day TeachingSession counts in the requested timezone.
+type CalendarDaySummary struct {
+	Date       time.Time
+	TotalCount int
+	LiveCount  int
+}
+
+// CalendarSummaryResult holds aggregated per-day session counts.
+type CalendarSummaryResult struct {
+	Days []CalendarDaySummary
 }
 
 // UpdateSessionInput holds editable fields on a non-locked TeachingSession.

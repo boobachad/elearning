@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"github.com/boobachad/elearning/internal/academic"
@@ -170,57 +171,138 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 	return s.GetSessionByID(ctx, actor, sessionID)
 }
 
-// ListSessions returns metadata summaries of TeachingSessions visible to viewer.
-// Peer instructors see metadata summaries only (never TextBlocks or MaterialSections).
-func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal, filter ListSessionsFilter) ([]SessionSummary, error) {
-	var groupTypeArg *string
-	if gt := strings.ToUpper(strings.TrimSpace(filter.GroupType)); gt != "" {
+type normalizedSessionFilters struct {
+	groupType      *string
+	academicGroup  pgtype.UUID
+	specialGroup   pgtype.UUID
+	subBatch       pgtype.UUID
+	subject        pgtype.UUID
+	lifecycleState *string
+	searchLike     *string
+}
+
+func normalizeSessionFilters(
+	groupType string,
+	academicGroupID, specialGroupID, subBatchID, subjectID *uuid.UUID,
+	lifecycleState, query string,
+) (normalizedSessionFilters, error) {
+	var out normalizedSessionFilters
+	if gt := strings.ToUpper(strings.TrimSpace(groupType)); gt != "" {
 		if gt != GroupTypeAcademic && gt != GroupTypeSpecial {
-			return nil, badRequestError(ErrCodeBadRequest, "Invalid group_type filter")
+			return out, badRequestError(ErrCodeBadRequest, "Invalid group_type filter")
 		}
-		groupTypeArg = &gt
+		out.groupType = &gt
 	}
-
-	var lifecycleArg *string
-	if lc := strings.ToUpper(strings.TrimSpace(filter.LifecycleState)); lc != "" && lc != LifecycleAll {
+	if lc := strings.ToUpper(strings.TrimSpace(lifecycleState)); lc != "" && lc != LifecycleAll {
 		if lc != LifecycleLive && lc != LifecycleEnded && lc != LifecycleLocked {
-			return nil, badRequestError(ErrCodeBadRequest, "Invalid lifecycle_state filter")
+			return out, badRequestError(ErrCodeBadRequest, "Invalid lifecycle_state filter")
 		}
-		lifecycleArg = &lc
+		out.lifecycleState = &lc
 	}
-
-	var searchArg *string
-	if q := strings.TrimSpace(filter.Query); q != "" {
+	if q := strings.TrimSpace(query); q != "" {
 		pattern := escapeLikePattern(q)
-		searchArg = &pattern
+		out.searchLike = &pattern
+	}
+	if academicGroupID != nil && *academicGroupID != uuid.Nil {
+		out.academicGroup = pgUUID(*academicGroupID)
+	}
+	if specialGroupID != nil && *specialGroupID != uuid.Nil {
+		out.specialGroup = pgUUID(*specialGroupID)
+	}
+	if subBatchID != nil && *subBatchID != uuid.Nil {
+		out.subBatch = pgUUID(*subBatchID)
+	}
+	if subjectID != nil && *subjectID != uuid.Nil {
+		out.subject = pgUUID(*subjectID)
+	}
+	return out, nil
+}
+
+// ListSessions returns bounded metadata summaries of TeachingSessions visible to viewer.
+// Peer instructors see metadata summaries only (never TextBlocks or MaterialSections).
+func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal, filter ListSessionsFilter) (ListSessionsResult, error) {
+	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
+		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "from must not be after to")
+	}
+	if filter.Limit < 0 || filter.Limit > 200 {
+		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "limit must be between 1 and 200")
+	}
+	if filter.Offset < 0 {
+		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "offset must be >= 0")
+	}
+	limit := filter.Limit
+	if limit == 0 {
+		limit = 100
 	}
 
-	var agPG, sgPG, subPG pgtype.UUID
-	if filter.AcademicGroupID != nil && *filter.AcademicGroupID != uuid.Nil {
-		agPG = pgUUID(*filter.AcademicGroupID)
+	norm, err := normalizeSessionFilters(
+		filter.GroupType,
+		filter.AcademicGroupID,
+		filter.SpecialGroupID,
+		filter.SubBatchID,
+		filter.SubjectID,
+		filter.LifecycleState,
+		filter.Query,
+	)
+	if err != nil {
+		return ListSessionsResult{}, err
 	}
-	if filter.SpecialGroupID != nil && *filter.SpecialGroupID != uuid.Nil {
-		sgPG = pgUUID(*filter.SpecialGroupID)
+
+	var fromPG, toPG pgtype.Timestamptz
+	if filter.From != nil {
+		fromPG = pgtype.Timestamptz{Time: filter.From.UTC(), Valid: true}
 	}
-	if filter.SubjectID != nil && *filter.SubjectID != uuid.Nil {
-		subPG = pgUUID(*filter.SubjectID)
+	if filter.To != nil {
+		toPG = pgtype.Timestamptz{Time: filter.To.UTC(), Valid: true}
 	}
 
 	rows, err := s.queries.ListTeachingSessions(ctx, db.ListTeachingSessionsParams{
-		GroupType:       groupTypeArg,
-		AcademicGroupID: agPG,
-		SpecialGroupID:  sgPG,
-		SubjectID:       subPG,
-		LifecycleState:  lifecycleArg,
-		SearchLike:      searchArg,
+		GroupType:       norm.groupType,
+		AcademicGroupID: norm.academicGroup,
+		SpecialGroupID:  norm.specialGroup,
+		SubBatchID:      norm.subBatch,
+		SubjectID:       norm.subject,
+		FromTs:          fromPG,
+		ToTs:            toPG,
+		LifecycleState:  norm.lifecycleState,
+		SearchLike:      norm.searchLike,
 		ViewerRole:      string(viewer.ActiveRole),
 		ViewerID:        pgUUID(viewer.PersonID),
+		PageOffset:      int32(filter.Offset),
+		PageLimit:       int32(limit),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list teaching sessions: %w", err)
+		return ListSessionsResult{}, fmt.Errorf("list teaching sessions: %w", err)
 	}
+
+	totalCount := 0
+	if filter.Offset == 0 && len(rows) < limit {
+		totalCount = len(rows)
+	} else {
+		cnt, cntErr := s.queries.CountTeachingSessions(ctx, db.CountTeachingSessionsParams{
+			GroupType:       norm.groupType,
+			AcademicGroupID: norm.academicGroup,
+			SpecialGroupID:  norm.specialGroup,
+			SubBatchID:      norm.subBatch,
+			SubjectID:       norm.subject,
+			FromTs:          fromPG,
+			ToTs:            toPG,
+			LifecycleState:  norm.lifecycleState,
+			SearchLike:      norm.searchLike,
+			ViewerRole:      string(viewer.ActiveRole),
+			ViewerID:        pgUUID(viewer.PersonID),
+		})
+		if cntErr != nil {
+			return ListSessionsResult{}, fmt.Errorf("count teaching sessions: %w", cntErr)
+		}
+		totalCount = int(cnt)
+	}
+
 	if len(rows) == 0 {
-		return []SessionSummary{}, nil
+		return ListSessionsResult{
+			Items:      []SessionSummary{},
+			TotalCount: totalCount,
+		}, nil
 	}
 
 	sessionPGIDs := make([]pgtype.UUID, 0, len(rows))
@@ -229,7 +311,7 @@ func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal
 	}
 	groupsBySession, err := s.loadGroupsBySessionIDs(ctx, s.queries, sessionPGIDs)
 	if err != nil {
-		return nil, err
+		return ListSessionsResult{}, err
 	}
 
 	items := make([]SessionSummary, 0, len(rows))
@@ -242,7 +324,7 @@ func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal
 			r.CreatedAt, r.UpdatedAt,
 		)
 		if mapErr != nil {
-			return nil, mapErr
+			return ListSessionsResult{}, mapErr
 		}
 		sum.Groups = groupsBySession[sum.ID]
 		if sum.Groups == nil {
@@ -250,7 +332,75 @@ func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal
 		}
 		items = append(items, sum)
 	}
-	return items, nil
+	return ListSessionsResult{
+		Items:      items,
+		TotalCount: totalCount,
+	}, nil
+}
+
+// GetCalendarSummary returns per-day TeachingSession counts grouped in the validated IANA timezone.
+func (s *Service) GetCalendarSummary(ctx context.Context, viewer auth.SessionPrincipal, filter CalendarSummaryFilter) (CalendarSummaryResult, error) {
+	if filter.From.IsZero() || filter.To.IsZero() {
+		return CalendarSummaryResult{}, badRequestError(ErrCodeBadRequest, "from and to are required")
+	}
+	if filter.From.After(filter.To) {
+		return CalendarSummaryResult{}, badRequestError(ErrCodeBadRequest, "from must not be after to")
+	}
+	if filter.To.Sub(filter.From) > 62*24*time.Hour {
+		return CalendarSummaryResult{}, badRequestError(ErrCodeBadRequest, "calendar-summary span must not exceed 62 days")
+	}
+
+	tz := strings.TrimSpace(filter.TZ)
+	if tz == "" {
+		tz = "UTC"
+	}
+	if strings.EqualFold(tz, "Local") {
+		return CalendarSummaryResult{}, badRequestError(ErrCodeBadRequest, "tz \"Local\" is not permitted")
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return CalendarSummaryResult{}, badRequestError(ErrCodeBadRequest, "Invalid tz parameter")
+	}
+
+	norm, err := normalizeSessionFilters(
+		filter.GroupType,
+		filter.AcademicGroupID,
+		filter.SpecialGroupID,
+		filter.SubBatchID,
+		filter.SubjectID,
+		filter.LifecycleState,
+		filter.Query,
+	)
+	if err != nil {
+		return CalendarSummaryResult{}, err
+	}
+
+	rows, err := s.queries.GetSessionsCalendarSummary(ctx, db.GetSessionsCalendarSummaryParams{
+		Tz:              tz,
+		FromTs:          pgtype.Timestamptz{Time: filter.From.UTC(), Valid: true},
+		ToTs:            pgtype.Timestamptz{Time: filter.To.UTC(), Valid: true},
+		GroupType:       norm.groupType,
+		AcademicGroupID: norm.academicGroup,
+		SpecialGroupID:  norm.specialGroup,
+		SubBatchID:      norm.subBatch,
+		SubjectID:       norm.subject,
+		LifecycleState:  norm.lifecycleState,
+		SearchLike:      norm.searchLike,
+		ViewerRole:      string(viewer.ActiveRole),
+		ViewerID:        pgUUID(viewer.PersonID),
+	})
+	if err != nil {
+		return CalendarSummaryResult{}, fmt.Errorf("get sessions calendar summary: %w", err)
+	}
+
+	days := make([]CalendarDaySummary, 0, len(rows))
+	for _, r := range rows {
+		days = append(days, CalendarDaySummary{
+			Date:       r.DayDate.Time,
+			TotalCount: int(r.TotalCount),
+			LiveCount:  int(r.LiveCount),
+		})
+	}
+	return CalendarSummaryResult{Days: days}, nil
 }
 
 // GetSessionBySlug resolves a TeachingSession by trailing 8-char anchor_id (or UUID fallback)

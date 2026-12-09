@@ -1022,11 +1022,11 @@ func TestPaginationResolveTierCountsAndSubjectsLightweight(t *testing.T) {
 	if _, err := svc.MapSubjectToGroups(ctx, subj.ID, []uuid.UUID{g1.ID, g2.ID}); err != nil {
 		t.Fatalf("MapSubjectToGroups: %v", err)
 	}
-	light, err := svc.ListSubjects(ctx, viewer, "", nil, false)
+	light, err := svc.ListSubjects(ctx, viewer, academic.ListSubjectsFilter{})
 	if err != nil || len(light) != 1 || light[0].MappedGroupCount != 2 || light[0].AcademicGroupIDs != nil {
 		t.Fatalf("expected mapped_group_count=2 and nil academic_group_ids, got %+v err=%v", light, err)
 	}
-	full, err := svc.ListSubjects(ctx, viewer, "", nil, true)
+	full, err := svc.ListSubjects(ctx, viewer, academic.ListSubjectsFilter{IncludeGroupIDs: true})
 	if err != nil || len(full) != 1 || full[0].MappedGroupCount != 2 || len(full[0].AcademicGroupIDs) != 2 {
 		t.Fatalf("expected mapped_group_count=2 and 2 academic_group_ids, got %+v err=%v", full, err)
 	}
@@ -1638,5 +1638,221 @@ func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T)
 	}
 	if gNegTZUpd.EffectiveFrom.Format("2006-01-02") != "2026-06-16" || gNegTZUpd.EffectiveTo == nil || gNegTZUpd.EffectiveTo.Format("2006-01-02") != "2026-06-25" {
 		t.Fatalf("expected exact YYYY-MM-DD preserved in Pacific/Niue update, got from=%s to=%v", gNegTZUpd.EffectiveFrom.Format("2006-01-02"), gNegTZUpd.EffectiveTo)
+	}
+}
+
+func TestListSubjectsCrossCohortVisibilityAndForSessionStart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
+	seedHierarchy(t, svc)
+
+	today := time.Now().UTC()
+	ag1, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college": strPtr("LIT"), "degree": strPtr("B.Tech"), "branch": strPtr("CSE"),
+			"batch": strPtr("2026-2030"), "semester": strPtr("S1"),
+		},
+		EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create ag1: %v", err)
+	}
+	ag2, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college": strPtr("LIT"), "degree": strPtr("B.Tech"), "branch": strPtr("ECE"),
+			"batch": strPtr("2026-2030"), "semester": strPtr("S1"),
+		},
+		EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create ag2: %v", err)
+	}
+
+	sg1, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name: "AI Research Group", EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sg1: %v", err)
+	}
+
+	faculty := seedPerson(t, pSvc, "Faculty Owner", "fac-subj@test.edu", auth.RoleFaculty, "EMP-S01")
+	guest := seedPerson(t, pSvc, "Guest Special", "guest-subj@test.edu", auth.RoleGuestInstructor, "EMP-S02")
+	student := seedPerson(t, pSvc, "Student Viewer", "stu-subj@test.edu", auth.RoleStudent, "ENR-S03")
+
+	subjA, err := svc.CreateSubject(ctx, "CS101", "Algorithms")
+	if err != nil {
+		t.Fatalf("create subjA: %v", err)
+	}
+	subjB, err := svc.CreateSubject(ctx, "EC201", "Digital Signals")
+	if err != nil {
+		t.Fatalf("create subjB: %v", err)
+	}
+	subjC, err := svc.CreateSubject(ctx, "MA301", "Linear Algebra")
+	if err != nil {
+		t.Fatalf("create subjC: %v", err)
+	}
+
+	// Map subjA -> [ag1, ag2], subjB -> [ag2], subjC -> [ag2] (student only in ag1 + sg1!).
+	if _, err := svc.MapSubjectToGroups(ctx, subjA.ID, []uuid.UUID{ag1.ID, ag2.ID}); err != nil {
+		t.Fatalf("map subjA: %v", err)
+	}
+	if _, err := svc.MapSubjectToGroups(ctx, subjB.ID, []uuid.UUID{ag2.ID}); err != nil {
+		t.Fatalf("map subjB: %v", err)
+	}
+	if _, err := svc.MapSubjectToGroups(ctx, subjC.ID, []uuid.UUID{ag2.ID}); err != nil {
+		t.Fatalf("map subjC: %v", err)
+	}
+
+	// Place student in ag1 at T-10d, with sub-batch A1 [T-5d, T-2d) and A2 [T-2d, NULL).
+	tMinus10 := today.AddDate(0, 0, -10)
+	tMinus5 := today.AddDate(0, 0, -5)
+	tMinus3 := today.AddDate(0, 0, -3)
+	tMinus2 := today.AddDate(0, 0, -2)
+	placement, err := svc.CreateInitialPlacement(ctx, student.ID, ag1.ID, tMinus10)
+	if err != nil {
+		t.Fatalf("place student in ag1: %v", err)
+	}
+	var sbA1, sbA2 uuid.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'subsba11', 'A1') RETURNING id`,
+		ag1.ID,
+	).Scan(&sbA1); err != nil {
+		t.Fatalf("insert sub-batch A1: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'subsba22', 'A2') RETURNING id`,
+		ag1.ID,
+	).Scan(&sbA2); err != nil {
+		t.Fatalf("insert sub-batch A2: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO academic_sub_batch_memberships (academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at)
+		 VALUES ($1, $2, $3, $4, $5, $6), ($1, $7, $3, $4, $6, NULL)`,
+		ag1.ID, sbA1, placement.ID, student.ID, tMinus5, tMinus2, sbA2,
+	); err != nil {
+		t.Fatalf("insert sub-batch memberships: %v", err)
+	}
+	if _, err := svc.AddSpecialGroupMembers(ctx, sg1.Slug, []uuid.UUID{student.ID}); err != nil {
+		t.Fatalf("add student to sg1: %v", err)
+	}
+
+	// Allocate guest to sg1 (SpecialGroup) ONLY (no AcademicGroup allocation yet).
+	if _, err := svc.AddSpecialGroupInstructors(ctx, sg1.Slug, []uuid.UUID{guest.ID}); err != nil {
+		t.Fatalf("allocate guest to sg1: %v", err)
+	}
+
+	guestViewer := auth.SessionPrincipal{PersonID: guest.ID, ActiveRole: auth.RoleGuestInstructor}
+	stuViewer := auth.SessionPrincipal{PersonID: student.ID, ActiveRole: auth.RoleStudent}
+
+	// 1) Guest with ForSessionStart=false sees 0 subjects initially.
+	gList, err := svc.ListSubjects(ctx, guestViewer, academic.ListSubjectsFilter{})
+	if err != nil || len(gList) != 0 {
+		t.Fatalf("expected 0 subjects for guest without academic alloc or sessions, got %+v err=%v", gList, err)
+	}
+
+	// 2) Guest with ForSessionStart=true & IncludeGroupIDs=true sees all 3 subjects, with AcademicGroupIDs suppressed ([]).
+	gStartList, err := svc.ListSubjects(ctx, guestViewer, academic.ListSubjectsFilter{
+		IncludeGroupIDs: true,
+		ForSessionStart: true,
+	})
+	if err != nil || len(gStartList) != 3 {
+		t.Fatalf("expected 3 subjects for sg1-allocated guest with ForSessionStart=true, got %+v err=%v", gStartList, err)
+	}
+	for _, subj := range gStartList {
+		if len(subj.AcademicGroupIDs) != 0 {
+			t.Fatalf("expected suppressed academic_group_ids for guest ForSessionStart=true, got %+v", subj)
+		}
+	}
+
+	// 3) Student with ForSessionStart=true MUST NOT bypass student visibility (only sees subjA from ag1, and only ag1.ID in AcademicGroupIDs).
+	stuStartList, err := svc.ListSubjects(ctx, stuViewer, academic.ListSubjectsFilter{
+		IncludeGroupIDs: true,
+		ForSessionStart: true,
+	})
+	if err != nil || len(stuStartList) != 1 || stuStartList[0].ID != subjA.ID {
+		t.Fatalf("expected student to see only subjA even with ForSessionStart=true, got %+v err=%v", stuStartList, err)
+	}
+	if len(stuStartList[0].AcademicGroupIDs) != 1 || stuStartList[0].AcademicGroupIDs[0] != ag1.ID {
+		t.Fatalf("expected student academic_group_ids scoped to [ag1], got %+v", stuStartList[0].AcademicGroupIDs)
+	}
+
+	// 4) Create a SPECIAL teaching_session on sg1 tagged with subjB (which is only mapped to unallocated ag2).
+	var specSessID uuid.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id)
+		 VALUES ('sessspec', 'Special Signals', 'SPECIAL', $1, $2) RETURNING id`,
+		subjB.ID, guest.ID,
+	).Scan(&specSessID); err != nil {
+		t.Fatalf("insert special session: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO session_groups (session_id, group_type, special_group_id) VALUES ($1, 'SPECIAL', $2)`,
+		specSessID, sg1.ID,
+	); err != nil {
+		t.Fatalf("insert special session group: %v", err)
+	}
+
+	// Now both guest (ForSessionStart=false) and student see subjB (cross-cohort!), while IncludeGroupIDs=true omits ag2.ID!
+	gCross, err := svc.ListSubjects(ctx, guestViewer, academic.ListSubjectsFilter{IncludeGroupIDs: true})
+	if err != nil || len(gCross) != 1 || gCross[0].ID != subjB.ID || len(gCross[0].AcademicGroupIDs) != 0 {
+		t.Fatalf("expected guest to see subjB with empty academic_group_ids, got %+v err=%v", gCross, err)
+	}
+	stuCross, err := svc.ListSubjects(ctx, stuViewer, academic.ListSubjectsFilter{IncludeGroupIDs: true})
+	if err != nil || len(stuCross) != 2 || stuCross[0].ID != subjA.ID || stuCross[1].ID != subjB.ID {
+		t.Fatalf("expected student to see [subjA, subjB], got %+v err=%v", stuCross, err)
+	}
+	if len(stuCross[1].AcademicGroupIDs) != 0 {
+		t.Fatalf("expected subjB academic_group_ids empty for student not in ag2, got %+v", stuCross[1].AcademicGroupIDs)
+	}
+
+	// 5) Sub-batch tenure on teaching_sessions: attach subjC to an A2 session created at T-3d (before student joined A2 at T-2d).
+	var subSessID uuid.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, sub_batch_id, started_at, created_at)
+		 VALUES ('sesssuba', 'Early A2 Lab', 'ACADEMIC', $1, $2, $3, $4, $4) RETURNING id`,
+		subjC.ID, faculty.ID, sbA2, tMinus3,
+	).Scan(&subSessID); err != nil {
+		t.Fatalf("insert sub-batch session: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO session_groups (session_id, group_type, academic_group_id) VALUES ($1, 'ACADEMIC', $2)`,
+		subSessID, ag1.ID,
+	); err != nil {
+		t.Fatalf("insert sub-batch session group: %v", err)
+	}
+	stuAfterSub, err := svc.ListSubjects(ctx, stuViewer, academic.ListSubjectsFilter{})
+	if err != nil || len(stuAfterSub) != 2 {
+		t.Fatalf("expected student still excluded from subjC on pre-switch A2 session, got %+v err=%v", stuAfterSub, err)
+	}
+
+	// 6) Guest allocated to ag1 (not ag2) with IncludeGroupIDs=true sees [subjA, subjB, subjC]
+	// (subjA via ag1 mapping, subjB via sg1 session, subjC via ag1 session), with AcademicGroupIDs=[ag1] on subjA and [] on subjB/subjC.
+	if _, err := svc.BulkAssignInstructors(ctx, []uuid.UUID{ag1.ID}, []uuid.UUID{guest.ID}); err != nil {
+		t.Fatalf("assign guest to ag1: %v", err)
+	}
+	gAlloc, err := svc.ListSubjects(ctx, guestViewer, academic.ListSubjectsFilter{IncludeGroupIDs: true})
+	if err != nil || len(gAlloc) != 3 || gAlloc[0].ID != subjA.ID || gAlloc[1].ID != subjB.ID || gAlloc[2].ID != subjC.ID {
+		t.Fatalf("expected guest to see [subjA, subjB, subjC], got %+v err=%v", gAlloc, err)
+	}
+	if len(gAlloc[0].AcademicGroupIDs) != 1 || gAlloc[0].AcademicGroupIDs[0] != ag1.ID {
+		t.Fatalf("expected guest subjA academic_group_ids=[ag1], got %+v", gAlloc[0].AcademicGroupIDs)
+	}
+	if len(gAlloc[1].AcademicGroupIDs) != 0 || len(gAlloc[2].AcademicGroupIDs) != 0 {
+		t.Fatalf("expected unallocated ag2 omitted from subjB/subjC academic_group_ids, got %+v", gAlloc)
+	}
+
+	// 7) Revoke sg1 allocation and ag1 allocation -> ForSessionStart=true returns 0 subjects for unallocated guest.
+	if err := svc.RevokeSpecialGroupInstructor(ctx, sg1.Slug, guest.ID); err != nil {
+		t.Fatalf("revoke sg1: %v", err)
+	}
+	if err := svc.RevokeAcademicGroupInstructor(ctx, ag1.Slug, guest.ID); err != nil {
+		t.Fatalf("revoke ag1: %v", err)
+	}
+	gRevoked, err := svc.ListSubjects(ctx, guestViewer, academic.ListSubjectsFilter{ForSessionStart: true})
+	if err != nil || len(gRevoked) != 0 {
+		t.Fatalf("expected 0 subjects for unallocated guest even with ForSessionStart=true, got %+v err=%v", gRevoked, err)
 	}
 }

@@ -2035,6 +2035,12 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: for_session_start
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Subjects list
@@ -2231,6 +2237,39 @@ paths:
           required: false
           schema:
             type: string
+        - name: sub_batch_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: Teaching session summaries
@@ -2292,6 +2331,88 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: A participating group already has a LIVE session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/calendar-summary:
+    get:
+      operationId: getSessionsCalendarSummary
+      summary: Summarize visible teaching session counts per day in the requested timezone
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: tz
+          in: query
+          required: false
+          schema:
+            type: string
+            default: "UTC"
+        - name: group_type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionGroupType"
+        - name: academic_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: special_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: sub_batch_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: lifecycle_state
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionLifecycleFilter"
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Per-day teaching session totals and live counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCalendarSummaryResponse"
+        "400":
+          description: Invalid calendar range, timezone, or filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
           content:
             application/json:
               schema:
@@ -4934,11 +5055,41 @@ components:
       additionalProperties: false
       required:
         - items
+        - total_count
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/TeachingSessionSummary"
+        total_count:
+          type: integer
+
+    SessionCalendarDaySummary:
+      type: object
+      additionalProperties: false
+      required:
+        - date
+        - total_count
+        - live_count
+      properties:
+        date:
+          type: string
+          format: date
+        total_count:
+          type: integer
+        live_count:
+          type: integer
+
+    SessionCalendarSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - days
+      properties:
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionCalendarDaySummary"
 
     SessionTextBlock:
       type: object

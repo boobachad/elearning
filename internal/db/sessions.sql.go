@@ -112,6 +112,179 @@ func (q *Queries) CountSubjectMappingsForAcademicGroups(ctx context.Context, arg
 	return column_1, err
 }
 
+const countTeachingSessions = `-- name: CountTeachingSessions :one
+SELECT COUNT(*)::bigint AS total_count
+FROM teaching_sessions ts
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE ($1::text IS NULL OR ts.group_type = $1::text)
+  AND (
+      $2::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.academic_group_id = $2::uuid
+      )
+  )
+  AND (
+      $3::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.special_group_id = $3::uuid
+      )
+  )
+  AND ($4::uuid IS NULL OR ts.sub_batch_id = $4::uuid)
+  AND ($5::uuid IS NULL OR ts.subject_id = $5::uuid)
+  AND ($6::timestamptz IS NULL OR ts.started_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR ts.started_at < $7::timestamptz)
+  AND (
+      $8::text IS NULL
+      OR $8::text = 'ALL'
+      OR ($8::text = 'LIVE' AND ts.ended_at IS NULL)
+      OR (
+          $8::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          $8::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
+  )
+  AND (
+      $9::text IS NULL
+      OR ts.title ILIKE $9::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE $9::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE $9::text ESCAPE '\'
+  )
+  AND (
+      $10::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          $10::text = 'FACULTY'
+          AND (
+              ts.instructor_id = $11::uuid
+              OR ts.group_type = 'ACADEMIC'
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = $11::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          $10::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_instructor_allocations agia
+                        ON agia.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agia.instructor_id = $11::uuid
+                        AND agia.revoked_at IS NULL
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = $11::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          $10::text = 'STUDENT'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_memberships agm
+                        ON agm.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agm.student_id = $11::uuid
+                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_memberships sgm
+                        ON sgm.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgm.person_id = $11::uuid
+                  )
+              )
+          )
+      )
+  )
+`
+
+type CountTeachingSessionsParams struct {
+	GroupType       *string            `json:"group_type"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	SpecialGroupID  pgtype.UUID        `json:"special_group_id"`
+	SubBatchID      pgtype.UUID        `json:"sub_batch_id"`
+	SubjectID       pgtype.UUID        `json:"subject_id"`
+	FromTs          pgtype.Timestamptz `json:"from_ts"`
+	ToTs            pgtype.Timestamptz `json:"to_ts"`
+	LifecycleState  *string            `json:"lifecycle_state"`
+	SearchLike      *string            `json:"search_like"`
+	ViewerRole      string             `json:"viewer_role"`
+	ViewerID        pgtype.UUID        `json:"viewer_id"`
+}
+
+func (q *Queries) CountTeachingSessions(ctx context.Context, arg CountTeachingSessionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTeachingSessions,
+		arg.GroupType,
+		arg.AcademicGroupID,
+		arg.SpecialGroupID,
+		arg.SubBatchID,
+		arg.SubjectID,
+		arg.FromTs,
+		arg.ToTs,
+		arg.LifecycleState,
+		arg.SearchLike,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
+	var total_count int64
+	err := row.Scan(&total_count)
+	return total_count, err
+}
+
 const createSessionTextBlock = `-- name: CreateSessionTextBlock :one
 INSERT INTO session_text_blocks (session_id, position, content)
 VALUES ($1, $2, $3)
@@ -310,6 +483,205 @@ func (q *Queries) GetMaxTextBlockPosition(ctx context.Context, sessionID pgtype.
 	return max_position, err
 }
 
+const getSessionsCalendarSummary = `-- name: GetSessionsCalendarSummary :many
+SELECT
+    (ts.started_at AT TIME ZONE $1::text)::date AS day_date,
+    COUNT(*)::int AS total_count,
+    COUNT(*) FILTER (WHERE ts.ended_at IS NULL)::int AS live_count
+FROM teaching_sessions ts
+LEFT JOIN subjects sub ON sub.id = ts.subject_id
+WHERE ts.started_at >= $2::timestamptz
+  AND ts.started_at < $3::timestamptz
+  AND ($4::text IS NULL OR ts.group_type = $4::text)
+  AND (
+      $5::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.academic_group_id = $5::uuid
+      )
+  )
+  AND (
+      $6::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.special_group_id = $6::uuid
+      )
+  )
+  AND ($7::uuid IS NULL OR ts.sub_batch_id = $7::uuid)
+  AND ($8::uuid IS NULL OR ts.subject_id = $8::uuid)
+  AND (
+      $9::text IS NULL
+      OR $9::text = 'ALL'
+      OR ($9::text = 'LIVE' AND ts.ended_at IS NULL)
+      OR (
+          $9::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          $9::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
+  )
+  AND (
+      $10::text IS NULL
+      OR ts.title ILIKE $10::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE $10::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE $10::text ESCAPE '\'
+  )
+  AND (
+      $11::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          $11::text = 'FACULTY'
+          AND (
+              ts.instructor_id = $12::uuid
+              OR ts.group_type = 'ACADEMIC'
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = $12::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          $11::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_instructor_allocations agia
+                        ON agia.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agia.instructor_id = $12::uuid
+                        AND agia.revoked_at IS NULL
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_instructor_allocations sgia
+                        ON sgia.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgia.instructor_id = $12::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+          )
+      )
+      OR (
+          $11::text = 'STUDENT'
+          AND (
+              (
+                  ts.group_type = 'ACADEMIC'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN academic_group_memberships agm
+                        ON agm.academic_group_id = sg.academic_group_id
+                      WHERE sg.session_id = ts.id
+                        AND agm.student_id = $12::uuid
+                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
+                  )
+              )
+              OR (
+                  ts.group_type = 'SPECIAL'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_groups sg
+                      JOIN special_group_memberships sgm
+                        ON sgm.special_group_id = sg.special_group_id
+                      WHERE sg.session_id = ts.id
+                        AND sgm.person_id = $12::uuid
+                  )
+              )
+          )
+      )
+  )
+GROUP BY 1
+ORDER BY 1 ASC
+`
+
+type GetSessionsCalendarSummaryParams struct {
+	Tz              string             `json:"tz"`
+	FromTs          pgtype.Timestamptz `json:"from_ts"`
+	ToTs            pgtype.Timestamptz `json:"to_ts"`
+	GroupType       *string            `json:"group_type"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	SpecialGroupID  pgtype.UUID        `json:"special_group_id"`
+	SubBatchID      pgtype.UUID        `json:"sub_batch_id"`
+	SubjectID       pgtype.UUID        `json:"subject_id"`
+	LifecycleState  *string            `json:"lifecycle_state"`
+	SearchLike      *string            `json:"search_like"`
+	ViewerRole      string             `json:"viewer_role"`
+	ViewerID        pgtype.UUID        `json:"viewer_id"`
+}
+
+type GetSessionsCalendarSummaryRow struct {
+	DayDate    pgtype.Date `json:"day_date"`
+	TotalCount int32       `json:"total_count"`
+	LiveCount  int32       `json:"live_count"`
+}
+
+func (q *Queries) GetSessionsCalendarSummary(ctx context.Context, arg GetSessionsCalendarSummaryParams) ([]GetSessionsCalendarSummaryRow, error) {
+	rows, err := q.db.Query(ctx, getSessionsCalendarSummary,
+		arg.Tz,
+		arg.FromTs,
+		arg.ToTs,
+		arg.GroupType,
+		arg.AcademicGroupID,
+		arg.SpecialGroupID,
+		arg.SubBatchID,
+		arg.SubjectID,
+		arg.LifecycleState,
+		arg.SearchLike,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetSessionsCalendarSummaryRow{}
+	for rows.Next() {
+		var i GetSessionsCalendarSummaryRow
+		if err := rows.Scan(&i.DayDate, &i.TotalCount, &i.LiveCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTeachingSessionByAnchorID = `-- name: GetTeachingSessionByAnchorID :one
 SELECT
     ts.id,
@@ -326,7 +698,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -394,7 +766,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -458,7 +830,7 @@ SELECT
     ended_at,
     CASE
         WHEN ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     created_at,
@@ -810,7 +1182,7 @@ SELECT
     (ts.ended_at + interval '24 hours')::timestamptz AS editable_until,
     CASE
         WHEN ts.ended_at IS NULL THEN 'LIVE'
-        WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
+        WHEN ts.ended_at > now() - interval '24 hours' THEN 'ENDED'
         ELSE 'LOCKED'
     END::text AS lifecycle_state,
     ts.created_at,
@@ -837,30 +1209,37 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
             AND sg.special_group_id = $3::uuid
       )
   )
-  AND ($4::uuid IS NULL OR ts.subject_id = $4::uuid)
+  AND ($4::uuid IS NULL OR ts.sub_batch_id = $4::uuid)
+  AND ($5::uuid IS NULL OR ts.subject_id = $5::uuid)
+  AND ($6::timestamptz IS NULL OR ts.started_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR ts.started_at < $7::timestamptz)
   AND (
-      $5::text IS NULL
-      OR $5::text = 'ALL'
+      $8::text IS NULL
+      OR $8::text = 'ALL'
+      OR ($8::text = 'LIVE' AND ts.ended_at IS NULL)
       OR (
-          CASE
-              WHEN ts.ended_at IS NULL THEN 'LIVE'
-              WHEN now() < ts.ended_at + interval '24 hours' THEN 'ENDED'
-              ELSE 'LOCKED'
-          END
-      ) = $5::text
+          $8::text = 'ENDED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at > now() - interval '24 hours'
+      )
+      OR (
+          $8::text = 'LOCKED'
+          AND ts.ended_at IS NOT NULL
+          AND ts.ended_at <= now() - interval '24 hours'
+      )
   )
   AND (
-      $6::text IS NULL
-      OR ts.title ILIKE $6::text ESCAPE '\'
-      OR COALESCE(sub.subject_code, '') ILIKE $6::text ESCAPE '\'
-      OR COALESCE(sub.name, '') ILIKE $6::text ESCAPE '\'
+      $9::text IS NULL
+      OR ts.title ILIKE $9::text ESCAPE '\'
+      OR COALESCE(sub.subject_code, '') ILIKE $9::text ESCAPE '\'
+      OR COALESCE(sub.name, '') ILIKE $9::text ESCAPE '\'
   )
   AND (
-      $7::text IN ('ADMIN', 'MANAGEMENT')
+      $10::text IN ('ADMIN', 'MANAGEMENT')
       OR (
-          $7::text = 'FACULTY'
+          $10::text = 'FACULTY'
           AND (
-              ts.instructor_id = $8::uuid
+              ts.instructor_id = $11::uuid
               OR ts.group_type = 'ACADEMIC'
               OR (
                   ts.group_type = 'SPECIAL'
@@ -870,14 +1249,14 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                       JOIN special_group_instructor_allocations sgia
                         ON sgia.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
-                        AND sgia.instructor_id = $8::uuid
+                        AND sgia.instructor_id = $11::uuid
                         AND sgia.revoked_at IS NULL
                   )
               )
           )
       )
       OR (
-          $7::text = 'GUEST_INSTRUCTOR'
+          $10::text = 'GUEST_INSTRUCTOR'
           AND (
               (
                   ts.group_type = 'ACADEMIC'
@@ -887,7 +1266,7 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                       JOIN academic_group_instructor_allocations agia
                         ON agia.academic_group_id = sg.academic_group_id
                       WHERE sg.session_id = ts.id
-                        AND agia.instructor_id = $8::uuid
+                        AND agia.instructor_id = $11::uuid
                         AND agia.revoked_at IS NULL
                   )
               )
@@ -899,14 +1278,14 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                       JOIN special_group_instructor_allocations sgia
                         ON sgia.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
-                        AND sgia.instructor_id = $8::uuid
+                        AND sgia.instructor_id = $11::uuid
                         AND sgia.revoked_at IS NULL
                   )
               )
           )
       )
       OR (
-          $7::text = 'STUDENT'
+          $10::text = 'STUDENT'
           AND (
               (
                   ts.group_type = 'ACADEMIC'
@@ -916,8 +1295,19 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                       JOIN academic_group_memberships agm
                         ON agm.academic_group_id = sg.academic_group_id
                       WHERE sg.session_id = ts.id
-                        AND agm.student_id = $8::uuid
+                        AND agm.student_id = $11::uuid
                         AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                        AND (
+                            ts.sub_batch_id IS NULL
+                            OR EXISTS (
+                                SELECT 1
+                                FROM academic_sub_batch_memberships sbm
+                                WHERE sbm.parent_membership_id = agm.id
+                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND ts.created_at >= sbm.started_at
+                                  AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                            )
+                        )
                   )
               )
               OR (
@@ -928,24 +1318,30 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                       JOIN special_group_memberships sgm
                         ON sgm.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
-                        AND sgm.person_id = $8::uuid
+                        AND sgm.person_id = $11::uuid
                   )
               )
           )
       )
   )
-ORDER BY ts.started_at DESC, ts.created_at DESC
+ORDER BY ts.started_at DESC, ts.created_at DESC, ts.id DESC
+LIMIT $13::int OFFSET $12::int
 `
 
 type ListTeachingSessionsParams struct {
-	GroupType       *string     `json:"group_type"`
-	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
-	SpecialGroupID  pgtype.UUID `json:"special_group_id"`
-	SubjectID       pgtype.UUID `json:"subject_id"`
-	LifecycleState  *string     `json:"lifecycle_state"`
-	SearchLike      *string     `json:"search_like"`
-	ViewerRole      string      `json:"viewer_role"`
-	ViewerID        pgtype.UUID `json:"viewer_id"`
+	GroupType       *string            `json:"group_type"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	SpecialGroupID  pgtype.UUID        `json:"special_group_id"`
+	SubBatchID      pgtype.UUID        `json:"sub_batch_id"`
+	SubjectID       pgtype.UUID        `json:"subject_id"`
+	FromTs          pgtype.Timestamptz `json:"from_ts"`
+	ToTs            pgtype.Timestamptz `json:"to_ts"`
+	LifecycleState  *string            `json:"lifecycle_state"`
+	SearchLike      *string            `json:"search_like"`
+	ViewerRole      string             `json:"viewer_role"`
+	ViewerID        pgtype.UUID        `json:"viewer_id"`
+	PageOffset      int32              `json:"page_offset"`
+	PageLimit       int32              `json:"page_limit"`
 }
 
 type ListTeachingSessionsRow struct {
@@ -971,11 +1367,16 @@ func (q *Queries) ListTeachingSessions(ctx context.Context, arg ListTeachingSess
 		arg.GroupType,
 		arg.AcademicGroupID,
 		arg.SpecialGroupID,
+		arg.SubBatchID,
 		arg.SubjectID,
+		arg.FromTs,
+		arg.ToTs,
 		arg.LifecycleState,
 		arg.SearchLike,
 		arg.ViewerRole,
 		arg.ViewerID,
+		arg.PageOffset,
+		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
