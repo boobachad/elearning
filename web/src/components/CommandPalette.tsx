@@ -96,20 +96,20 @@ function buildStaticItems(person: CurrentPersonResponse): PaletteItem[] {
       id: "nav-subjects",
       group: "Navigation",
       label: "Subjects",
-      meta: role === "STUDENT" ? "G S" : undefined,
       to: "/subjects",
     });
   }
 
-  if (role !== "STUDENT") {
-    items.push({
-      id: "nav-sessions",
-      group: "Navigation",
-      label: canInspectAllSessions(role) ? "Sessions" : "My Sessions",
-      meta: "G S",
-      to: "/sessions",
-    });
-  }
+  items.push({
+    id: "nav-sessions",
+    group: "Navigation",
+    label:
+      role === "STUDENT" || canInspectAllSessions(role)
+        ? "Sessions"
+        : "My Sessions",
+    meta: "G S",
+    to: "/sessions",
+  });
 
   if (canManageAcademic(role)) {
     items.push({
@@ -309,7 +309,7 @@ export function CommandPalette({
       const [sessionsRes, groupsRes, specialRes, subjectsRes, peopleRes] =
         await Promise.allSettled([
           apiClient.GET("/api/v1/sessions", {
-            params: { query: { q: trimmed } },
+            params: { query: { q: trimmed, limit: 5 } },
             signal: controller.signal,
           }),
           apiClient.GET("/api/v1/academic-groups", {

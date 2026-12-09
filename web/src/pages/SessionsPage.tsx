@@ -1,5 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, X } from "lucide-react";
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -8,6 +16,8 @@ import {
   type AcademicHierarchyResponse,
   ApiRequestError,
   apiClient,
+  type Role,
+  type SessionCalendarDaySummary,
   type SessionGroupType,
   type SessionLifecycleFilter,
   type SpecialGroup,
@@ -30,6 +40,15 @@ import {
   SessionTimeline,
 } from "../components/SessionTimeline";
 import { fetchAllAcademicGroups } from "../lib/academicGroups";
+import {
+  addDaysToDateStr,
+  formatDateInTz,
+  getDayOfWeek,
+  getLast30DaysFromIso,
+  resolveBrowserTimeZone,
+  SESSIONS_LIST_PAGE_SIZE,
+  startOfDayIsoInTz,
+} from "../lib/prefetch";
 
 export { formatStartedAt, SessionStatusBadge };
 
@@ -58,12 +77,14 @@ function modalDialogRef(dialog: HTMLDialogElement | null) {
 }
 
 function StartSessionDialog({
+  viewerRole,
   initialGroupType,
   initialGroupId,
   initialSubjectId,
   onClose,
   onCreated,
 }: {
+  viewerRole: Role;
   initialGroupType: SessionGroupType;
   initialGroupId: string;
   initialSubjectId: string;
@@ -200,6 +221,28 @@ function StartSessionDialog({
     retry: false,
   });
 
+  const specialSubjectsQuery = useQuery({
+    queryKey: ["subjects", "for-special-session", viewerRole],
+    enabled: groupType === "SPECIAL",
+    queryFn: async (): Promise<Subject[]> => {
+      const res = await apiClient.GET("/api/v1/subjects", {
+        params:
+          viewerRole === "GUEST_INSTRUCTOR"
+            ? { query: { for_session_start: true } }
+            : undefined,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load subjects.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
   const selectedSet = useMemo(
     () => new Set(selectedGroupIds),
     [selectedGroupIds],
@@ -241,14 +284,16 @@ function StartSessionDialog({
     [availableGroups, selectedGroupIds],
   );
 
-  const subjectOptions = useMemo<ComboboxOption[]>(
-    () =>
-      (mappedSubjectsQuery.data ?? []).map((s) => ({
-        value: s.id,
-        label: `${s.subject_code} — ${s.name}`,
-      })),
-    [mappedSubjectsQuery.data],
-  );
+  const subjectOptions = useMemo<ComboboxOption[]>(() => {
+    const source =
+      groupType === "ACADEMIC"
+        ? (mappedSubjectsQuery.data ?? [])
+        : (specialSubjectsQuery.data ?? []);
+    return source.map((s) => ({
+      value: s.id,
+      label: `${s.subject_code} — ${s.name}`,
+    }));
+  }, [groupType, mappedSubjectsQuery.data, specialSubjectsQuery.data]);
 
   const handleGroupTypeChange = (nextType: SessionGroupType) => {
     setGroupType(nextType);
@@ -290,7 +335,7 @@ function StartSessionDialog({
             : {
                 title: trimmedTitle,
                 group_type: "SPECIAL",
-                subject_id: null,
+                subject_id: subjectId ? subjectId : null,
                 special_group_ids: selectedGroupIds,
               },
       });
@@ -427,7 +472,9 @@ function StartSessionDialog({
                 if (nextId && !selectedSet.has(nextId)) {
                   setSelectedGroupIds((prev) => [...prev, nextId]);
                   setGroupPickerValue("");
-                  setSubjectId("");
+                  if (groupType === "ACADEMIC") {
+                    setSubjectId("");
+                  }
                 }
               }}
               placeholder="Search OPEN groups to add..."
@@ -453,7 +500,9 @@ function StartSessionDialog({
                         setSelectedGroupIds((prev) =>
                           prev.filter((id) => id !== grp.id),
                         );
-                        setSubjectId("");
+                        if (groupType === "ACADEMIC") {
+                          setSubjectId("");
+                        }
                       }}
                       className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-status-red-text"
                     >
@@ -488,7 +537,23 @@ function StartSessionDialog({
               }
               required={true}
             />
-          ) : null}
+          ) : (
+            <Combobox
+              id="start-session-subject"
+              label="Subject (optional)"
+              value={subjectId}
+              options={subjectOptions}
+              onChange={setSubjectId}
+              clearable={true}
+              placeholder="Search subjects (optional)..."
+              helperText={
+                specialSubjectsQuery.isError
+                  ? "Optional. Leave blank if this special session has no subject tag."
+                  : "Optional. Tag a subject or leave blank."
+              }
+              required={false}
+            />
+          )}
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
             <button
@@ -538,21 +603,129 @@ export function SessionSummaryList({
   );
 }
 
-/** Teaching sessions list with search, group/lifecycle filters, No Peeping enforcement, and Start Session modal. */
+type SessionViewMode = "LIST" | "CALENDAR";
+type CalendarGranularity = "MONTH" | "WEEK";
+type DateFilterState =
+  | { kind: "LAST_30_DAYS" }
+  | { kind: "ALL" }
+  | { kind: "DAY"; date: string };
+
+const WEEKDAY_LABELS = [
+  "Sun",
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+] as const;
+const DAY_DRAWER_LIMIT = 200;
+
+function shiftMonthDateStr(dateStr: string, deltaMonths: number): string {
+  const [y, m] = dateStr.split("-").map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
+function buildCalendarWindow(
+  cursorDate: string,
+  granularity: CalendarGranularity,
+): {
+  gridStart: string;
+  gridEndExclusive: string;
+  periodLabel: string;
+  cells: Array<{ date: string; dayNum: number; inMonth: boolean }>;
+} {
+  if (granularity === "WEEK") {
+    const startOffset = getDayOfWeek(cursorDate);
+    const gridStart = addDaysToDateStr(cursorDate, -startOffset);
+    const gridEndExclusive = addDaysToDateStr(gridStart, 7);
+    const weekEnd = addDaysToDateStr(gridStart, 6);
+    const cells = Array.from({ length: 7 }, (_, i) => {
+      const date = addDaysToDateStr(gridStart, i);
+      return {
+        date,
+        dayNum: Number(date.slice(8, 10)),
+        inMonth: true,
+      };
+    });
+    return {
+      gridStart,
+      gridEndExclusive,
+      periodLabel: `${gridStart} – ${weekEnd}`,
+      cells,
+    };
+  }
+
+  const [y, m] = cursorDate.split("-").map(Number);
+  const yearMonth = cursorDate.slice(0, 7);
+  const firstOfMonth = `${yearMonth}-01`;
+  const startOffset = getDayOfWeek(firstOfMonth);
+  const gridStart = addDaysToDateStr(firstOfMonth, -startOffset);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+  const gridEndExclusive = addDaysToDateStr(gridStart, totalCells);
+  const periodLabel = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, 1)));
+  const cells = Array.from({ length: totalCells }, (_, i) => {
+    const date = addDaysToDateStr(gridStart, i);
+    return {
+      date,
+      dayNum: Number(date.slice(8, 10)),
+      inMonth: date.startsWith(yearMonth),
+    };
+  });
+  return { gridStart, gridEndExclusive, periodLabel, cells };
+}
+
+/** Teaching sessions list & calendar with search, group/lifecycle filters, No Peeping enforcement, and Start Session modal. */
 export function SessionsPage() {
   const { person } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const tz = useMemo(() => resolveBrowserTimeZone(), []);
+  const todayStr = useMemo(() => formatDateInTz(new Date(), tz), [tz]);
+
+  const activeRole = person?.active_role ?? null;
+  const [prevRole, setPrevRole] = useState<Role | null>(activeRole);
+
+  const [viewMode, setViewMode] = useState<SessionViewMode>("LIST");
+  const [calendarGranularity, setCalendarGranularity] =
+    useState<CalendarGranularity>("MONTH");
+  const [cursorDate, setCursorDate] = useState<string>(() => todayStr);
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(
+    null,
+  );
+
   const [q, setQ] = useState("");
   const [groupTypeFilter, setGroupTypeFilter] =
     useState<GroupTypeFilter>("ALL");
   const [lifecycleFilter, setLifecycleFilter] =
     useState<SessionLifecycleFilter>("ALL");
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(() =>
+    activeRole && activeRole !== "STUDENT"
+      ? { kind: "LAST_30_DAYS" }
+      : { kind: "ALL" },
+  );
+  const [offset, setOffset] = useState(0);
   const [startModalOpen, setStartModalOpen] = useState(
     () => searchParams.get("start") === "1",
   );
+
+  if (activeRole !== prevRole) {
+    setPrevRole(activeRole);
+    setDateFilter(
+      activeRole && activeRole !== "STUDENT"
+        ? { kind: "LAST_30_DAYS" }
+        : { kind: "ALL" },
+    );
+    setOffset(0);
+  }
 
   const canStart = person ? canStartSession(person.active_role) : false;
 
@@ -562,6 +735,21 @@ export function SessionsPage() {
     }
   }, [canStart, searchParams]);
 
+  useEffect(() => {
+    if (!selectedCalendarDay) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedCalendarDay(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedCalendarDay]);
+
   const initialGroupType: SessionGroupType =
     searchParams.get("group_type") === "SPECIAL" ? "SPECIAL" : "ACADEMIC";
   const initialGroupId =
@@ -570,12 +758,98 @@ export function SessionsPage() {
       : (searchParams.get("academic_group_id") ?? "");
   const initialSubjectId = searchParams.get("subject_id") ?? "";
 
+  const { fromIso, toIso } = useMemo(() => {
+    if (dateFilter.kind === "LAST_30_DAYS") {
+      return { fromIso: getLast30DaysFromIso(tz), toIso: undefined };
+    }
+    if (dateFilter.kind === "DAY") {
+      return {
+        fromIso: startOfDayIsoInTz(dateFilter.date, tz),
+        toIso: startOfDayIsoInTz(addDaysToDateStr(dateFilter.date, 1), tz),
+      };
+    }
+    return { fromIso: undefined, toIso: undefined };
+  }, [dateFilter, tz]);
+
   const sessionsQuery = useQuery({
-    queryKey: ["sessions", q, groupTypeFilter, lifecycleFilter],
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryKey: [
+      "sessions",
+      "list",
+      q,
+      groupTypeFilter,
+      lifecycleFilter,
+      fromIso ?? "",
+      toIso ?? "",
+      SESSIONS_LIST_PAGE_SIZE,
+      offset,
+    ],
+    enabled: viewMode === "LIST",
+    queryFn: async (): Promise<{
+      items: TeachingSessionSummary[];
+      totalCount: number;
+    }> => {
       const res = await apiClient.GET("/api/v1/sessions", {
         params: {
           query: {
+            q: q.trim() || undefined,
+            group_type: groupTypeFilter === "ALL" ? undefined : groupTypeFilter,
+            lifecycle_state:
+              lifecycleFilter === "ALL" ? undefined : lifecycleFilter,
+            from: fromIso,
+            to: toIso,
+            limit: SESSIONS_LIST_PAGE_SIZE,
+            offset,
+          },
+        },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load teaching sessions.",
+        );
+      }
+      return {
+        items: res.data.items,
+        totalCount: res.data.total_count ?? res.data.items.length,
+      };
+    },
+    retry: false,
+  });
+
+  const calendarWindow = useMemo(
+    () => buildCalendarWindow(cursorDate, calendarGranularity),
+    [calendarGranularity, cursorDate],
+  );
+
+  const calendarFromIso = useMemo(
+    () => startOfDayIsoInTz(calendarWindow.gridStart, tz),
+    [calendarWindow.gridStart, tz],
+  );
+  const calendarToIso = useMemo(
+    () => startOfDayIsoInTz(calendarWindow.gridEndExclusive, tz),
+    [calendarWindow.gridEndExclusive, tz],
+  );
+
+  const calendarSummaryQuery = useQuery({
+    queryKey: [
+      "sessions",
+      "calendar-summary",
+      calendarFromIso,
+      calendarToIso,
+      tz,
+      q,
+      groupTypeFilter,
+      lifecycleFilter,
+    ],
+    enabled: viewMode === "CALENDAR",
+    queryFn: async (): Promise<SessionCalendarDaySummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions/calendar-summary", {
+        params: {
+          query: {
+            from: calendarFromIso,
+            to: calendarToIso,
+            tz,
             q: q.trim() || undefined,
             group_type: groupTypeFilter === "ALL" ? undefined : groupTypeFilter,
             lifecycle_state:
@@ -587,13 +861,66 @@ export function SessionsPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load teaching sessions.",
+          "Unable to load calendar summary.",
         );
       }
-      return res.data.items;
+      return res.data.days;
     },
     retry: false,
   });
+
+  const dayDrawerQuery = useQuery({
+    queryKey: [
+      "sessions",
+      "calendar-day",
+      selectedCalendarDay,
+      tz,
+      q,
+      groupTypeFilter,
+      lifecycleFilter,
+    ],
+    enabled: viewMode === "CALENDAR" && Boolean(selectedCalendarDay),
+    queryFn: async (): Promise<{
+      items: TeachingSessionSummary[];
+      totalCount: number;
+    }> => {
+      const day = selectedCalendarDay as string;
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: {
+          query: {
+            from: startOfDayIsoInTz(day, tz),
+            to: startOfDayIsoInTz(addDaysToDateStr(day, 1), tz),
+            limit: DAY_DRAWER_LIMIT,
+            offset: 0,
+            q: q.trim() || undefined,
+            group_type: groupTypeFilter === "ALL" ? undefined : groupTypeFilter,
+            lifecycle_state:
+              lifecycleFilter === "ALL" ? undefined : lifecycleFilter,
+          },
+        },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load sessions for selected day.",
+        );
+      }
+      return {
+        items: res.data.items,
+        totalCount: res.data.total_count ?? res.data.items.length,
+      };
+    },
+    retry: false,
+  });
+
+  const daySummaryByDate = useMemo(() => {
+    const map = new Map<string, SessionCalendarDaySummary>();
+    for (const day of calendarSummaryQuery.data ?? []) {
+      map.set(day.date, day);
+    }
+    return map;
+  }, [calendarSummaryQuery.data]);
 
   const closeStartModal = () => {
     setStartModalOpen(false);
@@ -608,7 +935,12 @@ export function SessionsPage() {
     }
   };
 
-  const sessions = sessionsQuery.data ?? [];
+  const sessions = sessionsQuery.data?.items ?? [];
+  const totalCount = sessionsQuery.data?.totalCount ?? 0;
+  const rangeStart = totalCount === 0 ? 0 : offset + 1;
+  const rangeEnd = Math.min(offset + sessions.length, totalCount);
+  const canPrevPage = offset > 0;
+  const canNextPage = offset + SESSIONS_LIST_PAGE_SIZE < totalCount;
 
   return (
     <div className="space-y-6">
@@ -619,16 +951,53 @@ export function SessionsPage() {
           </h1>
         </div>
 
-        {canStart ? (
-          <button
-            type="button"
-            onClick={() => setStartModalOpen(true)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+        <div className="flex flex-wrap items-center gap-3">
+          <fieldset
+            aria-label="Session view mode"
+            className="inline-flex rounded-sm border border-border-hairline bg-surface-muted p-0.5"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Start session</span>
-          </button>
-        ) : null}
+            <button
+              type="button"
+              aria-pressed={viewMode === "LIST"}
+              onClick={() => {
+                setViewMode("LIST");
+                setSelectedCalendarDay(null);
+              }}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xs px-3 text-xs font-medium transition-colors duration-150 ${
+                viewMode === "LIST"
+                  ? "bg-surface text-ink-strong shadow-control"
+                  : "text-ink-muted hover:text-ink-strong"
+              }`}
+            >
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>List</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "CALENDAR"}
+              onClick={() => setViewMode("CALENDAR")}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xs px-3 text-xs font-medium transition-colors duration-150 ${
+                viewMode === "CALENDAR"
+                  ? "bg-surface text-ink-strong shadow-control"
+                  : "text-ink-muted hover:text-ink-strong"
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Calendar</span>
+            </button>
+          </fieldset>
+
+          {canStart ? (
+            <button
+              type="button"
+              onClick={() => setStartModalOpen(true)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Start session</span>
+            </button>
+          ) : null}
+        </div>
       </header>
 
       <section
@@ -652,7 +1021,10 @@ export function SessionsPage() {
                 id="sessions-search-q"
                 type="search"
                 value={q}
-                onChange={(event) => setQ(event.target.value)}
+                onChange={(event) => {
+                  setQ(event.target.value);
+                  setOffset(0);
+                }}
                 placeholder="Search title, subject, or group..."
                 className="h-10 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted"
               />
@@ -669,9 +1041,10 @@ export function SessionsPage() {
             <select
               id="sessions-group-type-filter"
               value={groupTypeFilter}
-              onChange={(event) =>
-                setGroupTypeFilter(event.target.value as GroupTypeFilter)
-              }
+              onChange={(event) => {
+                setGroupTypeFilter(event.target.value as GroupTypeFilter);
+                setOffset(0);
+              }}
               className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
             >
               <option value="ALL">ALL</option>
@@ -690,9 +1063,12 @@ export function SessionsPage() {
             <select
               id="sessions-lifecycle-filter"
               value={lifecycleFilter}
-              onChange={(event) =>
-                setLifecycleFilter(event.target.value as SessionLifecycleFilter)
-              }
+              onChange={(event) => {
+                setLifecycleFilter(
+                  event.target.value as SessionLifecycleFilter,
+                );
+                setOffset(0);
+              }}
               className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
             >
               <option value="ALL">ALL</option>
@@ -703,13 +1079,38 @@ export function SessionsPage() {
           </div>
         </div>
 
-        <div className="mt-3 flex justify-end">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {viewMode === "LIST" && dateFilter.kind !== "ALL" ? (
+              <span className="inline-flex items-center gap-2 rounded-sm border border-border-hairline bg-surface-tint px-2.5 py-1 text-xs font-medium text-ink-strong">
+                <span>
+                  {dateFilter.kind === "LAST_30_DAYS"
+                    ? "Last 30 days"
+                    : `Date: ${dateFilter.date}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFilter({ kind: "ALL" });
+                    setOffset(0);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-xs font-semibold text-primary hover:bg-primary-soft"
+                >
+                  <span>All dates</span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ) : null}
+          </div>
+
           <button
             type="button"
             onClick={() => {
               setQ("");
               setGroupTypeFilter("ALL");
               setLifecycleFilter("ALL");
+              setDateFilter({ kind: "ALL" });
+              setOffset(0);
             }}
             className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
           >
@@ -718,50 +1119,323 @@ export function SessionsPage() {
         </div>
       </section>
 
-      {sessionsQuery.error ? (
-        <AlertBanner
-          variant="error"
-          message={
-            sessionsQuery.error instanceof ApiRequestError
-              ? sessionsQuery.error.message
-              : "Unable to load teaching sessions."
-          }
-        />
-      ) : null}
-
-      <section aria-label="Teaching sessions list">
-        {sessionsQuery.isPending ? (
-          <div
-            className="space-y-3 rounded-md border border-border-hairline bg-surface p-5"
-            aria-busy="true"
-          >
-            <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
-            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
-            <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
-          </div>
-        ) : person ? (
-          sessions.length === 0 ? (
-            <div className="rounded-md border border-border-hairline bg-surface">
-              <SessionSummaryList
-                sessions={sessions}
-                viewerRole={person.active_role}
-                viewerId={person.id}
-                emptyMessage="No teaching sessions match your current filters."
-              />
-            </div>
-          ) : (
-            <SessionSummaryList
-              sessions={sessions}
-              viewerRole={person.active_role}
-              viewerId={person.id}
-              emptyMessage="No teaching sessions match your current filters."
+      {viewMode === "LIST" ? (
+        <>
+          {sessionsQuery.error ? (
+            <AlertBanner
+              variant="error"
+              message={
+                sessionsQuery.error instanceof ApiRequestError
+                  ? sessionsQuery.error.message
+                  : "Unable to load teaching sessions."
+              }
             />
-          )
-        ) : null}
-      </section>
+          ) : null}
 
-      {canStart && startModalOpen ? (
+          <section aria-label="Teaching sessions list" className="space-y-4">
+            {sessionsQuery.isPending ? (
+              <div
+                className="space-y-3 rounded-md border border-border-hairline bg-surface p-5"
+                aria-busy="true"
+              >
+                <div className="h-5 w-1/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+                <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+                <div className="h-14 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+              </div>
+            ) : person ? (
+              <>
+                {sessions.length === 0 ? (
+                  <div className="rounded-md border border-border-hairline bg-surface">
+                    <SessionSummaryList
+                      sessions={sessions}
+                      viewerRole={person.active_role}
+                      viewerId={person.id}
+                      emptyMessage="No teaching sessions match your current filters."
+                    />
+                  </div>
+                ) : (
+                  <SessionSummaryList
+                    sessions={sessions}
+                    viewerRole={person.active_role}
+                    viewerId={person.id}
+                    emptyMessage="No teaching sessions match your current filters."
+                  />
+                )}
+
+                {totalCount > 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-surface px-4 py-3 text-sm">
+                    <span className="text-ink-muted tabular-nums">
+                      Showing {rangeStart}–{rangeEnd} of {totalCount} sessions
+                    </span>
+                    {totalCount > SESSIONS_LIST_PAGE_SIZE ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!canPrevPage}
+                          onClick={() =>
+                            setOffset((prev) =>
+                              Math.max(0, prev - SESSIONS_LIST_PAGE_SIZE),
+                            )
+                          }
+                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canNextPage}
+                          onClick={() =>
+                            setOffset((prev) => prev + SESSIONS_LIST_PAGE_SIZE)
+                          }
+                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+          </section>
+        </>
+      ) : (
+        <section aria-label="Teaching sessions calendar" className="space-y-4">
+          {calendarSummaryQuery.error ? (
+            <AlertBanner
+              variant="error"
+              message={
+                calendarSummaryQuery.error instanceof ApiRequestError
+                  ? calendarSummaryQuery.error.message
+                  : "Unable to load calendar summary."
+              }
+            />
+          ) : null}
+
+          <div className="rounded-md border border-border-hairline bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Previous period"
+                  onClick={() => {
+                    setSelectedCalendarDay(null);
+                    setCursorDate((prev) =>
+                      calendarGranularity === "MONTH"
+                        ? shiftMonthDateStr(prev, -1)
+                        : addDaysToDateStr(prev, -7),
+                    );
+                  }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCalendarDay(null);
+                    setCursorDate(todayStr);
+                  }}
+                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next period"
+                  onClick={() => {
+                    setSelectedCalendarDay(null);
+                    setCursorDate((prev) =>
+                      calendarGranularity === "MONTH"
+                        ? shiftMonthDateStr(prev, 1)
+                        : addDaysToDateStr(prev, 7),
+                    );
+                  }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border-control bg-surface text-ink-strong hover:bg-surface-muted"
+                >
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <h2 className="ml-2 text-base font-semibold text-ink-strong tabular-nums">
+                  {calendarWindow.periodLabel}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mono-id rounded-xs border border-border-hairline bg-canvas-well px-2 py-1 text-xs text-ink-muted">
+                  {tz}
+                </span>
+                <fieldset
+                  aria-label="Calendar granularity"
+                  className="inline-flex rounded-sm border border-border-hairline bg-surface-muted p-0.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={calendarGranularity === "MONTH"}
+                    onClick={() => setCalendarGranularity("MONTH")}
+                    className={`inline-flex h-7 items-center rounded-xs px-2.5 text-xs font-medium ${
+                      calendarGranularity === "MONTH"
+                        ? "bg-surface text-ink-strong shadow-control"
+                        : "text-ink-muted hover:text-ink-strong"
+                    }`}
+                  >
+                    Month
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={calendarGranularity === "WEEK"}
+                    onClick={() => setCalendarGranularity("WEEK")}
+                    className={`inline-flex h-7 items-center rounded-xs px-2.5 text-xs font-medium ${
+                      calendarGranularity === "WEEK"
+                        ? "bg-surface text-ink-strong shadow-control"
+                        : "text-ink-muted hover:text-ink-strong"
+                    }`}
+                  >
+                    Week
+                  </button>
+                </fieldset>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 border-b border-border-hairline bg-surface-muted text-center text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              {WEEKDAY_LABELS.map((label) => (
+                <div key={label} className="py-2">
+                  {label}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-px bg-border-hairline">
+              {calendarWindow.cells.map((cell) => {
+                const daySummary = daySummaryByDate.get(cell.date);
+                const cellTotal = daySummary?.total_count ?? 0;
+                const cellLive = daySummary?.live_count ?? 0;
+                const isSelected = selectedCalendarDay === cell.date;
+                const isToday = cell.date === todayStr;
+
+                return (
+                  <button
+                    key={cell.date}
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-label={`${cell.date} — ${cellTotal === 1 ? "1 session" : `${cellTotal} sessions`}${cellLive > 0 ? `, ${cellLive} live` : ""}`}
+                    onClick={() => setSelectedCalendarDay(cell.date)}
+                    className={`flex min-h-24 flex-col items-start justify-between p-2.5 text-left transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                      isSelected
+                        ? "bg-surface-tint"
+                        : cell.inMonth
+                          ? "bg-surface hover:bg-canvas"
+                          : "bg-canvas-well text-ink-muted hover:bg-surface-muted"
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex h-6 min-w-6 items-center justify-center rounded-pill px-1.5 text-xs font-semibold tabular-nums ${
+                        isToday
+                          ? "bg-primary text-surface"
+                          : cell.inMonth
+                            ? "text-ink-strong"
+                            : "text-ink-muted"
+                      }`}
+                    >
+                      {cell.dayNum}
+                    </span>
+
+                    {cellTotal > 0 ? (
+                      <div className="flex w-full flex-wrap items-center gap-1 pt-2">
+                        <span className="rounded-xs border border-border-hairline bg-canvas-well px-1.5 py-0.5 text-xs font-medium text-ink-strong tabular-nums">
+                          {cellTotal}
+                        </span>
+                        {cellLive > 0 ? (
+                          <span className="rounded-xs border border-status-green-border bg-status-green-soft px-1.5 py-0.5 text-xs font-semibold text-status-green-text tabular-nums">
+                            {cellLive} live
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedCalendarDay && person ? (
+            <aside
+              aria-label={`Sessions on ${selectedCalendarDay}`}
+              className="rounded-md border border-border-hairline bg-surface p-4 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline pb-3">
+                <div>
+                  <p className="eyebrow-label">Day sessions</p>
+                  <h3 className="text-base font-semibold text-ink-strong tabular-nums">
+                    {selectedCalendarDay}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close day drawer"
+                  onClick={() => setSelectedCalendarDay(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {dayDrawerQuery.error ? (
+                <AlertBanner
+                  variant="error"
+                  message={
+                    dayDrawerQuery.error instanceof ApiRequestError
+                      ? dayDrawerQuery.error.message
+                      : "Unable to load sessions for selected day."
+                  }
+                />
+              ) : dayDrawerQuery.isPending ? (
+                <div className="space-y-2" aria-busy="true">
+                  <div className="h-12 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+                  <div className="h-12 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+                </div>
+              ) : (
+                <>
+                  {dayDrawerQuery.data &&
+                  dayDrawerQuery.data.totalCount > DAY_DRAWER_LIMIT ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-status-amber-border bg-status-amber-soft px-3.5 py-2.5 text-xs text-status-amber-text">
+                      <span className="font-medium tabular-nums">
+                        Showing {DAY_DRAWER_LIMIT} of{" "}
+                        {dayDrawerQuery.data.totalCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDateFilter({
+                            kind: "DAY",
+                            date: selectedCalendarDay,
+                          });
+                          setOffset(0);
+                          setSelectedCalendarDay(null);
+                          setViewMode("LIST");
+                        }}
+                        className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-semibold text-ink-strong hover:bg-surface-muted"
+                      >
+                        View day in List
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <SessionSummaryList
+                    sessions={dayDrawerQuery.data?.items ?? []}
+                    viewerRole={person.active_role}
+                    viewerId={person.id}
+                    emptyMessage="No teaching sessions recorded on this day."
+                  />
+                </>
+              )}
+            </aside>
+          ) : null}
+        </section>
+      )}
+
+      {canStart && startModalOpen && person ? (
         <StartSessionDialog
+          viewerRole={person.active_role}
           initialGroupType={initialGroupType}
           initialGroupId={initialGroupId}
           initialSubjectId={initialSubjectId}

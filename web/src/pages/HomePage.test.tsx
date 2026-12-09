@@ -140,12 +140,23 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(faculty);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 2,
+          special_group_count: 0,
+          session_count: 2,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         const lifecycle = url.searchParams.get("lifecycle_state");
         if (lifecycle === "LIVE") {
-          return jsonResponse({ items: [ownLive, peerLive] });
+          return jsonResponse({ items: [ownLive, peerLive], total_count: 2 });
         }
-        return jsonResponse({ items: [ownLive, peerLive] });
+        return jsonResponse({ items: [ownLive, peerLive], total_count: 2 });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -216,6 +227,23 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(student);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        if (shouldError) {
+          return jsonResponse(
+            { code: "INTERNAL_ERROR", message: "Backend error" },
+            500,
+          );
+        }
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 1,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         if (shouldError) {
           return jsonResponse(
@@ -225,9 +253,9 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         }
         const lifecycle = url.searchParams.get("lifecycle_state");
         if (lifecycle === "LIVE") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ items: [], total_count: 0 });
         }
-        return jsonResponse({ items: [endedSession] });
+        return jsonResponse({ items: [endedSession], total_count: 1 });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -251,8 +279,8 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       screen.queryByRole("heading", { name: "Live now" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: "View all sessions" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("link", { name: "View all sessions" }),
+    ).toHaveAttribute("href", "/sessions");
 
     unmount();
     shouldError = true;
@@ -331,11 +359,25 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(admin);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: sessions.length,
+          subject_count: 4,
+          person_count: 20,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         if (url.searchParams.get("lifecycle_state") === "LIVE") {
-          return jsonResponse({ items: [sessions[0]] });
+          return jsonResponse({ items: [sessions[0]], total_count: 1 });
         }
-        return jsonResponse({ items: sessions });
+        return jsonResponse({
+          items: sessions,
+          total_count: sessions.length,
+        });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -493,6 +535,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         sidebarLinks: [
           { label: "Home", href: "/" },
           { label: "My Profile", href: "/persons/user-student" },
+          { label: "Sessions", href: "/sessions" },
           { label: "Academic Cohort", href: "/groups" },
           { label: "Subjects", href: "/subjects" },
           { label: "Special Groups", href: "/special-groups" },
@@ -501,6 +544,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         ],
         workspaceLinks: [
           { label: "My Profile", href: "/persons/user-student" },
+          { label: "Sessions", href: "/sessions" },
           { label: "Academic Cohort", href: "/groups" },
           { label: "Subjects", href: "/subjects" },
           { label: "Special Groups", href: "/special-groups" },
@@ -524,8 +568,21 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         if (url.pathname === "/api/v1/persons/me") {
           return jsonResponse(person);
         }
+        if (url.pathname === "/api/v1/workspace-summary") {
+          return jsonResponse({
+            hierarchy_configured: true,
+            business_today: "2026-12-05",
+            academic_group_count: 1,
+            special_group_count: 0,
+            session_count: 0,
+            subject_count:
+              spec.role === "ADMIN" || spec.role === "MANAGEMENT" ? 3 : null,
+            person_count:
+              spec.role === "ADMIN" || spec.role === "MANAGEMENT" ? 12 : null,
+          });
+        }
         if (url.pathname === "/api/v1/sessions") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ items: [], total_count: 0 });
         }
         return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
       });
@@ -649,12 +706,23 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/academic-groups") {
         return jsonResponse({ items: [] });
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 1,
+          subject_count: activePerson.active_role === "ADMIN" ? 5 : null,
+          person_count: activePerson.active_role === "ADMIN" ? 15 : null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         sessionsGetCount += 1;
         if (activePerson.active_role === "ADMIN") {
-          return jsonResponse({ items: [adminLive] });
+          return jsonResponse({ items: [adminLive], total_count: 1 });
         }
-        return jsonResponse({ items: [facultyLive] });
+        return jsonResponse({ items: [facultyLive], total_count: 1 });
       }
       if (
         url.pathname === "/api/v1/auth/switch-context" &&
@@ -760,6 +828,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       lifecycle_state: "OPEN",
       effective_from: "2026-01-01",
       effective_to: null,
+      closed_at: null,
       created_at: "2026-01-01T00:00:00Z",
       members: [],
       instructors: [],
@@ -799,7 +868,7 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
         return jsonResponse({ items: [specialDetail] });
       }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [specialSession] });
+        return jsonResponse({ items: [specialSession], total_count: 1 });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -910,13 +979,31 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(faculty);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-06",
+          academic_group_count: 3,
+          special_group_count: 2,
+          session_count: 3,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         sessionsFetchCount += 1;
         if (url.searchParams.get("lifecycle_state") === "LIVE") {
-          return jsonResponse({ items: [ownLive] });
+          return jsonResponse({ items: [ownLive], total_count: 1 });
+        }
+        if (url.searchParams.get("lifecycle_state") === "ENDED") {
+          return jsonResponse({
+            items: [ownEditableEnded, peerEditableEnded],
+            total_count: 2,
+          });
         }
         return jsonResponse({
           items: [ownLive, ownEditableEnded, peerEditableEnded],
+          total_count: 3,
         });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
@@ -1032,11 +1119,22 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(student);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-06",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 1,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         if (url.searchParams.get("lifecycle_state") === "LIVE") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ items: [], total_count: 0 });
         }
-        return jsonResponse({ items: [manyGroupSession] });
+        return jsonResponse({ items: [manyGroupSession], total_count: 1 });
       }
       if (url.pathname === "/api/v1/sessions/multi-group-ended") {
         prefetchedSlugs.push("multi-group-ended");
@@ -1082,5 +1180,197 @@ describe("HomePage launchpad and Phase 1 navigation", () => {
     await waitFor(() => {
       expect(prefetchedSlugs).toContain("multi-group-ended");
     });
+  });
+
+  it("renders role-aware Day-0 launchpad via workspace-summary for ADMIN and STUDENT without rendering null counts", async () => {
+    const admin = makePerson({
+      id: "adm-day0",
+      name: "Admin DayZero",
+      roles: ["ADMIN"],
+      active_role: "ADMIN",
+      academic_group_count: 0,
+      special_group_count: 0,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(admin);
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: false,
+          business_today: "2026-12-08",
+          academic_group_count: 0,
+          special_group_count: 0,
+          session_count: 0,
+          subject_count: 4,
+          person_count: 18,
+        });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total_count: 0 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const adminDay0Heading = await screen.findByRole("heading", {
+      name: /Set up your institutional workspace/i,
+    });
+    const adminDay0Section = adminDay0Heading.closest("section");
+    expect(adminDay0Section).not.toBeNull();
+    expect(adminDay0Section).toHaveTextContent("4");
+    expect(adminDay0Section).toHaveTextContent("18");
+
+    unmount();
+    vi.restoreAllMocks();
+
+    const student = makePerson({
+      id: "stu-day0",
+      name: "Student DayZero",
+      roles: ["STUDENT"],
+      active_role: "STUDENT",
+      enrollment_number: "ENR-DAY0",
+      employee_id: null,
+      academic_group_count: 1,
+      special_group_count: 0,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(student);
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-08",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 0,
+          subject_count: null,
+          person_count: null,
+        });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total_count: 0 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const studentDay0Heading = await screen.findByRole("heading", {
+      name: /No teaching sessions recorded yet/i,
+    });
+    const studentDay0Section = studentDay0Heading.closest("section");
+    expect(studentDay0Section).not.toBeNull();
+    expect(studentDay0Section?.textContent).not.toContain("null");
+    expect(
+      within(studentDay0Section as HTMLElement).getByRole("link", {
+        name: "Browse sessions",
+      }),
+    ).toHaveAttribute("href", "/sessions");
+  });
+
+  it("queries recent sessions with limit=5 and surfaces editable <24h sessions outside top 5 via separate ENDED query", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+
+    const faculty = makePerson({
+      id: "fac-own",
+      name: "Prof. Own",
+      roles: ["FACULTY"],
+      active_role: "FACULTY",
+    });
+
+    const top5OtherSessions = Array.from({ length: 5 }, (_, idx) =>
+      makeSession({
+        id: `sess-top-${idx}`,
+        slug: `sess-top-${idx}`,
+        title: `Recent Peer Session ${idx + 1}`,
+        instructor_id: "fac-other",
+        instructor_name: "Prof. Other",
+        lifecycle_state: "LOCKED",
+      }),
+    );
+
+    const ownSixthEditable = makeSession({
+      id: "sess-6-own",
+      slug: "own-sixth-editable",
+      title: "Own Sixth Editable Session",
+      instructor_id: "fac-own",
+      instructor_name: "Prof. Own",
+      lifecycle_state: "ENDED",
+      started_at: "2026-12-06T05:00:00Z",
+      ended_at: "2026-12-06T06:00:00Z",
+      editable_until: "2026-12-07T06:00:00Z",
+    });
+
+    const seenQueries: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-06",
+          academic_group_count: 2,
+          special_group_count: 0,
+          session_count: 6,
+          subject_count: null,
+          person_count: null,
+        });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        seenQueries.push(url.search);
+        const lifecycle = url.searchParams.get("lifecycle_state");
+        if (lifecycle === "LIVE") {
+          return jsonResponse({ items: [], total_count: 0 });
+        }
+        if (lifecycle === "ENDED") {
+          return jsonResponse({ items: [ownSixthEditable], total_count: 1 });
+        }
+        return jsonResponse({ items: top5OtherSessions, total_count: 6 });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const editableSection = await screen.findByRole("region", {
+      name: "Editable window",
+    });
+    expect(
+      within(editableSection).getByRole("link", {
+        name: "Own Sixth Editable Session",
+      }),
+    ).toHaveAttribute("href", "/sessions/own-sixth-editable");
+    expect(seenQueries.some((q) => q.includes("limit=5"))).toBe(true);
+    expect(
+      seenQueries.some(
+        (q) => q.includes("lifecycle_state=ENDED") && q.includes("limit=100"),
+      ),
+    ).toBe(true);
   });
 });

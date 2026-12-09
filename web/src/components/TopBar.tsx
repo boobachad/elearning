@@ -31,11 +31,7 @@ interface Crumb {
   to?: string;
 }
 
-function buildBreadcrumbs(
-  pathname: string,
-  personId: string,
-  activeRole: Role,
-): Crumb[] {
+function buildBreadcrumbs(pathname: string, personId: string): Crumb[] {
   if (pathname === "/") {
     return [{ label: "Home" }];
   }
@@ -77,9 +73,6 @@ function buildBreadcrumbs(
     return [{ label: "Home", to: "/" }, { label: "Sessions" }];
   }
   if (pathname.startsWith("/sessions/")) {
-    if (activeRole === "STUDENT") {
-      return [{ label: "Home", to: "/" }, { label: "Session" }];
-    }
     return [
       { label: "Home", to: "/" },
       { label: "Sessions", to: "/sessions" },
@@ -145,11 +138,7 @@ export function TopBar({
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const crumbs = buildBreadcrumbs(
-    location.pathname,
-    person.id,
-    person.active_role,
-  );
+  const crumbs = buildBreadcrumbs(location.pathname, person.id);
   const canSwitchRoles = person.roles.length > 1;
 
   useEffect(() => {

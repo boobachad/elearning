@@ -744,7 +744,18 @@ describe("App shell, routing, role switching, and password settings", () => {
         return jsonResponse({ ...faculty, active_role: activeRole });
       }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 0,
+          subject_count: null,
+          person_count: null,
+        });
       }
       if (url.pathname === "/api/v1/sessions/algo-live-1") {
         return jsonResponse({
@@ -1000,7 +1011,10 @@ describe("App shell, routing, role switching, and password settings", () => {
         });
       }
       if (url.pathname === "/api/v1/sessions" && req.method === "GET") {
-        return jsonResponse({ items: [ownSession, peerSession] });
+        return jsonResponse({
+          items: [ownSession, peerSession],
+          total_count: 2,
+        });
       }
       if (url.pathname === "/api/v1/sessions" && req.method === "POST") {
         createAttempts += 1;
@@ -1251,6 +1265,17 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(guest);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 2,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
         const q = url.searchParams.get("q");
         if (q === "Algo") {
@@ -1291,9 +1316,10 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
                 groups: [],
               },
             ],
+            total_count: 2,
           });
         }
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
       }
       if (url.pathname === "/api/v1/academic-groups") {
         return jsonResponse({ items: [] });
@@ -1360,6 +1386,13 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
     await waitFor(() => {
       expect(within(dialog).getByText("Algo Own Session")).toBeInTheDocument();
     });
+    // Quick search bounds /api/v1/sessions with limit=5
+    expect(
+      requestedUrls.some(
+        (entry) =>
+          entry.startsWith("/api/v1/sessions?") && entry.includes("limit=5"),
+      ),
+    ).toBe(true);
     // No Peeping: peer instructor session is omitted from GUEST_INSTRUCTOR palette
     expect(
       within(dialog).queryByText("Algo Peer Secret"),
@@ -1418,7 +1451,18 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
         return jsonResponse(student);
       }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 0,
+          subject_count: null,
+          person_count: null,
+        });
       }
       if (url.pathname === "/api/v1/people") {
         return jsonResponse({ items: [] });
@@ -1462,11 +1506,28 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
       ).toBeInTheDocument();
     });
 
-    // Role-safe breadcrumb for STUDENT omits /sessions link
+    // Role-safe breadcrumb for STUDENT includes Sessions -> /sessions link
     const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(
-      within(breadcrumb).queryByRole("link", { name: "Sessions" }),
-    ).not.toBeInTheDocument();
+      within(breadcrumb).getByRole("link", { name: "Sessions" }),
+    ).toHaveAttribute("href", "/sessions");
+
+    // Command palette for STUDENT moves G S shortcut from Subjects to Sessions
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    const palette = await screen.findByRole("dialog", {
+      name: "Command palette",
+    });
+    const sessionsOpt = within(palette).getByRole("option", {
+      name: /Sessions/,
+    });
+    expect(sessionsOpt).toHaveTextContent("G S");
+    const subjectsOpt = within(palette).getByRole("option", {
+      name: /Subjects/,
+    });
+    expect(subjectsOpt).not.toHaveTextContent("G S");
+    fireEvent.click(
+      within(palette).getByRole("button", { name: "Close command palette" }),
+    );
 
     const sidebar = screen.getByRole("complementary", {
       name: "Primary navigation",
@@ -1480,12 +1541,12 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
       "false",
     );
 
-    // Chord G S navigates STUDENT to /subjects and keeps persisted expanded rail
+    // Chord G S navigates STUDENT to /sessions and keeps persisted expanded rail
     fireEvent.keyDown(document, { key: "g" });
     fireEvent.keyDown(document, { key: "s" });
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Subjects" }),
+        screen.getByRole("heading", { name: "Teaching sessions" }),
       ).toBeInTheDocument();
     });
     expect(sidebar).toHaveClass("w-56");
@@ -1498,7 +1559,7 @@ describe("Warm stone rail, Cmd+K CommandPalette, chord navigation, and role-safe
     fireEvent.keyDown(filterInput, { key: "g" });
     fireEvent.keyDown(filterInput, { key: "p" });
     expect(
-      screen.getByRole("heading", { name: "Subjects" }),
+      screen.getByRole("heading", { name: "Teaching sessions" }),
     ).toBeInTheDocument();
 
     // Outside input, G P navigates to /people

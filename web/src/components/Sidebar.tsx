@@ -61,6 +61,7 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
 
   if (role === "STUDENT") {
     items.push(
+      { to: "/sessions", label: "Sessions", icon: CalendarClock },
       { to: "/groups", label: "Academic Cohort", icon: GraduationCap },
       { to: "/subjects", label: "Subjects", icon: BookOpen },
       { to: "/special-groups", label: "Special Groups", icon: FolderKanban },

@@ -261,8 +261,19 @@ describe("AuditLogsPage", () => {
         if (url.pathname === "/api/v1/persons/me") {
           return jsonResponse(person);
         }
+        if (url.pathname === "/api/v1/workspace-summary") {
+          return jsonResponse({
+            hierarchy_configured: true,
+            business_today: "2026-12-05",
+            academic_group_count: 1,
+            special_group_count: 0,
+            session_count: 0,
+            subject_count: null,
+            person_count: null,
+          });
+        }
         if (url.pathname === "/api/v1/sessions") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ items: [], total_count: 0 });
         }
         if (url.pathname === "/api/v1/audit-logs") {
           auditApiCalled = true;

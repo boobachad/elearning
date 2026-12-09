@@ -115,7 +115,14 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
     },
   ];
 
-  if (role === "FACULTY" || role === "GUEST_INSTRUCTOR") {
+  if (role === "STUDENT") {
+    links.push({
+      to: "/sessions",
+      label: "Sessions",
+      description:
+        "Browse live and past teaching sessions, notes, and materials.",
+    });
+  } else if (role === "FACULTY" || role === "GUEST_INSTRUCTOR") {
     links.push({
       to: "/sessions",
       label: "My Sessions",
@@ -214,6 +221,8 @@ export function HomePage() {
   const { person } = useAuth();
   const queryClient = useQueryClient();
 
+  const isStudent = person?.active_role === "STUDENT";
+
   const liveSessionsQuery = useQuery({
     queryKey: ["home", "live-sessions", person?.id, person?.active_role],
     enabled: person !== null,
@@ -233,11 +242,37 @@ export function HomePage() {
     retry: false,
   });
 
+  const editableEndedQuery = useQuery({
+    queryKey: [
+      "home",
+      "editable-ended-sessions",
+      person?.id,
+      person?.active_role,
+    ],
+    enabled: person !== null && !isStudent,
+    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: { query: { lifecycle_state: "ENDED", limit: 100 } },
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load editable sessions.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
   const recentSessionsQuery = useQuery({
     queryKey: ["home", "recent-sessions", person?.id, person?.active_role],
     enabled: person !== null,
     queryFn: async (): Promise<TeachingSessionSummary[]> => {
-      const res = await apiClient.GET("/api/v1/sessions");
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: { query: { limit: 5 } },
+      });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
@@ -250,6 +285,24 @@ export function HomePage() {
     retry: false,
   });
 
+  const workspaceSummaryQuery = useQuery({
+    queryKey: ["workspace-summary", person?.id, person?.active_role],
+    enabled: person !== null,
+    staleTime: 0,
+    queryFn: async () => {
+      const res = await apiClient.GET("/api/v1/workspace-summary");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load workspace summary.",
+        );
+      }
+      return res.data;
+    },
+    retry: false,
+  });
+
   if (!person) {
     return null;
   }
@@ -258,10 +311,24 @@ export function HomePage() {
   const allSessions = recentSessionsQuery.data ?? [];
   const recentSessions = allSessions.slice(0, 5);
   const nowMs = Date.now();
-  const editableEndedSessions = allSessions.filter((session) =>
-    isEditableEndedSession(session, person, nowMs),
-  );
-  const canViewSessionsRoute = person.active_role !== "STUDENT";
+  const editableEndedSessions = isStudent
+    ? []
+    : (editableEndedQuery.data ?? []).filter((session) =>
+        isEditableEndedSession(session, person, nowMs),
+      );
+  const sessionsPending =
+    liveSessionsQuery.isPending ||
+    recentSessionsQuery.isPending ||
+    (!isStudent && editableEndedQuery.isPending);
+  const sessionsErrored =
+    liveSessionsQuery.isError || recentSessionsQuery.isError;
+  const showDayZeroLaunchpad =
+    !sessionsPending &&
+    !sessionsErrored &&
+    liveSessions.length === 0 &&
+    editableEndedSessions.length === 0 &&
+    recentSessions.length === 0;
+  const workspaceSummary = workspaceSummaryQuery.data;
   const quickLinks = buildWorkspaceLinks(person);
 
   return (
@@ -476,21 +543,19 @@ export function HomePage() {
                 >
                   Recent sessions
                 </h2>
-                {canViewSessionsRoute ? (
-                  <Link
-                    to="/sessions"
-                    onPointerEnter={() =>
-                      prefetchRouteIntent(queryClient, "/sessions", person)
-                    }
-                    onFocus={() =>
-                      prefetchRouteIntent(queryClient, "/sessions", person)
-                    }
-                    className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                  >
-                    <span>View all sessions</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                ) : null}
+                <Link
+                  to="/sessions"
+                  onPointerEnter={() =>
+                    prefetchRouteIntent(queryClient, "/sessions", person)
+                  }
+                  onFocus={() =>
+                    prefetchRouteIntent(queryClient, "/sessions", person)
+                  }
+                  className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <span>View all sessions</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
               </div>
 
               <SessionTimeline
@@ -499,6 +564,143 @@ export function HomePage() {
                 viewerId={person.id}
                 emptyMessage=""
               />
+            </section>
+          ) : showDayZeroLaunchpad ? (
+            <section
+              aria-labelledby="day-zero-heading"
+              className="space-y-4 rounded-md border border-border-hairline bg-surface p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="eyebrow-label">Workspace overview</p>
+                {workspaceSummary?.business_today ? (
+                  <span className="mono-id rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs font-medium text-ink-muted tabular-nums">
+                    {workspaceSummary.business_today}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <h2
+                  id="day-zero-heading"
+                  className="text-lg font-semibold text-ink-strong"
+                >
+                  {canManageAcademic(person.active_role) &&
+                  workspaceSummary &&
+                  !workspaceSummary.hierarchy_configured
+                    ? "Set up your institutional workspace"
+                    : "No teaching sessions recorded yet"}
+                </h2>
+                <p className="text-sm text-ink-muted">
+                  {canManageAcademic(person.active_role)
+                    ? workspaceSummary && !workspaceSummary.hierarchy_configured
+                      ? "Configure your academic hierarchy, cohorts, subjects, and people directory so instructors can start live sessions."
+                      : "Cohorts are ready. Create additional groups, manage subjects, or inspect teaching sessions as instructors go live."
+                    : person.active_role === "STUDENT"
+                      ? "When instructors start sessions for your cohort or special groups, live streams, notes, and materials will appear here."
+                      : "Start a live teaching session for an open academic cohort or special group to publish notes and materials."}
+                </p>
+              </div>
+
+              {workspaceSummary ? (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div className="rounded-sm border border-border-hairline bg-canvas-well p-3">
+                    <p className="text-xs font-medium text-ink-muted">
+                      Academic groups
+                    </p>
+                    <p className="mt-1 text-lg font-semibold text-ink-strong tabular-nums">
+                      {workspaceSummary.academic_group_count}
+                    </p>
+                  </div>
+                  <div className="rounded-sm border border-border-hairline bg-canvas-well p-3">
+                    <p className="text-xs font-medium text-ink-muted">
+                      Special groups
+                    </p>
+                    <p className="mt-1 text-lg font-semibold text-ink-strong tabular-nums">
+                      {workspaceSummary.special_group_count}
+                    </p>
+                  </div>
+                  <div className="rounded-sm border border-border-hairline bg-canvas-well p-3">
+                    <p className="text-xs font-medium text-ink-muted">
+                      Sessions
+                    </p>
+                    <p className="mt-1 text-lg font-semibold text-ink-strong tabular-nums">
+                      {workspaceSummary.session_count}
+                    </p>
+                  </div>
+                  {workspaceSummary.subject_count !== null ? (
+                    <div className="rounded-sm border border-border-hairline bg-canvas-well p-3">
+                      <p className="text-xs font-medium text-ink-muted">
+                        Subjects
+                      </p>
+                      <p className="mt-1 text-lg font-semibold text-ink-strong tabular-nums">
+                        {workspaceSummary.subject_count}
+                      </p>
+                    </div>
+                  ) : null}
+                  {workspaceSummary.person_count !== null ? (
+                    <div className="rounded-sm border border-border-hairline bg-canvas-well p-3">
+                      <p className="text-xs font-medium text-ink-muted">
+                        People
+                      </p>
+                      <p className="mt-1 text-lg font-semibold text-ink-strong tabular-nums">
+                        {workspaceSummary.person_count}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {canManageAcademic(person.active_role) ? (
+                  <>
+                    <Link
+                      to="/groups"
+                      className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      <span>Configure cohorts</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      to="/imports"
+                      className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                    >
+                      Bulk import
+                    </Link>
+                  </>
+                ) : person.active_role === "STUDENT" ? (
+                  <>
+                    <Link
+                      to="/sessions"
+                      className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      <span>Browse sessions</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      to="/groups"
+                      className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                    >
+                      Academic Cohort
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      to="/sessions?start=1"
+                      className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      <span>Start session</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      to="/sessions"
+                      className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                    >
+                      Browse sessions
+                    </Link>
+                  </>
+                )}
+              </div>
             </section>
           ) : null}
         </div>

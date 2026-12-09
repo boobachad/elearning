@@ -599,8 +599,19 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       if (url.pathname === "/api/v1/persons/me") {
         return jsonResponse(faculty);
       }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse({
+          hierarchy_configured: true,
+          business_today: "2026-12-05",
+          academic_group_count: 1,
+          special_group_count: 0,
+          session_count: 0,
+          subject_count: null,
+          person_count: null,
+        });
+      }
       if (url.pathname === "/api/v1/sessions") {
-        return jsonResponse({ items: [] });
+        return jsonResponse({ items: [], total_count: 0 });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });

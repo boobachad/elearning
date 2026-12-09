@@ -282,8 +282,7 @@ function AuthenticatedLayout() {
         } else if (key === "g") {
           targetRoute = "/groups";
         } else if (key === "s") {
-          targetRoute =
-            person.active_role === "STUDENT" ? "/subjects" : "/sessions";
+          targetRoute = "/sessions";
         } else if (key === "p") {
           targetRoute = "/people";
         }
