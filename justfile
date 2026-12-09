@@ -31,12 +31,17 @@ dev-deps:
 dev-deps-down:
     docker compose down
 
-# Build production single binary, bootstrap CLI, and seed CLI
-build:
+# Build production single binary and bootstrap CLI (pass `seed` or `all` to also build bin/seed)
+build *targets:
     bun run --cwd web build
     go build -o bin/server ./cmd/server
     go build -o bin/bootstrap-admin ./cmd/bootstrap-admin
-    go build -o bin/seed ./cmd/seed
+    @for target in {{targets}}; do \
+        case "$target" in \
+            seed|all) echo "go build -o bin/seed ./cmd/seed" && go build -o bin/seed ./cmd/seed ;; \
+            *) echo "Unknown build target: $target (valid: seed, all)" >&2; exit 1 ;; \
+        esac; \
+    done
 
 # Populate local PostgreSQL 17 and MinIO with realistic institutional seed data (idempotent)
 seed:
