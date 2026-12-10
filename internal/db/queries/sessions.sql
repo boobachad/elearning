@@ -41,7 +41,12 @@ FROM teaching_sessions ts
 JOIN session_groups sg ON sg.session_id = ts.id
 WHERE ts.ended_at IS NULL
   AND sg.academic_group_id = ANY(sqlc.arg(academic_group_ids)::uuid[])
-  AND (sqlc.narg(exclude_session_id)::uuid IS NULL OR ts.id != sqlc.narg(exclude_session_id)::uuid);
+  AND (sqlc.narg(exclude_session_id)::uuid IS NULL OR ts.id != sqlc.narg(exclude_session_id)::uuid)
+  AND (
+      sqlc.narg(sub_batch_id)::uuid IS NULL
+      OR ts.sub_batch_id IS NULL
+      OR ts.sub_batch_id = sqlc.narg(sub_batch_id)::uuid
+  );
 
 -- name: CountLiveSessionsForSpecialGroups :one
 SELECT count(DISTINCT ts.id)::bigint
@@ -52,9 +57,9 @@ WHERE ts.ended_at IS NULL
   AND (sqlc.narg(exclude_session_id)::uuid IS NULL OR ts.id != sqlc.narg(exclude_session_id)::uuid);
 
 -- name: CreateTeachingSession :one
-INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, anchor_id, title, group_type, subject_id, instructor_id, started_at, ended_at, created_at, updated_at;
+INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, ended_at, created_at, updated_at;
 
 -- name: InsertSessionAcademicGroup :exec
 INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
@@ -95,6 +100,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -110,6 +117,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.anchor_id = $1;
 
 -- name: GetTeachingSessionByID :one
@@ -121,6 +129,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -136,6 +146,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.id = $1;
 
 -- name: GetTeachingSessionForUpdate :one
@@ -145,6 +156,7 @@ SELECT
     title,
     group_type,
     subject_id,
+    sub_batch_id,
     instructor_id,
     started_at,
     ended_at,
@@ -183,6 +195,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -198,6 +212,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE (sqlc.narg(group_type)::text IS NULL OR ts.group_type = sqlc.narg(group_type)::text)
   AND (
       sqlc.narg(academic_group_id)::uuid IS NULL

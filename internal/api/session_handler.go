@@ -173,6 +173,7 @@ func (s *Server) CreateSession(ctx context.Context, request CreateSessionRequest
 		SubjectID:        subjectID,
 		AcademicGroupIDs: academicIDs,
 		SpecialGroupIDs:  specialIDs,
+		SubBatchID:       (*uuid.UUID)(request.Body.SubBatchId),
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -814,6 +815,13 @@ func toAPISessionSummary(s session.SessionSummary) TeachingSessionSummary {
 			GroupType: SessionGroupType(g.GroupType),
 		})
 	}
+	var subBatch *SubBatchRef
+	if s.SubBatch != nil {
+		subBatch = &SubBatchRef{
+			Id:   openapi_types.UUID(s.SubBatch.ID),
+			Name: s.SubBatch.Name,
+		}
+	}
 	return TeachingSessionSummary{
 		Id:             openapi_types.UUID(s.ID),
 		AnchorId:       s.AnchorID,
@@ -823,6 +831,7 @@ func toAPISessionSummary(s session.SessionSummary) TeachingSessionSummary {
 		SubjectId:      subID,
 		SubjectCode:    s.SubjectCode,
 		SubjectName:    s.SubjectName,
+		SubBatch:       subBatch,
 		InstructorId:   openapi_types.UUID(s.InstructorID),
 		InstructorName: s.InstructorName,
 		LifecycleState: SessionLifecycleState(s.LifecycleState),
@@ -896,6 +905,7 @@ func toAPISessionDetail(d session.SessionDetail) TeachingSessionDetail {
 		SubjectId:        sum.SubjectId,
 		SubjectCode:      sum.SubjectCode,
 		SubjectName:      sum.SubjectName,
+		SubBatch:         sum.SubBatch,
 		InstructorId:     sum.InstructorId,
 		InstructorName:   sum.InstructorName,
 		LifecycleState:   sum.LifecycleState,

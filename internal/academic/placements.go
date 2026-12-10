@@ -44,6 +44,17 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 		if err != nil {
 			return AcademicGroupRoster{}, fmt.Errorf("decode student id: %w", err)
 		}
+		var subBatch *SubBatchRef
+		if r.SubBatchID.Valid && r.SubBatchName != nil {
+			sbID, sbErr := uuidFromPG(r.SubBatchID)
+			if sbErr != nil {
+				return AcademicGroupRoster{}, fmt.Errorf("decode sub_batch id: %w", sbErr)
+			}
+			subBatch = &SubBatchRef{
+				ID:   sbID,
+				Name: *r.SubBatchName,
+			}
+		}
 		members = append(members, RosterMember{
 			MembershipID:     memID,
 			StudentID:        stuID,
@@ -54,6 +65,7 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 			EndedAt:          optionalTimestamptzFromPG(r.EndedAt),
 			IsActive:         r.IsActive,
 			OriginIntake:     trimOptionalString(&r.OriginIntake),
+			SubBatch:         subBatch,
 		})
 	}
 	return AcademicGroupRoster{
@@ -63,7 +75,7 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 }
 
 // CreateInitialPlacement places an ACTIVE STUDENT into an OPEN AcademicGroup starting at startedAt.
-func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID uuid.UUID, startedAt time.Time) (StudentPlacement, error) {
+func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID uuid.UUID, startedAt time.Time, subBatchID *uuid.UUID) (StudentPlacement, error) {
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
@@ -77,6 +89,14 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 		}
 		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, groupID); grpErr != nil {
 			return grpErr
+		}
+		var sbRef *SubBatchRef
+		if subBatchID != nil {
+			ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, groupID, *subBatchID)
+			if sbErr != nil {
+				return sbErr
+			}
+			sbRef = &ref
 		}
 
 		row, insErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
@@ -94,10 +114,23 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 			return fmt.Errorf("create initial placement: %w", insErr)
 		}
 
+		if sbRef != nil {
+			if _, sbInsErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+				AcademicGroupID:    pgUUID(groupID),
+				SubBatchID:         pgUUID(sbRef.ID),
+				ParentMembershipID: row.ID,
+				StudentID:          pgUUID(studentID),
+				StartedAt:          pgTimestamptz(startedAt),
+			}); sbInsErr != nil {
+				return classifyPlacementConstraintError(fmt.Errorf("create initial sub-batch membership: %w", sbInsErr))
+			}
+		}
+
 		mapped, mapErr := toStudentPlacement(row)
 		if mapErr != nil {
 			return mapErr
 		}
+		mapped.SubBatch = sbRef
 		placement = mapped
 		return nil
 	})
@@ -109,7 +142,7 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 
 // TransitionPlacement (Progression) atomically closes the student's active membership at effectiveAt
 // and opens a new membership in targetGroupID starting at effectiveAt.
-func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGroupID uuid.UUID, effectiveAt time.Time) (StudentPlacement, error) {
+func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGroupID uuid.UUID, effectiveAt time.Time, subBatchID *uuid.UUID) (StudentPlacement, error) {
 	if effectiveAt.IsZero() {
 		return StudentPlacement{}, badRequestError(ErrCodeBadRequest, "effective_at is required")
 	}
@@ -123,6 +156,14 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 		}
 		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
 			return grpErr
+		}
+		var sbRef *SubBatchRef
+		if subBatchID != nil {
+			ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, targetGroupID, *subBatchID)
+			if sbErr != nil {
+				return sbErr
+			}
+			sbRef = &ref
 		}
 
 		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(studentID))
@@ -139,6 +180,10 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 		}
 		if currentGroupID == targetGroupID {
 			return conflictError(ErrCodeAlreadyInTargetGroup, "Student is already placed in the target academic group")
+		}
+
+		if err := closeActiveChildSubBatchTx(ctx, qtx, active.ID, effectiveAt); err != nil {
+			return err
 		}
 
 		if _, closeErr := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
@@ -169,10 +214,23 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 			return fmt.Errorf("open target placement: %w", insErr)
 		}
 
+		if sbRef != nil {
+			if _, sbInsErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+				AcademicGroupID:    pgUUID(targetGroupID),
+				SubBatchID:         pgUUID(sbRef.ID),
+				ParentMembershipID: row.ID,
+				StudentID:          pgUUID(studentID),
+				StartedAt:          pgTimestamptz(effectiveAt),
+			}); sbInsErr != nil {
+				return classifyPlacementConstraintError(fmt.Errorf("open target sub-batch membership: %w", sbInsErr))
+			}
+		}
+
 		mapped, mapErr := toStudentPlacement(row)
 		if mapErr != nil {
 			return mapErr
 		}
+		mapped.SubBatch = sbRef
 		placement = mapped
 		return nil
 	})
@@ -182,9 +240,13 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 	return placement, nil
 }
 
-// CorrectionPlacement updates academic_group_id in-place on the student's active membership,
+// CorrectionPlacement updates academic_group_id (and optional sub-batch) in-place on the student's active membership,
 // preserving the original started_at timestamp.
-func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGroupID uuid.UUID) (StudentPlacement, error) {
+func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGroupID uuid.UUID, opts CorrectionPlacementOptions) (StudentPlacement, error) {
+	if opts.SubBatchID != nil && opts.ClearSubBatch {
+		return StudentPlacement{}, badRequestError(ErrCodeBadRequest, "sub_batch_id and clear_sub_batch cannot both be set")
+	}
+
 	var placement StudentPlacement
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
@@ -195,6 +257,14 @@ func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGrou
 		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
 			return grpErr
 		}
+		var sbRef *SubBatchRef
+		if opts.SubBatchID != nil {
+			ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, targetGroupID, *opts.SubBatchID)
+			if sbErr != nil {
+				return sbErr
+			}
+			sbRef = &ref
+		}
 
 		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(studentID))
 		if err != nil {
@@ -203,19 +273,91 @@ func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGrou
 			}
 			return fmt.Errorf("lock active placement: %w", err)
 		}
+		currentGroupID, err := uuidFromPG(active.AcademicGroupID)
+		if err != nil {
+			return fmt.Errorf("decode current academic group id: %w", err)
+		}
 
-		row, updErr := qtx.CorrectStudentMembershipGroup(ctx, db.CorrectStudentMembershipGroupParams{
-			ID:              active.ID,
-			AcademicGroupID: pgUUID(targetGroupID),
-		})
-		if updErr != nil {
-			return fmt.Errorf("correct student placement: %w", updErr)
+		var row db.AcademicGroupMembership
+		if currentGroupID != targetGroupID {
+			// Delete child sub-batch rows before updating academic_group_id to satisfy composite FKs.
+			if delErr := qtx.DeleteAllSubBatchMembershipsByParentID(ctx, active.ID); delErr != nil {
+				return fmt.Errorf("clear child sub-batch memberships on group correction: %w", delErr)
+			}
+			updRow, updErr := qtx.CorrectStudentMembershipGroup(ctx, db.CorrectStudentMembershipGroupParams{
+				ID:              active.ID,
+				AcademicGroupID: pgUUID(targetGroupID),
+			})
+			if updErr != nil {
+				return fmt.Errorf("correct student placement: %w", updErr)
+			}
+			row = updRow
+			if sbRef != nil {
+				if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+					AcademicGroupID:    pgUUID(targetGroupID),
+					SubBatchID:         pgUUID(sbRef.ID),
+					ParentMembershipID: row.ID,
+					StudentID:          pgUUID(studentID),
+					StartedAt:          row.StartedAt,
+				}); insErr != nil {
+					return classifyPlacementConstraintError(fmt.Errorf("create corrected sub-batch membership: %w", insErr))
+				}
+			}
+		} else {
+			row = active
+			switch {
+			case opts.ClearSubBatch:
+				if delErr := qtx.DeleteActiveSubBatchMembershipByParentID(ctx, active.ID); delErr != nil {
+					return fmt.Errorf("delete active sub-batch membership: %w", delErr)
+				}
+			case sbRef != nil:
+				_, updSBErr := qtx.UpdateActiveSubBatchMembershipSubBatch(ctx, db.UpdateActiveSubBatchMembershipSubBatchParams{
+					ParentMembershipID: active.ID,
+					SubBatchID:         pgUUID(sbRef.ID),
+				})
+				if updSBErr != nil {
+					if !errors.Is(updSBErr, pgx.ErrNoRows) {
+						return fmt.Errorf("swap active sub-batch membership: %w", updSBErr)
+					}
+					nextStart, nextErr := qtx.GetNextSubBatchStartedAtByParentID(ctx, db.GetNextSubBatchStartedAtByParentIDParams{
+						ParentMembershipID: active.ID,
+						Fallback:           active.StartedAt,
+					})
+					if nextErr != nil {
+						return fmt.Errorf("compute next sub-batch started_at: %w", nextErr)
+					}
+					if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+						AcademicGroupID:    pgUUID(targetGroupID),
+						SubBatchID:         pgUUID(sbRef.ID),
+						ParentMembershipID: active.ID,
+						StudentID:          pgUUID(studentID),
+						StartedAt:          nextStart,
+					}); insErr != nil {
+						return classifyPlacementConstraintError(fmt.Errorf("insert corrected sub-batch membership: %w", insErr))
+					}
+				}
+			default:
+				existingSB, sbErr := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, active.ID)
+				if sbErr == nil {
+					existingID, idErr := uuidFromPG(existingSB.SubBatchID)
+					if idErr != nil {
+						return fmt.Errorf("decode existing sub_batch_id: %w", idErr)
+					}
+					sbRef = &SubBatchRef{
+						ID:   existingID,
+						Name: existingSB.SubBatchName,
+					}
+				} else if !errors.Is(sbErr, pgx.ErrNoRows) {
+					return fmt.Errorf("load active sub-batch membership: %w", sbErr)
+				}
+			}
 		}
 
 		mapped, mapErr := toStudentPlacement(row)
 		if mapErr != nil {
 			return mapErr
 		}
+		mapped.SubBatch = sbRef
 		placement = mapped
 		return nil
 	})
@@ -247,6 +389,10 @@ func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, ef
 			return fmt.Errorf("lock active placement: %w", err)
 		}
 
+		if err := closeActiveChildSubBatchTx(ctx, qtx, active.ID, effectiveAt); err != nil {
+			return err
+		}
+
 		row, closeErr := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
 			ID:      active.ID,
 			EndedAt: pgTimestamptz(effectiveAt),
@@ -272,6 +418,29 @@ func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, ef
 		return StudentPlacement{}, err
 	}
 	return placement, nil
+}
+
+func closeActiveChildSubBatchTx(ctx context.Context, qtx *db.Queries, parentMembershipPG pgtype.UUID, effectiveAt time.Time) error {
+	child, err := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, parentMembershipPG)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("lock active sub-batch membership: %w", err)
+	}
+	if !effectiveAt.After(child.StartedAt.Time.UTC()) {
+		return badRequestError(ErrCodeInvalidPlacementInterval, "effective_at must be strictly after the active sub-batch membership started_at")
+	}
+	if _, closeErr := qtx.CloseSubBatchMembershipByID(ctx, db.CloseSubBatchMembershipByIDParams{
+		ID:      child.ID,
+		EndedAt: pgTimestamptz(effectiveAt),
+	}); closeErr != nil {
+		if isCheckViolation(closeErr) {
+			return badRequestError(ErrCodeInvalidPlacementInterval, "effective_at must be strictly after the active sub-batch membership started_at")
+		}
+		return fmt.Errorf("close active sub-batch membership: %w", closeErr)
+	}
+	return nil
 }
 
 func (s *Service) ensureTargetGroupOpen(ctx context.Context, q *db.Queries, groupID uuid.UUID) error {
@@ -322,12 +491,13 @@ const (
 var errBatchChunkConflict = errors.New("batch chunk conflict")
 
 type activeMembershipItem struct {
-	membershipID     uuid.UUID
-	academicGroupID  uuid.UUID
-	studentID        uuid.UUID
-	startedAt        time.Time
-	studentName      string
-	enrollmentNumber string
+	membershipID            uuid.UUID
+	academicGroupID         uuid.UUID
+	studentID               uuid.UUID
+	startedAt               time.Time
+	studentName             string
+	enrollmentNumber        string
+	activeSubBatchStartedAt *time.Time
 }
 
 type resolvedPromoteTarget struct {
@@ -761,8 +931,11 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 				excludedCount++
 				continue
 			}
-			if !input.EffectiveAt.After(m.startedAt) {
+			if !input.EffectiveAt.After(m.startedAt) || (m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt)) {
 				msg := "effective_at must be strictly after the current placement started_at"
+				if m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt) {
+					msg = "effective_at must be strictly after the active sub-batch membership started_at"
+				}
 				ineligible = append(ineligible, BulkIneligibleStudent{
 					StudentID:        m.studentID,
 					Name:             m.studentName,
@@ -856,6 +1029,12 @@ func (s *Service) executePromoteChunked(ctx context.Context, items []promoteElig
 			if len(closedIDs) != len(chunk) {
 				return errBatchChunkConflict
 			}
+			if err := qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
+				ParentMembershipIds: memIDs,
+				EndedAt:             effPG,
+			}); err != nil {
+				return err
+			}
 			if err := qtx.CreateStudentMembershipsBatch(ctx, db.CreateStudentMembershipsBatchParams{
 				AcademicGroupIds: targetIDs,
 				StudentIds:       studentIDs,
@@ -883,6 +1062,12 @@ func (s *Service) executePromoteChunked(ctx context.Context, items []promoteElig
 					if errors.Is(err, pgx.ErrNoRows) {
 						return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
 					}
+					return classifyPlacementConstraintError(err)
+				}
+				if err := qtx.CloseSubBatchMembershipByParentID(ctx, db.CloseSubBatchMembershipByParentIDParams{
+					ParentMembershipID: pgUUID(item.membershipID),
+					EndedAt:            effPG,
+				}); err != nil {
 					return classifyPlacementConstraintError(err)
 				}
 				if _, err := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
@@ -1059,8 +1244,11 @@ func (s *Service) buildBulkConcludePlan(ctx context.Context, viewer auth.Session
 				excludedCount++
 				continue
 			}
-			if !input.EffectiveAt.After(m.startedAt) {
+			if !input.EffectiveAt.After(m.startedAt) || (m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt)) {
 				msg := "effective_at must be strictly after the current placement started_at"
+				if m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt) {
+					msg = "effective_at must be strictly after the active sub-batch membership started_at"
+				}
 				ineligible = append(ineligible, BulkIneligibleStudent{
 					StudentID:        m.studentID,
 					Name:             m.studentName,
@@ -1139,6 +1327,12 @@ func (s *Service) executeConcludeChunked(ctx context.Context, items []concludeEl
 			if len(closedIDs) != len(chunk) {
 				return errBatchChunkConflict
 			}
+			if err := qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
+				ParentMembershipIds: memIDs,
+				EndedAt:             effPG,
+			}); err != nil {
+				return err
+			}
 			return nil
 		})
 		if chunkErr == nil {
@@ -1159,6 +1353,12 @@ func (s *Service) executeConcludeChunked(ctx context.Context, items []concludeEl
 					if errors.Is(err, pgx.ErrNoRows) {
 						return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
 					}
+					return classifyPlacementConstraintError(err)
+				}
+				if err := qtx.CloseSubBatchMembershipByParentID(ctx, db.CloseSubBatchMembershipByParentIDParams{
+					ParentMembershipID: pgUUID(item.membershipID),
+					EndedAt:            effPG,
+				}); err != nil {
 					return classifyPlacementConstraintError(err)
 				}
 				return nil
@@ -1210,12 +1410,12 @@ func (s *Service) ExportRostersCSV(ctx context.Context, viewer auth.SessionPrinc
 	buf.WriteString(csvUTF8BOM)
 	w := csv.NewWriter(&buf)
 
-	headers := make([]string, 0, 6+len(cfg.Levels))
+	headers := make([]string, 0, 7+len(cfg.Levels))
 	headers = append(headers, "enrollment_number", "email", "name")
 	for _, lvl := range cfg.Levels {
 		headers = append(headers, sanitizeCSVCell(lvl.Key))
 	}
-	headers = append(headers, "effective_at", "effective_from", "effective_to")
+	headers = append(headers, "sub_batch", "effective_at", "effective_from", "effective_to")
 	if err := w.Write(headers); err != nil {
 		return "", fmt.Errorf("write roster csv header: %w", err)
 	}
@@ -1238,7 +1438,7 @@ func (s *Service) ExportRostersCSV(ctx context.Context, viewer auth.SessionPrinc
 			}
 			record = append(record, sanitizeCSVCell(val))
 		}
-		record = append(record, "", "", "")
+		record = append(record, sanitizeCSVCell(r.SubBatchName), "", "", "")
 		if err := w.Write(record); err != nil {
 			return "", fmt.Errorf("write roster csv row: %w", err)
 		}
@@ -1292,12 +1492,13 @@ func (s *Service) fetchActiveMembershipsByGroupIDs(ctx context.Context, groupIDs
 			return nil, fmt.Errorf("decode student_id: %w", err)
 		}
 		byGrp[grpID] = append(byGrp[grpID], activeMembershipItem{
-			membershipID:     memID,
-			academicGroupID:  grpID,
-			studentID:        stuID,
-			startedAt:        r.StartedAt.Time.UTC(),
-			studentName:      r.StudentName,
-			enrollmentNumber: r.EnrollmentNumber,
+			membershipID:            memID,
+			academicGroupID:         grpID,
+			studentID:               stuID,
+			startedAt:               r.StartedAt.Time.UTC(),
+			studentName:             r.StudentName,
+			enrollmentNumber:        r.EnrollmentNumber,
+			activeSubBatchStartedAt: optionalTimestamptzFromPG(r.SubBatchStartedAt),
 		})
 	}
 	return byGrp, nil

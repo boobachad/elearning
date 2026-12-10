@@ -2375,7 +2375,7 @@ func (s *Service) executeValidRowFallback(
 
 	case OpCorrection:
 		data := row.parsed.(correctionData)
-		_, err := s.academic.CorrectionPlacement(ctx, data.studentID, data.targetGroupID)
+		_, err := s.academic.CorrectionPlacement(ctx, data.studentID, data.targetGroupID, academic.CorrectionPlacementOptions{})
 		return err
 
 	case OpStudentConclude:

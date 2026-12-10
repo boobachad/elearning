@@ -58,15 +58,21 @@ JOIN session_groups sg ON sg.session_id = ts.id
 WHERE ts.ended_at IS NULL
   AND sg.academic_group_id = ANY($1::uuid[])
   AND ($2::uuid IS NULL OR ts.id != $2::uuid)
+  AND (
+      $3::uuid IS NULL
+      OR ts.sub_batch_id IS NULL
+      OR ts.sub_batch_id = $3::uuid
+  )
 `
 
 type CountLiveSessionsForAcademicGroupsParams struct {
 	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
 	ExcludeSessionID pgtype.UUID   `json:"exclude_session_id"`
+	SubBatchID       pgtype.UUID   `json:"sub_batch_id"`
 }
 
 func (q *Queries) CountLiveSessionsForAcademicGroups(ctx context.Context, arg CountLiveSessionsForAcademicGroupsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countLiveSessionsForAcademicGroups, arg.AcademicGroupIds, arg.ExcludeSessionID)
+	row := q.db.QueryRow(ctx, countLiveSessionsForAcademicGroups, arg.AcademicGroupIds, arg.ExcludeSessionID, arg.SubBatchID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -312,9 +318,9 @@ func (q *Queries) CreateSessionTextBlock(ctx context.Context, arg CreateSessionT
 }
 
 const createTeachingSession = `-- name: CreateTeachingSession :one
-INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, anchor_id, title, group_type, subject_id, instructor_id, started_at, ended_at, created_at, updated_at
+INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, ended_at, created_at, updated_at
 `
 
 type CreateTeachingSessionParams struct {
@@ -322,6 +328,7 @@ type CreateTeachingSessionParams struct {
 	Title        string      `json:"title"`
 	GroupType    string      `json:"group_type"`
 	SubjectID    pgtype.UUID `json:"subject_id"`
+	SubBatchID   pgtype.UUID `json:"sub_batch_id"`
 	InstructorID pgtype.UUID `json:"instructor_id"`
 }
 
@@ -331,6 +338,7 @@ type CreateTeachingSessionRow struct {
 	Title        string             `json:"title"`
 	GroupType    string             `json:"group_type"`
 	SubjectID    pgtype.UUID        `json:"subject_id"`
+	SubBatchID   pgtype.UUID        `json:"sub_batch_id"`
 	InstructorID pgtype.UUID        `json:"instructor_id"`
 	StartedAt    pgtype.Timestamptz `json:"started_at"`
 	EndedAt      pgtype.Timestamptz `json:"ended_at"`
@@ -344,6 +352,7 @@ func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingS
 		arg.Title,
 		arg.GroupType,
 		arg.SubjectID,
+		arg.SubBatchID,
 		arg.InstructorID,
 	)
 	var i CreateTeachingSessionRow
@@ -353,6 +362,7 @@ func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingS
 		&i.Title,
 		&i.GroupType,
 		&i.SubjectID,
+		&i.SubBatchID,
 		&i.InstructorID,
 		&i.StartedAt,
 		&i.EndedAt,
@@ -691,6 +701,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -706,6 +718,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.anchor_id = $1
 `
 
@@ -717,6 +730,8 @@ type GetTeachingSessionByAnchorIDRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
+	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
+	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -738,6 +753,8 @@ func (q *Queries) GetTeachingSessionByAnchorID(ctx context.Context, anchorID str
 		&i.SubjectID,
 		&i.SubjectCode,
 		&i.SubjectName,
+		&i.SubBatchID,
+		&i.SubBatchName,
 		&i.InstructorID,
 		&i.InstructorName,
 		&i.StartedAt,
@@ -759,6 +776,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -774,6 +793,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.id = $1
 `
 
@@ -785,6 +805,8 @@ type GetTeachingSessionByIDRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
+	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
+	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -806,6 +828,8 @@ func (q *Queries) GetTeachingSessionByID(ctx context.Context, id pgtype.UUID) (G
 		&i.SubjectID,
 		&i.SubjectCode,
 		&i.SubjectName,
+		&i.SubBatchID,
+		&i.SubBatchName,
 		&i.InstructorID,
 		&i.InstructorName,
 		&i.StartedAt,
@@ -825,6 +849,7 @@ SELECT
     title,
     group_type,
     subject_id,
+    sub_batch_id,
     instructor_id,
     started_at,
     ended_at,
@@ -846,6 +871,7 @@ type GetTeachingSessionForUpdateRow struct {
 	Title          string             `json:"title"`
 	GroupType      string             `json:"group_type"`
 	SubjectID      pgtype.UUID        `json:"subject_id"`
+	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
 	EndedAt        pgtype.Timestamptz `json:"ended_at"`
@@ -863,6 +889,7 @@ func (q *Queries) GetTeachingSessionForUpdate(ctx context.Context, id pgtype.UUI
 		&i.Title,
 		&i.GroupType,
 		&i.SubjectID,
+		&i.SubBatchID,
 		&i.InstructorID,
 		&i.StartedAt,
 		&i.EndedAt,
@@ -1175,6 +1202,8 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
+    ts.sub_batch_id,
+    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -1190,6 +1219,7 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
+LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ($1::text IS NULL OR ts.group_type = $1::text)
   AND (
       $2::uuid IS NULL
@@ -1352,6 +1382,8 @@ type ListTeachingSessionsRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
+	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
+	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -1393,6 +1425,8 @@ func (q *Queries) ListTeachingSessions(ctx context.Context, arg ListTeachingSess
 			&i.SubjectID,
 			&i.SubjectCode,
 			&i.SubjectName,
+			&i.SubBatchID,
+			&i.SubBatchName,
 			&i.InstructorID,
 			&i.InstructorName,
 			&i.StartedAt,

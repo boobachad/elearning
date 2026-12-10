@@ -244,7 +244,7 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 	if _, err := acSvc.MapSubjectToGroups(ctx, sub.ID, []uuid.UUID{ag.ID}); err != nil {
 		t.Fatalf("MapSubjectToGroups: %v", err)
 	}
-	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag.ID, today.AddDate(0, 0, -3)); err != nil {
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag.ID, today.AddDate(0, 0, -3), nil); err != nil {
 		t.Fatalf("CreateInitialPlacement: %v", err)
 	}
 
@@ -469,7 +469,7 @@ func TestSessionsPaginationAndCalendarSummaryHTTP(t *testing.T) {
 	if _, err := acSvc.MapSubjectToGroups(ctx, sub.ID, []uuid.UUID{ag.ID}); err != nil {
 		t.Fatalf("MapSubjectToGroups: %v", err)
 	}
-	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag.ID, today.AddDate(0, -1, 0)); err != nil {
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag.ID, today.AddDate(0, -1, 0), nil); err != nil {
 		t.Fatalf("CreateInitialPlacement: %v", err)
 	}
 
@@ -565,5 +565,137 @@ func TestSessionsPaginationAndCalendarSummaryHTTP(t *testing.T) {
 		cal.Days[1].Date.Format("2006-01-02") != "2026-05-01" || cal.Days[1].TotalCount != 1 || cal.Days[1].LiveCount != 0 ||
 		cal.Days[2].Date.Format("2006-01-02") != "2026-05-02" || cal.Days[2].TotalCount != 1 || cal.Days[2].LiveCount != 1 {
 		t.Fatalf("unexpected calendar-summary response: %+v", cal)
+	}
+}
+
+func TestSubBatchSessionsParallelLiveLockAndTenureHTTP(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, pool, _ := newSessionStorageTestServer(t)
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool, time.UTC)
+	facEmp := "FAC-SB-API"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Faculty SB", Email: "faculty-sb@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &facEmp,
+	}); err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	enr := "ENR-SB-API"
+	stu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student SB", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr,
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	acSvc := academic.NewService(pool, time.UTC)
+	if _, err := acSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
+		{Position: 1, Key: "college", Label: "College", IsRequired: true},
+		{Position: 2, Key: "batch", Label: "Batch", IsRequired: true, TierRole: academic.TierRoleIntake},
+	}); err != nil {
+		t.Fatalf("PutHierarchy: %v", err)
+	}
+	today := time.Now().UTC()
+	colStr, batStr := "SOC", "2026"
+	ag, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{"college": &colStr, "batch": &batStr}, EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup: %v", err)
+	}
+	sbA1, err := acSvc.CreateSubBatch(ctx, ag.Slug, "A1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch A1: %v", err)
+	}
+	sbA2, err := acSvc.CreateSubBatch(ctx, ag.Slug, "A2")
+	if err != nil {
+		t.Fatalf("CreateSubBatch A2: %v", err)
+	}
+	sub, err := acSvc.CreateSubject(ctx, "CS301", "OS Lab")
+	if err != nil {
+		t.Fatalf("CreateSubject: %v", err)
+	}
+	if _, err := acSvc.MapSubjectToGroups(ctx, sub.ID, []uuid.UUID{ag.ID}); err != nil {
+		t.Fatalf("MapSubjectToGroups: %v", err)
+	}
+
+	t1 := today.AddDate(0, 0, -10).Truncate(time.Second)
+	t2 := today.AddDate(0, 0, -2).Truncate(time.Second)
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu.ID, ag.ID, t1, &sbA1.ID); err != nil {
+		t.Fatalf("CreateInitialPlacement: %v", err)
+	}
+	if _, err := acSvc.AssignSubBatchMemberships(ctx, ag.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: stu.ID, SubBatchID: &sbA2.ID},
+	}, &t2); err != nil {
+		t.Fatalf("AssignSubBatchMemberships: %v", err)
+	}
+
+	adminC := signInRole(t, srv.URL, "admin-tok")
+	stuC := signInRole(t, srv.URL, "student-tok")
+	// Use adminC (ADMIN has CapSessionCreate & CapSessionParticipantsUpdate) to start parallel A1 & A2 sessions.
+	resA1 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
+		"title": "A1 Lab", "group_type": "ACADEMIC", "subject_id": sub.ID,
+		"academic_group_ids": []uuid.UUID{ag.ID}, "sub_batch_id": sbA1.ID,
+	}, &adminC)
+	if resA1.status != http.StatusCreated {
+		t.Fatalf("expected 201 A1 LIVE session, got %d (%s)", resA1.status, string(resA1.body))
+	}
+	sessA1 := decodeJSON[api.TeachingSessionDetail](t, resA1.body)
+	if sessA1.SubBatch == nil || sessA1.SubBatch.Id != sbA1.ID {
+		t.Fatalf("expected SubBatch A1 on response, got %+v", sessA1.SubBatch)
+	}
+
+	resA2 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
+		"title": "A2 Lab", "group_type": "ACADEMIC", "subject_id": sub.ID,
+		"academic_group_ids": []uuid.UUID{ag.ID}, "sub_batch_id": sbA2.ID,
+	}, &adminC)
+	if resA2.status != http.StatusCreated {
+		t.Fatalf("expected 201 parallel A2 LIVE session, got %d (%s)", resA2.status, string(resA2.body))
+	}
+	sessA2 := decodeJSON[api.TeachingSessionDetail](t, resA2.body)
+
+	// Whole-group LIVE while A1/A2 are LIVE -> 409 GROUP_ALREADY_LIVE.
+	resWhole := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
+		"title": "Whole Lecture", "group_type": "ACADEMIC", "subject_id": sub.ID,
+		"academic_group_ids": []uuid.UUID{ag.ID},
+	}, &adminC)
+	if resWhole.status != http.StatusConflict {
+		t.Fatalf("expected 409 GROUP_ALREADY_LIVE for whole-group alongside A1/A2, got %d (%s)", resWhole.status, string(resWhole.body))
+	}
+
+	// Empty-diff PUT /sessions/{slug}/groups on sub-batch session -> 400 BAD_REQUEST.
+	resEdit := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/sessions/"+sessA1.Slug+"/groups", map[string]any{
+		"academic_group_ids": []uuid.UUID{ag.ID},
+	}, &adminC)
+	if resEdit.status != http.StatusBadRequest {
+		t.Fatalf("expected 400 on PUT /groups for sub-batch session, got %d (%s)", resEdit.status, string(resEdit.body))
+	}
+
+	// Backdate sessA1 and sessA2 to T-5d (before stu switched A1 -> A2 at T-2d).
+	tMinus5 := today.AddDate(0, 0, -5).Truncate(time.Second)
+	if _, err := pool.Exec(ctx,
+		`UPDATE teaching_sessions SET started_at = $1, created_at = $1 WHERE id = ANY($2::uuid[])`,
+		tMinus5, []uuid.UUID{uuid.UUID(sessA1.Id), uuid.UUID(sessA2.Id)},
+	); err != nil {
+		t.Fatalf("backdate sessions: %v", err)
+	}
+
+	// Student sees sessA1 (200) and gets 403 on pre-switch sessA2.
+	if r := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/sessions/"+sessA1.Slug, nil, &stuC); r.status != http.StatusOK {
+		t.Fatalf("expected 200 for student on A1 session during A1 tenure, got %d (%s)", r.status, string(r.body))
+	}
+	if r := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/sessions/"+sessA2.Slug, nil, &stuC); r.status != http.StatusForbidden {
+		t.Fatalf("expected 403 for student on pre-switch A2 session, got %d (%s)", r.status, string(r.body))
+	}
+	listRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/sessions", nil, &stuC)
+	if listRes.status != http.StatusOK {
+		t.Fatalf("GET /sessions: %d (%s)", listRes.status, string(listRes.body))
+	}
+	list := decodeJSON[api.TeachingSessionListResponse](t, listRes.body)
+	if list.TotalCount != 1 || len(list.Items) != 1 || list.Items[0].Id != sessA1.Id {
+		t.Fatalf("expected student to see only sessA1 in list, got %+v", list)
 	}
 }

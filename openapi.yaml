@@ -1610,6 +1610,208 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/academic-groups/{slug}/sub-batches:
+    get:
+      operationId: listAcademicGroupSubBatches
+      summary: List intra-cohort sub-batches for an academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Academic sub-batches list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicSubBatchListResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient role visibility or missing allocation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createAcademicGroupSubBatch
+      summary: Create an intra-cohort sub-batch within an academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubBatchRequest"
+      responses:
+        "201":
+          description: Sub-batch created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicSubBatch"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Sub-batch name already exists in this academic group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/sub-batches/{subBatchId}:
+    patch:
+      operationId: updateAcademicGroupSubBatch
+      summary: Rename an intra-cohort sub-batch within an academic group
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: subBatchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubBatchRequest"
+      responses:
+        "200":
+          description: Sub-batch updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcademicSubBatch"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group or sub-batch not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Sub-batch name already exists in this academic group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/sub-batches/memberships:
+    post:
+      operationId: assignAcademicGroupSubBatchMemberships
+      summary: Bulk assign, switch, or clear intra-cohort sub-batch memberships for active group members
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignSubBatchMembershipsRequest"
+      responses:
+        "200":
+          description: Sub-batch memberships updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignSubBatchMembershipsResponse"
+        "400":
+          description: Validation error or invalid placement interval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group or sub-batch not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Student lacks active placement in this group or interval overlaps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/v1/academic-groups/{slug}/instructors/{instructorId}:
     delete:
       operationId: revokeAcademicGroupInstructor
@@ -4504,6 +4706,125 @@ components:
         origin_intake:
           type: string
           nullable: true
+        sub_batch:
+          allOf:
+            - $ref: "#/components/schemas/SubBatchRef"
+          nullable: true
+
+    SubBatchRef:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    AcademicSubBatch:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - academic_group_id
+        - anchor_id
+        - name
+        - active_student_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        academic_group_id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+        name:
+          type: string
+        active_student_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AcademicSubBatchListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcademicSubBatch"
+
+    CreateSubBatchRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+
+    UpdateSubBatchRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+
+    SubBatchMembershipAssignmentItem:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    AssignSubBatchMembershipsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - assignments
+      properties:
+        assignments:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubBatchMembershipAssignmentItem"
+        effective_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    AssignSubBatchMembershipsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - updated_count
+        - skipped_count
+      properties:
+        updated_count:
+          type: integer
+        skipped_count:
+          type: integer
 
     AcademicGroupRosterResponse:
       type: object
@@ -4532,6 +4853,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
 
     CreateInitialPlacementRequest:
       type: object
@@ -4549,6 +4874,10 @@ components:
         started_at:
           type: string
           format: date-time
+          nullable: true
+        sub_batch_id:
+          type: string
+          format: uuid
           nullable: true
 
     PlacementTransitionRequest:
@@ -4568,6 +4897,10 @@ components:
         effective_at:
           type: string
           format: date-time
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
 
     PlacementCorrectionRequest:
       type: object
@@ -4582,6 +4915,12 @@ components:
         target_academic_group_id:
           type: string
           format: uuid
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
+        clear_sub_batch:
+          type: boolean
 
     PlacementConcludeRequest:
       type: object
@@ -4626,6 +4965,10 @@ components:
         created_at:
           type: string
           format: date-time
+        sub_batch:
+          allOf:
+            - $ref: "#/components/schemas/SubBatchRef"
+          nullable: true
 
     SpecialGroup:
       type: object
@@ -5021,6 +5364,10 @@ components:
         subject_name:
           type: string
           nullable: true
+        sub_batch:
+          allOf:
+            - $ref: "#/components/schemas/SubBatchRef"
+          nullable: true
         instructor_id:
           type: string
           format: uuid
@@ -5246,6 +5593,10 @@ components:
         subject_name:
           type: string
           nullable: true
+        sub_batch:
+          allOf:
+            - $ref: "#/components/schemas/SubBatchRef"
+          nullable: true
         instructor_id:
           type: string
           format: uuid
@@ -5308,6 +5659,10 @@ components:
           items:
             type: string
             format: uuid
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
 
     UpdateSessionRequest:
       type: object

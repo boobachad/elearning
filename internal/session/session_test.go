@@ -413,10 +413,10 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 	}
 
 	// Student1 joins ag1 at T-5d, then transitions to ag2 at T-2d.
-	if _, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus5); err != nil {
+	if _, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus5, nil); err != nil {
 		t.Fatalf("initial placement ag1: %v", err)
 	}
-	if _, err := fx.acSvc.TransitionPlacement(ctx, fx.student1.PersonID, fx.ag2.ID, tMinus2); err != nil {
+	if _, err := fx.acSvc.TransitionPlacement(ctx, fx.student1.PersonID, fx.ag2.ID, tMinus2, nil); err != nil {
 		t.Fatalf("transition placement ag2: %v", err)
 	}
 
@@ -512,7 +512,7 @@ func TestListSessionsBoundedPaginationDateWindowAndSubBatchTenure(t *testing.T) 
 	tMinus2 := now.AddDate(0, 0, -2)
 	tMinus1 := now.AddDate(0, 0, -1)
 
-	placement, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus10)
+	placement, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus10, nil)
 	if err != nil {
 		t.Fatalf("CreateInitialPlacement: %v", err)
 	}
@@ -719,5 +719,154 @@ func TestGetCalendarSummaryValidationTimezoneAndVisibility(t *testing.T) {
 	facBRes, err := fx.svc.GetCalendarSummary(ctx, fx.facB, session.CalendarSummaryFilter{From: from, To: to, TZ: "Asia/Kolkata"})
 	if err != nil || len(facBRes.Days) != 1 || facBRes.Days[0].Date.Format("2006-01-02") != "2026-05-02" || facBRes.Days[0].TotalCount != 1 || facBRes.Days[0].LiveCount != 1 {
 		t.Fatalf("unexpected facB calendar summary: %+v err=%v", facBRes, err)
+	}
+}
+
+func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupSessionFixture(t)
+
+	sbA1, err := fx.acSvc.CreateSubBatch(ctx, fx.ag1.Slug, "A1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch A1: %v", err)
+	}
+	sbA2, err := fx.acSvc.CreateSubBatch(ctx, fx.ag1.Slug, "A2")
+	if err != nil {
+		t.Fatalf("CreateSubBatch A2: %v", err)
+	}
+	sbB1, err := fx.acSvc.CreateSubBatch(ctx, fx.ag2.Slug, "B1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch B1: %v", err)
+	}
+
+	// Invalid sub_batch_id session gates: SPECIAL, multi-group, mismatched group, unknown sub-batch.
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Bad Special SubBatch", GroupType: session.GroupTypeSpecial,
+		SpecialGroupIDs: []uuid.UUID{fx.sg1.ID}, SubBatchID: &sbA1.ID,
+	})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Bad Multi SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID}, SubBatchID: &sbA1.ID,
+	})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Bad Mismatch SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbB1.ID,
+	})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	missingSB := uuid.New()
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Missing SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &missingSB,
+	})
+	assertSessionErrCode(t, err, http.StatusNotFound, session.ErrCodeNotFound)
+
+	// Parallel LIVE sub-batch sessions: A1 + A2 both succeed!
+	liveA1, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Lab A1 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession A1 live: %v", err)
+	}
+	if liveA1.SubBatch == nil || liveA1.SubBatch.ID != sbA1.ID || liveA1.SubBatch.Name != "A1" {
+		t.Fatalf("expected SubBatch A1 on SessionDetail, got %+v", liveA1.SubBatch)
+	}
+	liveA2, err := fx.svc.CreateSession(ctx, fx.facB, session.CreateSessionInput{
+		Title: "Lab A2 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA2.ID,
+	})
+	if err != nil {
+		t.Fatalf("expected parallel A2 LIVE session to succeed alongside A1, got %v", err)
+	}
+
+	// Same sub-batch LIVE conflicts; whole-group LIVE conflicts while A1/A2 are LIVE.
+	_, err = fx.svc.CreateSession(ctx, fx.facB, session.CreateSessionInput{
+		Title: "Duplicate A1 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+	})
+	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
+
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Whole Group Conflict", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
+
+	// Participant edits on sub_batch_id session fail unconditionally (even empty diff!).
+	_, err = fx.svc.UpdateParticipants(ctx, fx.facA, liveA1.Slug, session.UpdateParticipantsInput{
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	_, err = fx.svc.RemoveSessionGroup(ctx, fx.facA, liveA1.Slug, fx.ag1.ID)
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+
+	if _, err := fx.svc.EndSession(ctx, fx.facA, liveA1.Slug); err != nil {
+		t.Fatalf("end liveA1: %v", err)
+	}
+	if _, err := fx.svc.EndSession(ctx, fx.facB, liveA2.Slug); err != nil {
+		t.Fatalf("end liveA2: %v", err)
+	}
+
+	// Whole-group LIVE blocks sub-batch LIVE.
+	wholeLive, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Whole Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession wholeLive: %v", err)
+	}
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Blocked SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
+		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+	})
+	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
+	if _, err := fx.svc.EndSession(ctx, fx.facA, wholeLive.Slug); err != nil {
+		t.Fatalf("end wholeLive: %v", err)
+	}
+
+	// Student1 placed in ag1 at T-10d with A1 at T-10d, switched to A2 at T-2d.
+	now := time.Now().UTC().Truncate(time.Second)
+	tMinus10 := now.AddDate(0, 0, -10)
+	tMinus5 := now.AddDate(0, 0, -5)
+	tMinus2 := now.AddDate(0, 0, -2)
+
+	if _, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, tMinus10, &sbA1.ID); err != nil {
+		t.Fatalf("CreateInitialPlacement: %v", err)
+	}
+	if _, err := fx.acSvc.AssignSubBatchMemberships(ctx, fx.ag1.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: fx.student1.PersonID, SubBatchID: &sbA2.ID},
+	}, &tMinus2); err != nil {
+		t.Fatalf("AssignSubBatchMemberships: %v", err)
+	}
+	// Backdate liveA1 and liveA2 to T-5d (during A1 tenure, BEFORE A2 switch at T-2d!).
+	if _, err := fx.pool.Exec(ctx,
+		`UPDATE teaching_sessions SET started_at = $1, created_at = $1, ended_at = $2 WHERE id = ANY($3::uuid[])`,
+		tMinus5, tMinus5.Add(time.Hour), []uuid.UUID{liveA1.ID, liveA2.ID},
+	); err != nil {
+		t.Fatalf("backdate liveA1/liveA2: %v", err)
+	}
+
+	// Student1 sees liveA1 & wholeLive (2 sessions) and is EXCLUDED from pre-switch liveA2 across List, Get, Calendar, and WorkspaceSummary!
+	if _, err := fx.svc.GetSessionBySlug(ctx, fx.student1, liveA2.Slug); err == nil {
+		t.Fatalf("expected 403 on pre-switch A2 session detail")
+	} else {
+		assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
+	}
+	if gotA1, gErr := fx.svc.GetSessionBySlug(ctx, fx.student1, liveA1.Slug); gErr != nil || gotA1.SubBatch == nil || gotA1.SubBatch.ID != sbA1.ID {
+		t.Fatalf("expected student1 to see liveA1 with SubBatch A1, got %+v err=%v", gotA1, gErr)
+	}
+	wsSum, err := fx.acSvc.GetWorkspaceSummary(ctx, fx.student1)
+	if err != nil {
+		t.Fatalf("GetWorkspaceSummary: %v", err)
+	}
+	if wsSum.SessionCount != 2 {
+		t.Fatalf("expected student1 workspace summary session_count=2 (excluding pre-switch A2), got %d", wsSum.SessionCount)
 	}
 }

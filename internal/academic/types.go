@@ -25,6 +25,7 @@ const (
 	ErrCodeAutoCreateConfirmationRequired = "AUTO_CREATE_CONFIRMATION_REQUIRED"
 	ErrCodeAcademicGroupAlreadyExists = "ACADEMIC_GROUP_ALREADY_EXISTS"
 	ErrCodeSpecialGroupAlreadyExists  = "SPECIAL_GROUP_ALREADY_EXISTS"
+	ErrCodeSubBatchAlreadyExists      = "SUB_BATCH_ALREADY_EXISTS"
 	ErrCodeSubjectAlreadyExists       = "SUBJECT_ALREADY_EXISTS"
 	ErrCodeSubjectNameMismatch        = "SUBJECT_NAME_MISMATCH"
 	ErrCodeGroupNotOpen               = "GROUP_NOT_OPEN"
@@ -259,6 +260,41 @@ type BulkCloseResult struct {
 	SkippedIDs   []uuid.UUID
 }
 
+// SubBatchRef identifies an intra-cohort sub-batch on roster and placement responses.
+type SubBatchRef struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// AcademicSubBatch represents a division-wide intra-cohort sub-batch (e.g., A1, A2).
+type AcademicSubBatch struct {
+	ID                 uuid.UUID
+	AcademicGroupID    uuid.UUID
+	AnchorID           string
+	Name               string
+	ActiveStudentCount int
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// SubBatchAssignmentItem assigns a student to a target sub-batch (nil clears any active sub-batch).
+type SubBatchAssignmentItem struct {
+	StudentID  uuid.UUID
+	SubBatchID *uuid.UUID
+}
+
+// AssignSubBatchMembershipsResult summarizes updated and skipped sub-batch membership assignments.
+type AssignSubBatchMembershipsResult struct {
+	UpdatedCount int
+	SkippedCount int
+}
+
+// CorrectionPlacementOptions controls sub-batch handling during in-place placement correction.
+type CorrectionPlacementOptions struct {
+	SubBatchID    *uuid.UUID
+	ClearSubBatch bool
+}
+
 // RosterMember represents a current or historical student placement in an AcademicGroup roster.
 type RosterMember struct {
 	MembershipID     uuid.UUID
@@ -270,6 +306,7 @@ type RosterMember struct {
 	EndedAt          *time.Time
 	IsActive         bool
 	OriginIntake     *string
+	SubBatch         *SubBatchRef
 }
 
 // AcademicGroupRoster bundles an AcademicGroup and its student membership roster.
@@ -286,6 +323,7 @@ type StudentPlacement struct {
 	StartedAt       time.Time
 	EndedAt         *time.Time
 	CreatedAt       time.Time
+	SubBatch        *SubBatchRef
 }
 
 // SpecialGroup represents a non-academic cohort.

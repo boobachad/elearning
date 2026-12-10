@@ -207,6 +207,9 @@ func normalizeHierarchyInputs(inputs []HierarchyLevelInput) ([]HierarchyLevelInp
 		if !tierKeyRegex.MatchString(key) {
 			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Invalid tier key %q: must match ^[a-z][a-z0-9_]*$", in.Key))
 		}
+		if key == "sub_batch" {
+			return nil, badRequestError(ErrCodeInvalidTierKey, `Tier key "sub_batch" is reserved for intra-cohort sub-batches`)
+		}
 		if label == "" {
 			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Label is required for tier %q", key))
 		}

@@ -184,6 +184,69 @@ func (q *Queries) CloseStudentMembershipsBatch(ctx context.Context, arg CloseStu
 	return items, nil
 }
 
+const closeSubBatchMembershipByID = `-- name: CloseSubBatchMembershipByID :one
+UPDATE academic_sub_batch_memberships
+SET ended_at = $2
+WHERE id = $1
+  AND ended_at IS NULL
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at
+`
+
+type CloseSubBatchMembershipByIDParams struct {
+	ID      pgtype.UUID        `json:"id"`
+	EndedAt pgtype.Timestamptz `json:"ended_at"`
+}
+
+func (q *Queries) CloseSubBatchMembershipByID(ctx context.Context, arg CloseSubBatchMembershipByIDParams) (AcademicSubBatchMembership, error) {
+	row := q.db.QueryRow(ctx, closeSubBatchMembershipByID, arg.ID, arg.EndedAt)
+	var i AcademicSubBatchMembership
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.SubBatchID,
+		&i.ParentMembershipID,
+		&i.StudentID,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const closeSubBatchMembershipByParentID = `-- name: CloseSubBatchMembershipByParentID :exec
+UPDATE academic_sub_batch_memberships
+SET ended_at = $2
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL
+`
+
+type CloseSubBatchMembershipByParentIDParams struct {
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+	EndedAt            pgtype.Timestamptz `json:"ended_at"`
+}
+
+func (q *Queries) CloseSubBatchMembershipByParentID(ctx context.Context, arg CloseSubBatchMembershipByParentIDParams) error {
+	_, err := q.db.Exec(ctx, closeSubBatchMembershipByParentID, arg.ParentMembershipID, arg.EndedAt)
+	return err
+}
+
+const closeSubBatchMembershipsByParentIDsBatch = `-- name: CloseSubBatchMembershipsByParentIDsBatch :exec
+UPDATE academic_sub_batch_memberships
+SET ended_at = $1::timestamptz
+WHERE parent_membership_id = ANY($2::uuid[])
+  AND ended_at IS NULL
+`
+
+type CloseSubBatchMembershipsByParentIDsBatchParams struct {
+	EndedAt             pgtype.Timestamptz `json:"ended_at"`
+	ParentMembershipIds []pgtype.UUID      `json:"parent_membership_ids"`
+}
+
+func (q *Queries) CloseSubBatchMembershipsByParentIDsBatch(ctx context.Context, arg CloseSubBatchMembershipsByParentIDsBatchParams) error {
+	_, err := q.db.Exec(ctx, closeSubBatchMembershipsByParentIDsBatch, arg.EndedAt, arg.ParentMembershipIds)
+	return err
+}
+
 const correctStudentMembershipGroup = `-- name: CorrectStudentMembershipGroup :one
 UPDATE academic_group_memberships
 SET academic_group_id = $2
@@ -493,6 +556,32 @@ func (q *Queries) CreateAcademicGroup(ctx context.Context, arg CreateAcademicGro
 	return i, err
 }
 
+const createAcademicSubBatch = `-- name: CreateAcademicSubBatch :one
+INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name)
+VALUES ($1, $2, $3)
+RETURNING id, academic_group_id, anchor_id, name, created_at, updated_at
+`
+
+type CreateAcademicSubBatchParams struct {
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	AnchorID        string      `json:"anchor_id"`
+	Name            string      `json:"name"`
+}
+
+func (q *Queries) CreateAcademicSubBatch(ctx context.Context, arg CreateAcademicSubBatchParams) (AcademicSubBatch, error) {
+	row := q.db.QueryRow(ctx, createAcademicSubBatch, arg.AcademicGroupID, arg.AnchorID, arg.Name)
+	var i AcademicSubBatch
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.AnchorID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createSpecialGroup = `-- name: CreateSpecialGroup :one
 INSERT INTO special_groups (anchor_id, name, description, effective_from, effective_to)
 VALUES ($1, $2, $3, $4, $5)
@@ -605,6 +694,49 @@ func (q *Queries) CreateStudentMembershipsBatch(ctx context.Context, arg CreateS
 	return err
 }
 
+const createSubBatchMembership = `-- name: CreateSubBatchMembership :one
+INSERT INTO academic_sub_batch_memberships (
+    academic_group_id,
+    sub_batch_id,
+    parent_membership_id,
+    student_id,
+    started_at,
+    ended_at
+)
+VALUES ($1, $2, $3, $4, $5, NULL)
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at
+`
+
+type CreateSubBatchMembershipParams struct {
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	SubBatchID         pgtype.UUID        `json:"sub_batch_id"`
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+	StudentID          pgtype.UUID        `json:"student_id"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+}
+
+func (q *Queries) CreateSubBatchMembership(ctx context.Context, arg CreateSubBatchMembershipParams) (AcademicSubBatchMembership, error) {
+	row := q.db.QueryRow(ctx, createSubBatchMembership,
+		arg.AcademicGroupID,
+		arg.SubBatchID,
+		arg.ParentMembershipID,
+		arg.StudentID,
+		arg.StartedAt,
+	)
+	var i AcademicSubBatchMembership
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.SubBatchID,
+		&i.ParentMembershipID,
+		&i.StudentID,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createSubject = `-- name: CreateSubject :one
 INSERT INTO subjects (subject_code, name)
 VALUES ($1, $2)
@@ -627,6 +759,27 @@ func (q *Queries) CreateSubject(ctx context.Context, arg CreateSubjectParams) (S
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteActiveSubBatchMembershipByParentID = `-- name: DeleteActiveSubBatchMembershipByParentID :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL
+`
+
+func (q *Queries) DeleteActiveSubBatchMembershipByParentID(ctx context.Context, parentMembershipID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteActiveSubBatchMembershipByParentID, parentMembershipID)
+	return err
+}
+
+const deleteAllSubBatchMembershipsByParentID = `-- name: DeleteAllSubBatchMembershipsByParentID :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = $1
+`
+
+func (q *Queries) DeleteAllSubBatchMembershipsByParentID(ctx context.Context, parentMembershipID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteAllSubBatchMembershipsByParentID, parentMembershipID)
+	return err
 }
 
 const getAcademicGroupByAnchorID = `-- name: GetAcademicGroupByAnchorID :one
@@ -843,6 +996,8 @@ SELECT
     agm.started_at,
     agm.ended_at,
     (agm.ended_at IS NULL)::boolean AS is_active,
+    sb.id AS sub_batch_id,
+    sb.name AS sub_batch_name,
     COALESCE(
         CASE
             WHEN intake_lvl.key IS NULL THEN NULL
@@ -856,6 +1011,11 @@ FROM academic_group_memberships agm
 JOIN academic_groups cur_ag ON cur_ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND agm.ended_at IS NULL
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 LEFT JOIN academic_hierarchy_levels intake_lvl ON intake_lvl.tier_role = 'INTAKE'
 LEFT JOIN LATERAL (
     SELECT first_ag.tiers ->> intake_lvl.key AS origin_intake
@@ -879,6 +1039,8 @@ type GetAcademicGroupRosterRow struct {
 	StartedAt        pgtype.Timestamptz `json:"started_at"`
 	EndedAt          pgtype.Timestamptz `json:"ended_at"`
 	IsActive         bool               `json:"is_active"`
+	SubBatchID       pgtype.UUID        `json:"sub_batch_id"`
+	SubBatchName     *string            `json:"sub_batch_name"`
 	OriginIntake     string             `json:"origin_intake"`
 }
 
@@ -900,6 +1062,8 @@ func (q *Queries) GetAcademicGroupRoster(ctx context.Context, academicGroupID pg
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.IsActive,
+			&i.SubBatchID,
+			&i.SubBatchName,
 			&i.OriginIntake,
 		); err != nil {
 			return nil, err
@@ -993,6 +1157,32 @@ func (q *Queries) GetAcademicGroupsByCanonicalKeys(ctx context.Context, arg GetA
 	return items, nil
 }
 
+const getAcademicSubBatchByID = `-- name: GetAcademicSubBatchByID :one
+SELECT
+    id,
+    academic_group_id,
+    anchor_id,
+    name,
+    created_at,
+    updated_at
+FROM academic_sub_batches
+WHERE id = $1
+`
+
+func (q *Queries) GetAcademicSubBatchByID(ctx context.Context, id pgtype.UUID) (AcademicSubBatch, error) {
+	row := q.db.QueryRow(ctx, getAcademicSubBatchByID, id)
+	var i AcademicSubBatch
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.AnchorID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getActiveStudentMembershipForUpdate = `-- name: GetActiveStudentMembershipForUpdate :one
 SELECT id, academic_group_id, student_id, started_at, ended_at, created_at
 FROM academic_group_memberships
@@ -1013,6 +1203,69 @@ func (q *Queries) GetActiveStudentMembershipForUpdate(ctx context.Context, stude
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getActiveSubBatchMembershipByParentForUpdate = `-- name: GetActiveSubBatchMembershipByParentForUpdate :one
+SELECT
+    sbm.id,
+    sbm.academic_group_id,
+    sbm.sub_batch_id,
+    sbm.parent_membership_id,
+    sbm.student_id,
+    sbm.started_at,
+    sb.name AS sub_batch_name
+FROM academic_sub_batch_memberships sbm
+JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
+WHERE sbm.parent_membership_id = $1
+  AND sbm.ended_at IS NULL
+FOR UPDATE OF sbm
+`
+
+type GetActiveSubBatchMembershipByParentForUpdateRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	SubBatchID         pgtype.UUID        `json:"sub_batch_id"`
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+	StudentID          pgtype.UUID        `json:"student_id"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+	SubBatchName       string             `json:"sub_batch_name"`
+}
+
+func (q *Queries) GetActiveSubBatchMembershipByParentForUpdate(ctx context.Context, parentMembershipID pgtype.UUID) (GetActiveSubBatchMembershipByParentForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSubBatchMembershipByParentForUpdate, parentMembershipID)
+	var i GetActiveSubBatchMembershipByParentForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.SubBatchID,
+		&i.ParentMembershipID,
+		&i.StudentID,
+		&i.StartedAt,
+		&i.SubBatchName,
+	)
+	return i, err
+}
+
+const getNextSubBatchStartedAtByParentID = `-- name: GetNextSubBatchStartedAtByParentID :one
+SELECT GREATEST(
+    COALESCE(MAX(ended_at), $1::timestamptz),
+    $1::timestamptz
+)::timestamptz AS next_started_at
+FROM academic_sub_batch_memberships
+WHERE parent_membership_id = $2::uuid
+  AND ended_at IS NOT NULL
+`
+
+type GetNextSubBatchStartedAtByParentIDParams struct {
+	Fallback           pgtype.Timestamptz `json:"fallback"`
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+}
+
+func (q *Queries) GetNextSubBatchStartedAtByParentID(ctx context.Context, arg GetNextSubBatchStartedAtByParentIDParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getNextSubBatchStartedAtByParentID, arg.Fallback, arg.ParentMembershipID)
+	var next_started_at pgtype.Timestamptz
+	err := row.Scan(&next_started_at)
+	return next_started_at, err
 }
 
 const getSpecialGroupByAnchorID = `-- name: GetSpecialGroupByAnchorID :one
@@ -1280,6 +1533,17 @@ SELECT
                            WHERE sg.session_id = ts.id
                              AND agm.student_id = $3::uuid
                              AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                             AND (
+                                 ts.sub_batch_id IS NULL
+                                 OR EXISTS (
+                                     SELECT 1
+                                     FROM academic_sub_batch_memberships sbm
+                                     WHERE sbm.parent_membership_id = agm.id
+                                       AND sbm.sub_batch_id = ts.sub_batch_id
+                                       AND ts.created_at >= sbm.started_at
+                                       AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                                 )
+                             )
                        )
                    )
                    OR (
@@ -1889,6 +2153,95 @@ func (q *Queries) ListAcademicHierarchyLevels(ctx context.Context) ([]ListAcadem
 	return items, nil
 }
 
+const listAcademicSubBatchesByGroupID = `-- name: ListAcademicSubBatchesByGroupID :many
+SELECT
+    sb.id,
+    sb.academic_group_id,
+    sb.anchor_id,
+    sb.name,
+    (
+        SELECT count(*)::int
+        FROM academic_sub_batch_memberships sbm
+        WHERE sbm.sub_batch_id = sb.id
+          AND sbm.ended_at IS NULL
+    ) AS active_student_count,
+    sb.created_at,
+    sb.updated_at
+FROM academic_sub_batches sb
+WHERE sb.academic_group_id = $1
+ORDER BY lower(sb.name) ASC, sb.created_at ASC
+`
+
+type ListAcademicSubBatchesByGroupIDRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	AnchorID           string             `json:"anchor_id"`
+	Name               string             `json:"name"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListAcademicSubBatchesByGroupID(ctx context.Context, academicGroupID pgtype.UUID) ([]ListAcademicSubBatchesByGroupIDRow, error) {
+	rows, err := q.db.Query(ctx, listAcademicSubBatchesByGroupID, academicGroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAcademicSubBatchesByGroupIDRow{}
+	for rows.Next() {
+		var i ListAcademicSubBatchesByGroupIDRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AcademicGroupID,
+			&i.AnchorID,
+			&i.Name,
+			&i.ActiveStudentCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAcademicSubBatchesByIDs = `-- name: ListAcademicSubBatchesByIDs :many
+SELECT id, academic_group_id, name
+FROM academic_sub_batches
+WHERE id = ANY($1::uuid[])
+`
+
+type ListAcademicSubBatchesByIDsRow struct {
+	ID              pgtype.UUID `json:"id"`
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	Name            string      `json:"name"`
+}
+
+func (q *Queries) ListAcademicSubBatchesByIDs(ctx context.Context, ids []pgtype.UUID) ([]ListAcademicSubBatchesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listAcademicSubBatchesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAcademicSubBatchesByIDsRow{}
+	for rows.Next() {
+		var i ListAcademicSubBatchesByIDsRow
+		if err := rows.Scan(&i.ID, &i.AcademicGroupID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveMembershipsByGroupIDs = `-- name: ListActiveMembershipsByGroupIDs :many
 SELECT
     agm.id AS membership_id,
@@ -1896,22 +2249,32 @@ SELECT
     agm.student_id,
     agm.started_at,
     p.name AS student_name,
-    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
+    sb.id AS sub_batch_id,
+    sb.name AS sub_batch_name,
+    sbm.started_at AS sub_batch_started_at
 FROM academic_group_memberships agm
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 WHERE agm.academic_group_id = ANY($1::uuid[])
   AND agm.ended_at IS NULL
 ORDER BY agm.academic_group_id, agm.started_at ASC, lower(p.name) ASC
 `
 
 type ListActiveMembershipsByGroupIDsRow struct {
-	MembershipID     pgtype.UUID        `json:"membership_id"`
-	AcademicGroupID  pgtype.UUID        `json:"academic_group_id"`
-	StudentID        pgtype.UUID        `json:"student_id"`
-	StartedAt        pgtype.Timestamptz `json:"started_at"`
-	StudentName      string             `json:"student_name"`
-	EnrollmentNumber string             `json:"enrollment_number"`
+	MembershipID      pgtype.UUID        `json:"membership_id"`
+	AcademicGroupID   pgtype.UUID        `json:"academic_group_id"`
+	StudentID         pgtype.UUID        `json:"student_id"`
+	StartedAt         pgtype.Timestamptz `json:"started_at"`
+	StudentName       string             `json:"student_name"`
+	EnrollmentNumber  string             `json:"enrollment_number"`
+	SubBatchID        pgtype.UUID        `json:"sub_batch_id"`
+	SubBatchName      *string            `json:"sub_batch_name"`
+	SubBatchStartedAt pgtype.Timestamptz `json:"sub_batch_started_at"`
 }
 
 func (q *Queries) ListActiveMembershipsByGroupIDs(ctx context.Context, groupIds []pgtype.UUID) ([]ListActiveMembershipsByGroupIDsRow, error) {
@@ -1930,6 +2293,9 @@ func (q *Queries) ListActiveMembershipsByGroupIDs(ctx context.Context, groupIds 
 			&i.StartedAt,
 			&i.StudentName,
 			&i.EnrollmentNumber,
+			&i.SubBatchID,
+			&i.SubBatchName,
+			&i.SubBatchStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1947,11 +2313,16 @@ SELECT
     ag.tiers,
     p.email,
     p.name,
-    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
+    COALESCE(sb.name, '')::text AS sub_batch_name
 FROM academic_group_memberships agm
 JOIN academic_groups ag ON ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 WHERE agm.academic_group_id = ANY($1::uuid[])
   AND agm.ended_at IS NULL
 ORDER BY ag.search_text ASC, lower(p.name) ASC
@@ -1963,6 +2334,7 @@ type ListActiveRosterExportRowsByGroupIDsRow struct {
 	Email            string      `json:"email"`
 	Name             string      `json:"name"`
 	EnrollmentNumber string      `json:"enrollment_number"`
+	SubBatchName     string      `json:"sub_batch_name"`
 }
 
 func (q *Queries) ListActiveRosterExportRowsByGroupIDs(ctx context.Context, groupIds []pgtype.UUID) ([]ListActiveRosterExportRowsByGroupIDsRow, error) {
@@ -1980,6 +2352,7 @@ func (q *Queries) ListActiveRosterExportRowsByGroupIDs(ctx context.Context, grou
 			&i.Email,
 			&i.Name,
 			&i.EnrollmentNumber,
+			&i.SubBatchName,
 		); err != nil {
 			return nil, err
 		}
@@ -2723,6 +3096,97 @@ func (q *Queries) LockAcademicGroupsByIDs(ctx context.Context, arg LockAcademicG
 	return items, nil
 }
 
+const lockActiveGroupMembershipsForStudents = `-- name: LockActiveGroupMembershipsForStudents :many
+SELECT id, academic_group_id, student_id, started_at
+FROM academic_group_memberships
+WHERE academic_group_id = $1::uuid
+  AND student_id = ANY($2::uuid[])
+  AND ended_at IS NULL
+ORDER BY student_id ASC
+FOR UPDATE
+`
+
+type LockActiveGroupMembershipsForStudentsParams struct {
+	AcademicGroupID pgtype.UUID   `json:"academic_group_id"`
+	StudentIds      []pgtype.UUID `json:"student_ids"`
+}
+
+type LockActiveGroupMembershipsForStudentsRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	StudentID       pgtype.UUID        `json:"student_id"`
+	StartedAt       pgtype.Timestamptz `json:"started_at"`
+}
+
+func (q *Queries) LockActiveGroupMembershipsForStudents(ctx context.Context, arg LockActiveGroupMembershipsForStudentsParams) ([]LockActiveGroupMembershipsForStudentsRow, error) {
+	rows, err := q.db.Query(ctx, lockActiveGroupMembershipsForStudents, arg.AcademicGroupID, arg.StudentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockActiveGroupMembershipsForStudentsRow{}
+	for rows.Next() {
+		var i LockActiveGroupMembershipsForStudentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AcademicGroupID,
+			&i.StudentID,
+			&i.StartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveSubBatchMembershipsByParentIDs = `-- name: LockActiveSubBatchMembershipsByParentIDs :many
+SELECT id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at
+FROM academic_sub_batch_memberships
+WHERE parent_membership_id = ANY($1::uuid[])
+  AND ended_at IS NULL
+FOR UPDATE
+`
+
+type LockActiveSubBatchMembershipsByParentIDsRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	SubBatchID         pgtype.UUID        `json:"sub_batch_id"`
+	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
+	StudentID          pgtype.UUID        `json:"student_id"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+}
+
+func (q *Queries) LockActiveSubBatchMembershipsByParentIDs(ctx context.Context, parentMembershipIds []pgtype.UUID) ([]LockActiveSubBatchMembershipsByParentIDsRow, error) {
+	rows, err := q.db.Query(ctx, lockActiveSubBatchMembershipsByParentIDs, parentMembershipIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockActiveSubBatchMembershipsByParentIDsRow{}
+	for rows.Next() {
+		var i LockActiveSubBatchMembershipsByParentIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AcademicGroupID,
+			&i.SubBatchID,
+			&i.ParentMembershipID,
+			&i.StudentID,
+			&i.StartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const mapSubjectToAcademicGroup = `-- name: MapSubjectToAcademicGroup :one
 INSERT INTO subject_academic_groups (subject_id, academic_group_id)
 VALUES ($1, $2)
@@ -3012,6 +3476,87 @@ func (q *Queries) UpdateAcademicGroup(ctx context.Context, arg UpdateAcademicGro
 		&i.LifecycleState,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateAcademicSubBatchName = `-- name: UpdateAcademicSubBatchName :one
+UPDATE academic_sub_batches sb
+SET name = $3,
+    updated_at = now()
+WHERE sb.id = $1
+  AND sb.academic_group_id = $2
+RETURNING
+    sb.id,
+    sb.academic_group_id,
+    sb.anchor_id,
+    sb.name,
+    (
+        SELECT count(*)::int
+        FROM academic_sub_batch_memberships sbm
+        WHERE sbm.sub_batch_id = sb.id
+          AND sbm.ended_at IS NULL
+    ) AS active_student_count,
+    sb.created_at,
+    sb.updated_at
+`
+
+type UpdateAcademicSubBatchNameParams struct {
+	ID              pgtype.UUID `json:"id"`
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	Name            string      `json:"name"`
+}
+
+type UpdateAcademicSubBatchNameRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AcademicGroupID    pgtype.UUID        `json:"academic_group_id"`
+	AnchorID           string             `json:"anchor_id"`
+	Name               string             `json:"name"`
+	ActiveStudentCount int32              `json:"active_student_count"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) UpdateAcademicSubBatchName(ctx context.Context, arg UpdateAcademicSubBatchNameParams) (UpdateAcademicSubBatchNameRow, error) {
+	row := q.db.QueryRow(ctx, updateAcademicSubBatchName, arg.ID, arg.AcademicGroupID, arg.Name)
+	var i UpdateAcademicSubBatchNameRow
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.AnchorID,
+		&i.Name,
+		&i.ActiveStudentCount,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateActiveSubBatchMembershipSubBatch = `-- name: UpdateActiveSubBatchMembershipSubBatch :one
+UPDATE academic_sub_batch_memberships
+SET sub_batch_id = $2
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at
+`
+
+type UpdateActiveSubBatchMembershipSubBatchParams struct {
+	ParentMembershipID pgtype.UUID `json:"parent_membership_id"`
+	SubBatchID         pgtype.UUID `json:"sub_batch_id"`
+}
+
+func (q *Queries) UpdateActiveSubBatchMembershipSubBatch(ctx context.Context, arg UpdateActiveSubBatchMembershipSubBatchParams) (AcademicSubBatchMembership, error) {
+	row := q.db.QueryRow(ctx, updateActiveSubBatchMembershipSubBatch, arg.ParentMembershipID, arg.SubBatchID)
+	var i AcademicSubBatchMembership
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicGroupID,
+		&i.SubBatchID,
+		&i.ParentMembershipID,
+		&i.StudentID,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }

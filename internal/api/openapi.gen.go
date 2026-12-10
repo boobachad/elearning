@@ -496,6 +496,22 @@ type AcademicHierarchyResponse struct {
 	Locked bool                     `json:"locked"`
 }
 
+// AcademicSubBatch defines model for AcademicSubBatch.
+type AcademicSubBatch struct {
+	AcademicGroupId    openapi_types.UUID `json:"academic_group_id"`
+	ActiveStudentCount int                `json:"active_student_count"`
+	AnchorId           string             `json:"anchor_id"`
+	CreatedAt          time.Time          `json:"created_at"`
+	Id                 openapi_types.UUID `json:"id"`
+	Name               string             `json:"name"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+}
+
+// AcademicSubBatchListResponse defines model for AcademicSubBatchListResponse.
+type AcademicSubBatchListResponse struct {
+	Items []AcademicSubBatch `json:"items"`
+}
+
 // AcademicTierRole defines model for AcademicTierRole.
 type AcademicTierRole string
 
@@ -511,8 +527,9 @@ type AddRoleRequest struct {
 
 // AddRosterMemberRequest defines model for AddRosterMemberRequest.
 type AddRosterMemberRequest struct {
-	StartedAt *time.Time         `json:"started_at"`
-	StudentId openapi_types.UUID `json:"student_id"`
+	StartedAt  *time.Time          `json:"started_at"`
+	StudentId  openapi_types.UUID  `json:"student_id"`
+	SubBatchId *openapi_types.UUID `json:"sub_batch_id"`
 }
 
 // AddSpecialGroupInstructorsRequest defines model for AddSpecialGroupInstructorsRequest.
@@ -532,6 +549,18 @@ type AllocatedInstructor struct {
 	EmployeeId  *string             `json:"employee_id"`
 	Id          openapi_types.UUID  `json:"id"`
 	Name        string              `json:"name"`
+}
+
+// AssignSubBatchMembershipsRequest defines model for AssignSubBatchMembershipsRequest.
+type AssignSubBatchMembershipsRequest struct {
+	Assignments []SubBatchMembershipAssignmentItem `json:"assignments"`
+	EffectiveAt *time.Time                         `json:"effective_at"`
+}
+
+// AssignSubBatchMembershipsResponse defines model for AssignSubBatchMembershipsResponse.
+type AssignSubBatchMembershipsResponse struct {
+	SkippedCount int `json:"skipped_count"`
+	UpdatedCount int `json:"updated_count"`
 }
 
 // AuditLogEntry defines model for AuditLogEntry.
@@ -755,9 +784,10 @@ type CreateAcademicGroupRequest struct {
 
 // CreateInitialPlacementRequest defines model for CreateInitialPlacementRequest.
 type CreateInitialPlacementRequest struct {
-	AcademicGroupId openapi_types.UUID `json:"academic_group_id"`
-	StartedAt       *time.Time         `json:"started_at"`
-	StudentId       openapi_types.UUID `json:"student_id"`
+	AcademicGroupId openapi_types.UUID  `json:"academic_group_id"`
+	StartedAt       *time.Time          `json:"started_at"`
+	StudentId       openapi_types.UUID  `json:"student_id"`
+	SubBatchId      *openapi_types.UUID `json:"sub_batch_id"`
 }
 
 // CreateMaterialSectionRequest defines model for CreateMaterialSectionRequest.
@@ -780,6 +810,7 @@ type CreateSessionRequest struct {
 	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
 	GroupType        SessionGroupType      `json:"group_type"`
 	SpecialGroupIds  *[]openapi_types.UUID `json:"special_group_ids,omitempty"`
+	SubBatchId       *openapi_types.UUID   `json:"sub_batch_id"`
 	SubjectId        *openapi_types.UUID   `json:"subject_id"`
 	Title            string                `json:"title"`
 }
@@ -790,6 +821,11 @@ type CreateSpecialGroupRequest struct {
 	EffectiveFrom openapi_types.Date  `json:"effective_from"`
 	EffectiveTo   *openapi_types.Date `json:"effective_to"`
 	Name          string              `json:"name"`
+}
+
+// CreateSubBatchRequest defines model for CreateSubBatchRequest.
+type CreateSubBatchRequest struct {
+	Name string `json:"name"`
 }
 
 // CreateSubjectRequest defines model for CreateSubjectRequest.
@@ -1048,15 +1084,18 @@ type PlacementConcludeRequest struct {
 
 // PlacementCorrectionRequest defines model for PlacementCorrectionRequest.
 type PlacementCorrectionRequest struct {
-	StudentId             openapi_types.UUID `json:"student_id"`
-	TargetAcademicGroupId openapi_types.UUID `json:"target_academic_group_id"`
+	ClearSubBatch         *bool               `json:"clear_sub_batch,omitempty"`
+	StudentId             openapi_types.UUID  `json:"student_id"`
+	SubBatchId            *openapi_types.UUID `json:"sub_batch_id"`
+	TargetAcademicGroupId openapi_types.UUID  `json:"target_academic_group_id"`
 }
 
 // PlacementTransitionRequest defines model for PlacementTransitionRequest.
 type PlacementTransitionRequest struct {
-	EffectiveAt           time.Time          `json:"effective_at"`
-	StudentId             openapi_types.UUID `json:"student_id"`
-	TargetAcademicGroupId openapi_types.UUID `json:"target_academic_group_id"`
+	EffectiveAt           time.Time           `json:"effective_at"`
+	StudentId             openapi_types.UUID  `json:"student_id"`
+	SubBatchId            *openapi_types.UUID `json:"sub_batch_id"`
+	TargetAcademicGroupId openapi_types.UUID  `json:"target_academic_group_id"`
 }
 
 // PreflightImportRequest defines model for PreflightImportRequest.
@@ -1149,6 +1188,7 @@ type RosterMember struct {
 	OriginIntake     *string             `json:"origin_intake"`
 	StartedAt        time.Time           `json:"started_at"`
 	StudentId        openapi_types.UUID  `json:"student_id"`
+	SubBatch         *SubBatchRef        `json:"sub_batch"`
 }
 
 // SessionActivityItem defines model for SessionActivityItem.
@@ -1278,6 +1318,19 @@ type StudentPlacement struct {
 	Id              openapi_types.UUID `json:"id"`
 	StartedAt       time.Time          `json:"started_at"`
 	StudentId       openapi_types.UUID `json:"student_id"`
+	SubBatch        *SubBatchRef       `json:"sub_batch"`
+}
+
+// SubBatchMembershipAssignmentItem defines model for SubBatchMembershipAssignmentItem.
+type SubBatchMembershipAssignmentItem struct {
+	StudentId  openapi_types.UUID  `json:"student_id"`
+	SubBatchId *openapi_types.UUID `json:"sub_batch_id"`
+}
+
+// SubBatchRef defines model for SubBatchRef.
+type SubBatchRef struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
 }
 
 // Subject defines model for Subject.
@@ -1316,6 +1369,7 @@ type TeachingSessionDetail struct {
 	MaterialSections []MaterialSection     `json:"material_sections"`
 	Slug             string                `json:"slug"`
 	StartedAt        time.Time             `json:"started_at"`
+	SubBatch         *SubBatchRef          `json:"sub_batch"`
 	SubjectCode      *string               `json:"subject_code"`
 	SubjectId        *openapi_types.UUID   `json:"subject_id"`
 	SubjectName      *string               `json:"subject_name"`
@@ -1344,6 +1398,7 @@ type TeachingSessionSummary struct {
 	LifecycleState SessionLifecycleState `json:"lifecycle_state"`
 	Slug           string                `json:"slug"`
 	StartedAt      time.Time             `json:"started_at"`
+	SubBatch       *SubBatchRef          `json:"sub_batch"`
 	SubjectCode    *string               `json:"subject_code"`
 	SubjectId      *openapi_types.UUID   `json:"subject_id"`
 	SubjectName    *string               `json:"subject_name"`
@@ -1417,6 +1472,11 @@ type UpdateSpecialGroupRequest struct {
 	EffectiveFrom    *openapi_types.Date `json:"effective_from"`
 	EffectiveTo      *openapi_types.Date `json:"effective_to"`
 	Name             *string             `json:"name"`
+}
+
+// UpdateSubBatchRequest defines model for UpdateSubBatchRequest.
+type UpdateSubBatchRequest struct {
+	Name string `json:"name"`
 }
 
 // UpdateSubjectRequest defines model for UpdateSubjectRequest.
@@ -1575,6 +1635,15 @@ type UpdateAcademicGroupJSONRequestBody = UpdateAcademicGroupRequest
 // AddAcademicGroupRosterMemberJSONRequestBody defines body for AddAcademicGroupRosterMember for application/json ContentType.
 type AddAcademicGroupRosterMemberJSONRequestBody = AddRosterMemberRequest
 
+// CreateAcademicGroupSubBatchJSONRequestBody defines body for CreateAcademicGroupSubBatch for application/json ContentType.
+type CreateAcademicGroupSubBatchJSONRequestBody = CreateSubBatchRequest
+
+// AssignAcademicGroupSubBatchMembershipsJSONRequestBody defines body for AssignAcademicGroupSubBatchMemberships for application/json ContentType.
+type AssignAcademicGroupSubBatchMembershipsJSONRequestBody = AssignSubBatchMembershipsRequest
+
+// UpdateAcademicGroupSubBatchJSONRequestBody defines body for UpdateAcademicGroupSubBatch for application/json ContentType.
+type UpdateAcademicGroupSubBatchJSONRequestBody = UpdateSubBatchRequest
+
 // PutAcademicHierarchyJSONRequestBody defines body for PutAcademicHierarchy for application/json ContentType.
 type PutAcademicHierarchyJSONRequestBody = UpdateAcademicHierarchyRequest
 
@@ -1727,6 +1796,18 @@ type ServerInterface interface {
 	// ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
 	// (GET /api/v1/academic-groups/{slug}/roster.csv)
 	ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request, slug string)
+	// ListAcademicGroupSubBatches List intra-cohort sub-batches for an academic group
+	// (GET /api/v1/academic-groups/{slug}/sub-batches)
+	ListAcademicGroupSubBatches(w http.ResponseWriter, r *http.Request, slug string)
+	// CreateAcademicGroupSubBatch Create an intra-cohort sub-batch within an academic group
+	// (POST /api/v1/academic-groups/{slug}/sub-batches)
+	CreateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string)
+	// AssignAcademicGroupSubBatchMemberships Bulk assign, switch, or clear intra-cohort sub-batch memberships for active group members
+	// (POST /api/v1/academic-groups/{slug}/sub-batches/memberships)
+	AssignAcademicGroupSubBatchMemberships(w http.ResponseWriter, r *http.Request, slug string)
+	// UpdateAcademicGroupSubBatch Rename an intra-cohort sub-batch within an academic group
+	// (PATCH /api/v1/academic-groups/{slug}/sub-batches/{subBatchId})
+	UpdateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string, subBatchId openapi_types.UUID)
 	// GetAcademicHierarchy Get university academic hierarchy levels and structural lock status
 	// (GET /api/v1/academic-hierarchy)
 	GetAcademicHierarchy(w http.ResponseWriter, r *http.Request)
@@ -2044,6 +2125,30 @@ func (_ Unimplemented) AddAcademicGroupRosterMember(w http.ResponseWriter, r *ht
 // ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
 // (GET /api/v1/academic-groups/{slug}/roster.csv)
 func (_ Unimplemented) ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAcademicGroupSubBatches List intra-cohort sub-batches for an academic group
+// (GET /api/v1/academic-groups/{slug}/sub-batches)
+func (_ Unimplemented) ListAcademicGroupSubBatches(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateAcademicGroupSubBatch Create an intra-cohort sub-batch within an academic group
+// (POST /api/v1/academic-groups/{slug}/sub-batches)
+func (_ Unimplemented) CreateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AssignAcademicGroupSubBatchMemberships Bulk assign, switch, or clear intra-cohort sub-batch memberships for active group members
+// (POST /api/v1/academic-groups/{slug}/sub-batches/memberships)
+func (_ Unimplemented) AssignAcademicGroupSubBatchMemberships(w http.ResponseWriter, r *http.Request, slug string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateAcademicGroupSubBatch Rename an intra-cohort sub-batch within an academic group
+// (PATCH /api/v1/academic-groups/{slug}/sub-batches/{subBatchId})
+func (_ Unimplemented) UpdateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string, subBatchId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2920,6 +3025,119 @@ func (siw *ServerInterfaceWrapper) ExportAcademicGroupRosterCsv(w http.ResponseW
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ExportAcademicGroupRosterCsv(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAcademicGroupSubBatches operation middleware
+func (siw *ServerInterfaceWrapper) ListAcademicGroupSubBatches(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAcademicGroupSubBatches(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAcademicGroupSubBatch operation middleware
+func (siw *ServerInterfaceWrapper) CreateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAcademicGroupSubBatch(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AssignAcademicGroupSubBatchMemberships operation middleware
+func (siw *ServerInterfaceWrapper) AssignAcademicGroupSubBatchMemberships(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AssignAcademicGroupSubBatchMemberships(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAcademicGroupSubBatch operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subBatchId" -------------
+	var subBatchId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subBatchId", chi.URLParam(r, "subBatchId"), &subBatchId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subBatchId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAcademicGroupSubBatch(w, r, slug, subBatchId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4964,6 +5182,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/academic-groups/{slug}/roster", wrapper.AddAcademicGroupRosterMember)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}/sub-batches", wrapper.ListAcademicGroupSubBatches)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/{slug}/sub-batches", wrapper.CreateAcademicGroupSubBatch)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/academic-groups/{slug}/sub-batches/{subBatchId}", wrapper.UpdateAcademicGroupSubBatch)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/academic-groups/{slug}/sub-batches/memberships", wrapper.AssignAcademicGroupSubBatchMemberships)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/academic-groups/{slug}/instructors/{instructorId}", wrapper.RevokeAcademicGroupInstructor)
 	})
 	r.Group(func(r chi.Router) {
@@ -6861,6 +7091,350 @@ func (response ExportAcademicGroupRosterCsv404JSONResponse) VisitExportAcademicG
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcademicGroupSubBatchesRequestObject struct {
+	Slug string `json:"slug"`
+}
+
+type ListAcademicGroupSubBatchesResponseObject interface {
+	VisitListAcademicGroupSubBatchesResponse(w http.ResponseWriter) error
+}
+
+type ListAcademicGroupSubBatches200JSONResponse AcademicSubBatchListResponse
+
+func (response ListAcademicGroupSubBatches200JSONResponse) VisitListAcademicGroupSubBatchesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcademicGroupSubBatches401JSONResponse ErrorResponse
+
+func (response ListAcademicGroupSubBatches401JSONResponse) VisitListAcademicGroupSubBatchesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcademicGroupSubBatches403JSONResponse ErrorResponse
+
+func (response ListAcademicGroupSubBatches403JSONResponse) VisitListAcademicGroupSubBatchesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcademicGroupSubBatches404JSONResponse ErrorResponse
+
+func (response ListAcademicGroupSubBatches404JSONResponse) VisitListAcademicGroupSubBatchesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatchRequestObject struct {
+	Slug string `json:"slug"`
+	Body *CreateAcademicGroupSubBatchJSONRequestBody
+}
+
+type CreateAcademicGroupSubBatchResponseObject interface {
+	VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error
+}
+
+type CreateAcademicGroupSubBatch201JSONResponse AcademicSubBatch
+
+func (response CreateAcademicGroupSubBatch201JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatch400JSONResponse ErrorResponse
+
+func (response CreateAcademicGroupSubBatch400JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatch401JSONResponse ErrorResponse
+
+func (response CreateAcademicGroupSubBatch401JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatch403JSONResponse ErrorResponse
+
+func (response CreateAcademicGroupSubBatch403JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatch404JSONResponse ErrorResponse
+
+func (response CreateAcademicGroupSubBatch404JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAcademicGroupSubBatch409JSONResponse ErrorResponse
+
+func (response CreateAcademicGroupSubBatch409JSONResponse) VisitCreateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMembershipsRequestObject struct {
+	Slug string `json:"slug"`
+	Body *AssignAcademicGroupSubBatchMembershipsJSONRequestBody
+}
+
+type AssignAcademicGroupSubBatchMembershipsResponseObject interface {
+	VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error
+}
+
+type AssignAcademicGroupSubBatchMemberships200JSONResponse AssignSubBatchMembershipsResponse
+
+func (response AssignAcademicGroupSubBatchMemberships200JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMemberships400JSONResponse ErrorResponse
+
+func (response AssignAcademicGroupSubBatchMemberships400JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMemberships401JSONResponse ErrorResponse
+
+func (response AssignAcademicGroupSubBatchMemberships401JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMemberships403JSONResponse ErrorResponse
+
+func (response AssignAcademicGroupSubBatchMemberships403JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMemberships404JSONResponse ErrorResponse
+
+func (response AssignAcademicGroupSubBatchMemberships404JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAcademicGroupSubBatchMemberships409JSONResponse ErrorResponse
+
+func (response AssignAcademicGroupSubBatchMemberships409JSONResponse) VisitAssignAcademicGroupSubBatchMembershipsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatchRequestObject struct {
+	Slug       string             `json:"slug"`
+	SubBatchId openapi_types.UUID `json:"subBatchId"`
+	Body       *UpdateAcademicGroupSubBatchJSONRequestBody
+}
+
+type UpdateAcademicGroupSubBatchResponseObject interface {
+	VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error
+}
+
+type UpdateAcademicGroupSubBatch200JSONResponse AcademicSubBatch
+
+func (response UpdateAcademicGroupSubBatch200JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatch400JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroupSubBatch400JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatch401JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroupSubBatch401JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatch403JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroupSubBatch403JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatch404JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroupSubBatch404JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAcademicGroupSubBatch409JSONResponse ErrorResponse
+
+func (response UpdateAcademicGroupSubBatch409JSONResponse) VisitUpdateAcademicGroupSubBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10969,6 +11543,18 @@ type StrictServerInterface interface {
 	// ExportAcademicGroupRosterCsv Export PROGRESSION-ready UTF-8 BOM formula-safe CSV roster for one academic group
 	// (GET /api/v1/academic-groups/{slug}/roster.csv)
 	ExportAcademicGroupRosterCsv(ctx context.Context, request ExportAcademicGroupRosterCsvRequestObject) (ExportAcademicGroupRosterCsvResponseObject, error)
+	// ListAcademicGroupSubBatches List intra-cohort sub-batches for an academic group
+	// (GET /api/v1/academic-groups/{slug}/sub-batches)
+	ListAcademicGroupSubBatches(ctx context.Context, request ListAcademicGroupSubBatchesRequestObject) (ListAcademicGroupSubBatchesResponseObject, error)
+	// CreateAcademicGroupSubBatch Create an intra-cohort sub-batch within an academic group
+	// (POST /api/v1/academic-groups/{slug}/sub-batches)
+	CreateAcademicGroupSubBatch(ctx context.Context, request CreateAcademicGroupSubBatchRequestObject) (CreateAcademicGroupSubBatchResponseObject, error)
+	// AssignAcademicGroupSubBatchMemberships Bulk assign, switch, or clear intra-cohort sub-batch memberships for active group members
+	// (POST /api/v1/academic-groups/{slug}/sub-batches/memberships)
+	AssignAcademicGroupSubBatchMemberships(ctx context.Context, request AssignAcademicGroupSubBatchMembershipsRequestObject) (AssignAcademicGroupSubBatchMembershipsResponseObject, error)
+	// UpdateAcademicGroupSubBatch Rename an intra-cohort sub-batch within an academic group
+	// (PATCH /api/v1/academic-groups/{slug}/sub-batches/{subBatchId})
+	UpdateAcademicGroupSubBatch(ctx context.Context, request UpdateAcademicGroupSubBatchRequestObject) (UpdateAcademicGroupSubBatchResponseObject, error)
 	// GetAcademicHierarchy Get university academic hierarchy levels and structural lock status
 	// (GET /api/v1/academic-hierarchy)
 	GetAcademicHierarchy(ctx context.Context, request GetAcademicHierarchyRequestObject) (GetAcademicHierarchyResponseObject, error)
@@ -11871,6 +12457,132 @@ func (sh *strictHandler) ExportAcademicGroupRosterCsv(w http.ResponseWriter, r *
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ExportAcademicGroupRosterCsvResponseObject); ok {
 		if err := validResponse.VisitExportAcademicGroupRosterCsvResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAcademicGroupSubBatches operation middleware
+func (sh *strictHandler) ListAcademicGroupSubBatches(w http.ResponseWriter, r *http.Request, slug string) {
+	var request ListAcademicGroupSubBatchesRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAcademicGroupSubBatches(ctx, request.(ListAcademicGroupSubBatchesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAcademicGroupSubBatches")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAcademicGroupSubBatchesResponseObject); ok {
+		if err := validResponse.VisitListAcademicGroupSubBatchesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAcademicGroupSubBatch operation middleware
+func (sh *strictHandler) CreateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string) {
+	var request CreateAcademicGroupSubBatchRequestObject
+
+	request.Slug = slug
+
+	var body CreateAcademicGroupSubBatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateAcademicGroupSubBatch(ctx, request.(CreateAcademicGroupSubBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAcademicGroupSubBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAcademicGroupSubBatchResponseObject); ok {
+		if err := validResponse.VisitCreateAcademicGroupSubBatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AssignAcademicGroupSubBatchMemberships operation middleware
+func (sh *strictHandler) AssignAcademicGroupSubBatchMemberships(w http.ResponseWriter, r *http.Request, slug string) {
+	var request AssignAcademicGroupSubBatchMembershipsRequestObject
+
+	request.Slug = slug
+
+	var body AssignAcademicGroupSubBatchMembershipsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AssignAcademicGroupSubBatchMemberships(ctx, request.(AssignAcademicGroupSubBatchMembershipsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AssignAcademicGroupSubBatchMemberships")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AssignAcademicGroupSubBatchMembershipsResponseObject); ok {
+		if err := validResponse.VisitAssignAcademicGroupSubBatchMembershipsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAcademicGroupSubBatch operation middleware
+func (sh *strictHandler) UpdateAcademicGroupSubBatch(w http.ResponseWriter, r *http.Request, slug string, subBatchId openapi_types.UUID) {
+	var request UpdateAcademicGroupSubBatchRequestObject
+
+	request.Slug = slug
+	request.SubBatchId = subBatchId
+
+	var body UpdateAcademicGroupSubBatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateAcademicGroupSubBatch(ctx, request.(UpdateAcademicGroupSubBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAcademicGroupSubBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAcademicGroupSubBatchResponseObject); ok {
+		if err := validResponse.VisitUpdateAcademicGroupSubBatchResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

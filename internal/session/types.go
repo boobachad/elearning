@@ -105,6 +105,12 @@ type GroupSummary struct {
 	GroupType string
 }
 
+// SubBatchRef identifies the optional sub-batch bound to a TeachingSession.
+type SubBatchRef struct {
+	ID   uuid.UUID
+	Name string
+}
+
 // SessionSummary contains TeachingSession metadata returned in list/timeline views.
 type SessionSummary struct {
 	ID             uuid.UUID
@@ -115,6 +121,7 @@ type SessionSummary struct {
 	SubjectID      *uuid.UUID
 	SubjectCode    *string
 	SubjectName    *string
+	SubBatch       *SubBatchRef
 	InstructorID   uuid.UUID
 	InstructorName string
 	LifecycleState string
@@ -160,6 +167,7 @@ type CreateSessionInput struct {
 	SubjectID        *uuid.UUID
 	AcademicGroupIDs []uuid.UUID
 	SpecialGroupIDs  []uuid.UUID
+	SubBatchID       *uuid.UUID
 }
 
 // ListSessionsFilter holds optional filters for listing visible TeachingSessions.

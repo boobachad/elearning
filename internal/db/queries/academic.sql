@@ -577,6 +577,8 @@ SELECT
     agm.started_at,
     agm.ended_at,
     (agm.ended_at IS NULL)::boolean AS is_active,
+    sb.id AS sub_batch_id,
+    sb.name AS sub_batch_name,
     COALESCE(
         CASE
             WHEN intake_lvl.key IS NULL THEN NULL
@@ -590,6 +592,11 @@ FROM academic_group_memberships agm
 JOIN academic_groups cur_ag ON cur_ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND agm.ended_at IS NULL
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 LEFT JOIN academic_hierarchy_levels intake_lvl ON intake_lvl.tier_role = 'INTAKE'
 LEFT JOIN LATERAL (
     SELECT first_ag.tiers ->> intake_lvl.key AS origin_intake
@@ -1205,10 +1212,17 @@ SELECT
     agm.student_id,
     agm.started_at,
     p.name AS student_name,
-    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
+    sb.id AS sub_batch_id,
+    sb.name AS sub_batch_name,
+    sbm.started_at AS sub_batch_started_at
 FROM academic_group_memberships agm
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 WHERE agm.academic_group_id = ANY(sqlc.arg(group_ids)::uuid[])
   AND agm.ended_at IS NULL
 ORDER BY agm.academic_group_id, agm.started_at ASC, lower(p.name) ASC;
@@ -1262,11 +1276,16 @@ SELECT
     ag.tiers,
     p.email,
     p.name,
-    COALESCE(sa.enrollment_number, '')::text AS enrollment_number
+    COALESCE(sa.enrollment_number, '')::text AS enrollment_number,
+    COALESCE(sb.name, '')::text AS sub_batch_name
 FROM academic_group_memberships agm
 JOIN academic_groups ag ON ag.id = agm.academic_group_id
 JOIN persons p ON p.id = agm.student_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
 WHERE agm.academic_group_id = ANY(sqlc.arg(group_ids)::uuid[])
   AND agm.ended_at IS NULL
 ORDER BY ag.search_text ASC, lower(p.name) ASC;
@@ -1384,6 +1403,17 @@ SELECT
                            WHERE sg.session_id = ts.id
                              AND agm.student_id = sqlc.arg(viewer_id)::uuid
                              AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                             AND (
+                                 ts.sub_batch_id IS NULL
+                                 OR EXISTS (
+                                     SELECT 1
+                                     FROM academic_sub_batch_memberships sbm
+                                     WHERE sbm.parent_membership_id = agm.id
+                                       AND sbm.sub_batch_id = ts.sub_batch_id
+                                       AND ts.created_at >= sbm.started_at
+                                       AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                                 )
+                             )
                        )
                    )
                    OR (
@@ -1414,3 +1444,149 @@ SELECT
             ELSE -1
         END
     )::int AS person_count;
+
+-- name: ListAcademicSubBatchesByGroupID :many
+SELECT
+    sb.id,
+    sb.academic_group_id,
+    sb.anchor_id,
+    sb.name,
+    (
+        SELECT count(*)::int
+        FROM academic_sub_batch_memberships sbm
+        WHERE sbm.sub_batch_id = sb.id
+          AND sbm.ended_at IS NULL
+    ) AS active_student_count,
+    sb.created_at,
+    sb.updated_at
+FROM academic_sub_batches sb
+WHERE sb.academic_group_id = $1
+ORDER BY lower(sb.name) ASC, sb.created_at ASC;
+
+-- name: GetAcademicSubBatchByID :one
+SELECT
+    id,
+    academic_group_id,
+    anchor_id,
+    name,
+    created_at,
+    updated_at
+FROM academic_sub_batches
+WHERE id = $1;
+
+-- name: ListAcademicSubBatchesByIDs :many
+SELECT id, academic_group_id, name
+FROM academic_sub_batches
+WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: CreateAcademicSubBatch :one
+INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name)
+VALUES ($1, $2, $3)
+RETURNING id, academic_group_id, anchor_id, name, created_at, updated_at;
+
+-- name: UpdateAcademicSubBatchName :one
+UPDATE academic_sub_batches sb
+SET name = $3,
+    updated_at = now()
+WHERE sb.id = $1
+  AND sb.academic_group_id = $2
+RETURNING
+    sb.id,
+    sb.academic_group_id,
+    sb.anchor_id,
+    sb.name,
+    (
+        SELECT count(*)::int
+        FROM academic_sub_batch_memberships sbm
+        WHERE sbm.sub_batch_id = sb.id
+          AND sbm.ended_at IS NULL
+    ) AS active_student_count,
+    sb.created_at,
+    sb.updated_at;
+
+-- name: LockActiveGroupMembershipsForStudents :many
+SELECT id, academic_group_id, student_id, started_at
+FROM academic_group_memberships
+WHERE academic_group_id = sqlc.arg(academic_group_id)::uuid
+  AND student_id = ANY(sqlc.arg(student_ids)::uuid[])
+  AND ended_at IS NULL
+ORDER BY student_id ASC
+FOR UPDATE;
+
+-- name: LockActiveSubBatchMembershipsByParentIDs :many
+SELECT id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at
+FROM academic_sub_batch_memberships
+WHERE parent_membership_id = ANY(sqlc.arg(parent_membership_ids)::uuid[])
+  AND ended_at IS NULL
+FOR UPDATE;
+
+-- name: GetActiveSubBatchMembershipByParentForUpdate :one
+SELECT
+    sbm.id,
+    sbm.academic_group_id,
+    sbm.sub_batch_id,
+    sbm.parent_membership_id,
+    sbm.student_id,
+    sbm.started_at,
+    sb.name AS sub_batch_name
+FROM academic_sub_batch_memberships sbm
+JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
+WHERE sbm.parent_membership_id = $1
+  AND sbm.ended_at IS NULL
+FOR UPDATE OF sbm;
+
+-- name: CreateSubBatchMembership :one
+INSERT INTO academic_sub_batch_memberships (
+    academic_group_id,
+    sub_batch_id,
+    parent_membership_id,
+    student_id,
+    started_at,
+    ended_at
+)
+VALUES ($1, $2, $3, $4, $5, NULL)
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at;
+
+-- name: CloseSubBatchMembershipByID :one
+UPDATE academic_sub_batch_memberships
+SET ended_at = $2
+WHERE id = $1
+  AND ended_at IS NULL
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at;
+
+-- name: CloseSubBatchMembershipByParentID :exec
+UPDATE academic_sub_batch_memberships
+SET ended_at = $2
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL;
+
+-- name: CloseSubBatchMembershipsByParentIDsBatch :exec
+UPDATE academic_sub_batch_memberships
+SET ended_at = sqlc.arg(ended_at)::timestamptz
+WHERE parent_membership_id = ANY(sqlc.arg(parent_membership_ids)::uuid[])
+  AND ended_at IS NULL;
+
+-- name: UpdateActiveSubBatchMembershipSubBatch :one
+UPDATE academic_sub_batch_memberships
+SET sub_batch_id = $2
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL
+RETURNING id, academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at, created_at;
+
+-- name: GetNextSubBatchStartedAtByParentID :one
+SELECT GREATEST(
+    COALESCE(MAX(ended_at), sqlc.arg(fallback)::timestamptz),
+    sqlc.arg(fallback)::timestamptz
+)::timestamptz AS next_started_at
+FROM academic_sub_batch_memberships
+WHERE parent_membership_id = sqlc.arg(parent_membership_id)::uuid
+  AND ended_at IS NOT NULL;
+
+-- name: DeleteActiveSubBatchMembershipByParentID :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = $1
+  AND ended_at IS NULL;
+
+-- name: DeleteAllSubBatchMembershipsByParentID :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = $1;

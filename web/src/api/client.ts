@@ -62,6 +62,20 @@ export type PlacementCorrectionRequest =
 export type PlacementConcludeRequest =
   components["schemas"]["PlacementConcludeRequest"];
 export type StudentPlacement = components["schemas"]["StudentPlacement"];
+export type SubBatchRef = components["schemas"]["SubBatchRef"];
+export type AcademicSubBatch = components["schemas"]["AcademicSubBatch"];
+export type AcademicSubBatchListResponse =
+  components["schemas"]["AcademicSubBatchListResponse"];
+export type CreateSubBatchRequest =
+  components["schemas"]["CreateSubBatchRequest"];
+export type UpdateSubBatchRequest =
+  components["schemas"]["UpdateSubBatchRequest"];
+export type SubBatchMembershipAssignmentItem =
+  components["schemas"]["SubBatchMembershipAssignmentItem"];
+export type AssignSubBatchMembershipsRequest =
+  components["schemas"]["AssignSubBatchMembershipsRequest"];
+export type AssignSubBatchMembershipsResponse =
+  components["schemas"]["AssignSubBatchMembershipsResponse"];
 export type SpecialGroup = components["schemas"]["SpecialGroup"];
 export type SpecialGroupDetail = components["schemas"]["SpecialGroupDetail"];
 export type SpecialGroupListResponse =

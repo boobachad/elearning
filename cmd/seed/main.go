@@ -103,6 +103,7 @@ type sessionSeedSpec struct {
 	groupType       string
 	subjectCode     string
 	groupKeys       []string
+	subBatchName    string
 	instructorKey   string
 	targetState     string // LIVE, ENDED, LOCKED
 	startedHoursAgo int
@@ -199,6 +200,11 @@ func run() error {
 		return err
 	}
 
+	subBatches, err := deps.ensureSubBatches(ctx, adminPrincipal, people, groups)
+	if err != nil {
+		return err
+	}
+
 	if err := deps.ensureGuestAllocations(ctx, people, groups); err != nil {
 		return err
 	}
@@ -213,7 +219,7 @@ func run() error {
 		return err
 	}
 
-	if err := deps.ensureSessions(ctx, adminPrincipal, people, groups, specialGroups, subjects); err != nil {
+	if err := deps.ensureSessions(ctx, adminPrincipal, people, groups, subBatches, specialGroups, subjects); err != nil {
 		return err
 	}
 
@@ -496,6 +502,13 @@ func (d *seedDeps) ensurePeople(ctx context.Context, adminID uuid.UUID) (map[str
 			enrollmentNumber: "2203031050042",
 		},
 		{
+			key:              "stu_manav",
+			name:             "Manav Kulkarni",
+			email:            "2403031050088@demo.example.edu",
+			roles:            []auth.Role{auth.RoleStudent},
+			enrollmentNumber: "2403031050088",
+		},
+		{
 			key:              "stu_karan_deact",
 			name:             "Karan Trivedi",
 			email:            "2303031050099@demo.example.edu",
@@ -693,6 +706,7 @@ func (d *seedDeps) ensurePlacements(ctx context.Context, people map[string]perso
 		{studentKey: "stu_pooja", currentGroupKey: "pharm_bpharm_s2_a", priorDaysAgo: 115},
 		{studentKey: "stu_kunal", currentGroupKey: "pharm_bpharm_s2_a", priorDaysAgo: 115},
 		{studentKey: "stu_siddharth", currentGroupKey: "eng_cse_s8_a_grad", priorDaysAgo: 260, concludeAfter: true, concludedDaysAgo: 55},
+		{studentKey: "stu_manav", currentGroupKey: "eng_aiml_s3_a_past", priorDaysAgo: 280},
 	}
 
 	for _, spec := range specs {
@@ -712,11 +726,11 @@ func (d *seedDeps) ensurePlacements(ctx context.Context, people map[string]perso
 				continue
 			}
 			startedAt := now.AddDate(0, 0, -spec.priorDaysAgo)
-			if _, err := d.academicSvc.CreateInitialPlacement(ctx, stu.ID, priorGrp.ID, startedAt); err != nil {
+			if _, err := d.academicSvc.CreateInitialPlacement(ctx, stu.ID, priorGrp.ID, startedAt, nil); err != nil {
 				return fmt.Errorf("create prior placement for %s: %w", stu.Email, err)
 			}
 			transitionAt := now.AddDate(0, 0, -spec.transitionDays)
-			if _, err := d.academicSvc.TransitionPlacement(ctx, stu.ID, targetGrp.ID, transitionAt); err != nil {
+			if _, err := d.academicSvc.TransitionPlacement(ctx, stu.ID, targetGrp.ID, transitionAt, nil); err != nil {
 				return fmt.Errorf("transition placement for %s: %w", stu.Email, err)
 			}
 			continue
@@ -727,7 +741,7 @@ func (d *seedDeps) ensurePlacements(ctx context.Context, people map[string]perso
 			continue
 		}
 		startedAt := now.AddDate(0, 0, -spec.priorDaysAgo)
-		if _, err := d.academicSvc.CreateInitialPlacement(ctx, stu.ID, currGrp.ID, startedAt); err != nil {
+		if _, err := d.academicSvc.CreateInitialPlacement(ctx, stu.ID, currGrp.ID, startedAt, nil); err != nil {
 			return fmt.Errorf("create initial placement for %s: %w", stu.Email, err)
 		}
 		if spec.concludeAfter {
@@ -746,11 +760,80 @@ func (d *seedDeps) closePastAcademicGroups(ctx context.Context, closeAt map[stri
 		if err != nil {
 			return err
 		}
-		if _, err := d.academicSvc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gid}, false, &effectiveTo); err != nil {
+		if _, err := d.academicSvc.BulkCloseAcademicGroups(ctx, []uuid.UUID{gid}, true, &effectiveTo); err != nil {
 			return fmt.Errorf("close past academic group %s: %w", idStr, err)
 		}
 	}
 	return nil
+}
+
+func (d *seedDeps) ensureSubBatches(
+	ctx context.Context,
+	admin auth.SessionPrincipal,
+	people map[string]person.PersonSummary,
+	groups map[string]academic.AcademicGroup,
+) (map[string]map[string]academic.AcademicSubBatch, error) {
+	specs := []struct {
+		groupKey    string
+		assignments map[string][]string
+	}{
+		{
+			groupKey: "eng_aiml_s4_a",
+			assignments: map[string][]string{
+				"A1": {"stu_aarav", "stu_diya", "stu_kabir"},
+				"A2": {"stu_ishita", "stu_reyansh"},
+			},
+		},
+		{
+			groupKey: "eng_aiml_s4_b",
+			assignments: map[string][]string{
+				"B1": {"stu_tanvi", "stu_dev"},
+				"B2": {"stu_nisha"},
+			},
+		},
+	}
+
+	assignAt := time.Now().UTC().AddDate(0, 0, -100)
+	out := make(map[string]map[string]academic.AcademicSubBatch, len(specs))
+	for _, spec := range specs {
+		grp := groups[spec.groupKey]
+		existingList, err := d.academicSvc.ListSubBatches(ctx, admin, grp.Slug)
+		if err != nil {
+			return nil, fmt.Errorf("list sub-batches for %s: %w", spec.groupKey, err)
+		}
+		byName := make(map[string]academic.AcademicSubBatch, len(existingList))
+		for _, sb := range existingList {
+			byName[sb.Name] = sb
+		}
+
+		items := make([]academic.SubBatchAssignmentItem, 0)
+		for sbName, stuKeys := range spec.assignments {
+			sb, exists := byName[sbName]
+			if !exists {
+				created, cErr := d.academicSvc.CreateSubBatch(ctx, grp.Slug, sbName)
+				if cErr != nil {
+					return nil, fmt.Errorf("create sub-batch %s/%s: %w", spec.groupKey, sbName, cErr)
+				}
+				sb = created
+				byName[sbName] = sb
+			}
+			sbID := sb.ID
+			for _, sk := range stuKeys {
+				items = append(items, academic.SubBatchAssignmentItem{
+					StudentID:  people[sk].ID,
+					SubBatchID: &sbID,
+				})
+			}
+		}
+
+		if len(items) > 0 {
+			if _, err := d.academicSvc.AssignSubBatchMemberships(ctx, grp.Slug, items, &assignAt); err != nil {
+				return nil, fmt.Errorf("assign sub-batches for %s: %w", spec.groupKey, err)
+			}
+		}
+		out[spec.groupKey] = byName
+	}
+	return out, nil
 }
 
 func (d *seedDeps) ensureGuestAllocations(ctx context.Context, people map[string]person.PersonSummary, groups map[string]academic.AcademicGroup) error {
@@ -947,10 +1030,65 @@ func (d *seedDeps) ensureSessions(
 	admin auth.SessionPrincipal,
 	people map[string]person.PersonSummary,
 	groups map[string]academic.AcademicGroup,
+	subBatches map[string]map[string]academic.AcademicSubBatch,
 	specialGroups map[string]academic.SpecialGroup,
 	subjects map[string]academic.Subject,
 ) error {
 	specs := []sessionSeedSpec{
+		{
+			title:           "DSA Lab A1: Pointer & Heap Trace",
+			groupType:       session.GroupTypeAcademic,
+			subjectCode:     "203105201",
+			groupKeys:       []string{"eng_aiml_s4_a"},
+			subBatchName:    "A1",
+			instructorKey:   "fac_arjun",
+			targetState:     session.LifecycleEnded,
+			startedHoursAgo: 7,
+			endedHoursAgo:   5,
+			textBlocks: []string{
+				"## Lab A1 Notes\n\n- Verified pointer arithmetic and min-heap sift-down invariants on 16-element test vectors.",
+			},
+		},
+		{
+			title:           "DSA Lab A2: Priority Queue Benchmarks",
+			groupType:       session.GroupTypeAcademic,
+			subjectCode:     "203105201",
+			groupKeys:       []string{"eng_aiml_s4_a"},
+			subBatchName:    "A2",
+			instructorKey:   "guest_rohan",
+			targetState:     session.LifecycleEnded,
+			startedHoursAgo: 7,
+			endedHoursAgo:   5,
+			textBlocks: []string{
+				"## Lab A2 Notes\n\n- Benchmarked binary heap vs 4-ary heap extract-min throughput across 100k keys.",
+			},
+		},
+		{
+			title:           "Applied ML Lab B1: Calibration & ROC Curves",
+			groupType:       session.GroupTypeAcademic,
+			subjectCode:     "303105302",
+			groupKeys:       []string{"eng_aiml_s4_b"},
+			subBatchName:    "B1",
+			instructorKey:   "fac_priya",
+			targetState:     session.LifecycleLive,
+			startedHoursAgo: 1,
+			textBlocks: []string{
+				"## Lab B1 Live Checklist\n\n- Plot reliability diagrams using `calibration_curve(..., n_bins=10)`.",
+			},
+		},
+		{
+			title:           "Applied ML Lab B2: Feature Permutation Drill",
+			groupType:       session.GroupTypeAcademic,
+			subjectCode:     "303105302",
+			groupKeys:       []string{"eng_aiml_s4_b"},
+			subBatchName:    "B2",
+			instructorKey:   "guest_neha",
+			targetState:     session.LifecycleLive,
+			startedHoursAgo: 1,
+			textBlocks: []string{
+				"## Lab B2 Live Checklist\n\n- Compare permutation importance variance under correlated feature pairs.",
+			},
+		},
 		{
 			title:           "Trees, Heaps & Priority Queues — Combined Lecture 12",
 			groupType:       session.GroupTypeAcademic,
@@ -1205,6 +1343,11 @@ func (d *seedDeps) ensureSessions(
 			input.SubjectID = &subj.ID
 			for _, gk := range spec.groupKeys {
 				input.AcademicGroupIDs = append(input.AcademicGroupIDs, groups[gk].ID)
+			}
+			if spec.subBatchName != "" && len(spec.groupKeys) == 1 {
+				sb := subBatches[spec.groupKeys[0]][spec.subBatchName]
+				sbID := sb.ID
+				input.SubBatchID = &sbID
 			}
 		} else {
 			for _, gk := range spec.groupKeys {

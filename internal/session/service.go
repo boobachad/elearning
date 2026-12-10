@@ -100,6 +100,17 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 	if groupType == GroupTypeAcademic && (input.SubjectID == nil || *input.SubjectID == uuid.Nil) {
 		return SessionDetail{}, badRequestError(ErrCodeSubjectRequired, "subject_id is required for ACADEMIC sessions")
 	}
+	if input.SubBatchID != nil {
+		if *input.SubBatchID == uuid.Nil {
+			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id must be a valid UUID")
+		}
+		if groupType != GroupTypeAcademic {
+			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id is only allowed on ACADEMIC sessions")
+		}
+		if len(academicIDs) != 1 {
+			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
+		}
+	}
 
 	var sessionID uuid.UUID
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -107,7 +118,7 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 		pgIDs := toPGUUIDs(targetIDs)
 
 		if groupType == GroupTypeAcademic {
-			if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil, s.loc.String()); err != nil {
+			if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, input.SubBatchID, nil, s.loc.String()); err != nil {
 				return err
 			}
 		} else {
@@ -120,6 +131,10 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 		if input.SubjectID != nil && *input.SubjectID != uuid.Nil {
 			subjectPG = pgUUID(*input.SubjectID)
 		}
+		var subBatchPG pgtype.UUID
+		if input.SubBatchID != nil && *input.SubBatchID != uuid.Nil {
+			subBatchPG = pgUUID(*input.SubBatchID)
+		}
 
 		for attempt := 0; attempt < 5; attempt++ {
 			anchorID, genErr := generateAnchorID()
@@ -131,6 +146,7 @@ func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal
 				Title:        title,
 				GroupType:    groupType,
 				SubjectID:    subjectPG,
+				SubBatchID:   subBatchPG,
 				InstructorID: pgUUID(actor.PersonID),
 			})
 			if insErr != nil {
@@ -319,6 +335,7 @@ func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal
 		sum, mapErr := toSessionSummary(
 			r.ID, r.AnchorID, r.Title, r.GroupType,
 			r.SubjectID, r.SubjectCode, r.SubjectName,
+			r.SubBatchID, r.SubBatchName,
 			r.InstructorID, r.InstructorName,
 			r.LifecycleState, r.StartedAt, r.EndedAt, r.EditableUntil,
 			r.CreatedAt, r.UpdatedAt,
@@ -440,6 +457,7 @@ func (s *Service) loadSessionDetail(ctx context.Context, viewer auth.SessionPrin
 	sum, err := toSessionSummary(
 		row.ID, row.AnchorID, row.Title, row.GroupType,
 		row.SubjectID, row.SubjectCode, row.SubjectName,
+		row.SubBatchID, row.SubBatchName,
 		row.InstructorID, row.InstructorName,
 		row.LifecycleState, row.StartedAt, row.EndedAt, row.EditableUntil,
 		row.CreatedAt, row.UpdatedAt,
@@ -633,6 +651,9 @@ func (s *Service) UpdateParticipants(ctx context.Context, actor auth.SessionPrin
 		if locked.LifecycleState == LifecycleLocked {
 			return forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
 		}
+		if locked.SubBatchID.Valid {
+			return badRequestError(ErrCodeBadRequest, "Participants cannot be modified on a sub-batch session")
+		}
 
 		if len(academicIDs) > 0 && len(specialIDs) > 0 {
 			return badRequestError(ErrCodeGroupTypeMismatch, "Teaching session cannot mix ACADEMIC and SPECIAL groups")
@@ -688,7 +709,7 @@ func (s *Service) UpdateParticipants(ctx context.Context, actor auth.SessionPrin
 				subjectPtr = &sid
 			}
 			if locked.GroupType == GroupTypeAcademic {
-				if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked, s.loc.String()); err != nil {
+				if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, nil, &locked, s.loc.String()); err != nil {
 					return err
 				}
 			} else {
@@ -742,6 +763,9 @@ func (s *Service) RemoveSessionGroup(ctx context.Context, actor auth.SessionPrin
 		}
 		if locked.LifecycleState == LifecycleLocked {
 			return forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
+		}
+		if locked.SubBatchID.Valid {
+			return badRequestError(ErrCodeBadRequest, "Participants cannot be modified on a sub-batch session")
 		}
 
 		existingRows, err := qtx.ListSessionGroupIDs(ctx, locked.ID)
@@ -1108,6 +1132,7 @@ func validateAcademicSessionGroupsTx(
 	groupIDs []uuid.UUID,
 	pgIDs []pgtype.UUID,
 	subjectID *uuid.UUID,
+	subBatchID *uuid.UUID,
 	excludeSession *db.GetTeachingSessionForUpdateRow,
 	institutionTZ string,
 ) error {
@@ -1147,6 +1172,28 @@ func validateAcademicSessionGroupsTx(
 		return badRequestError(ErrCodeSubjectNotMapped, "Subject must be mapped to every participating academic group")
 	}
 
+	var subBatchPG pgtype.UUID
+	if subBatchID != nil && *subBatchID != uuid.Nil {
+		if len(groupIDs) != 1 {
+			return badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
+		}
+		sb, sbErr := qtx.GetAcademicSubBatchByID(ctx, pgUUID(*subBatchID))
+		if sbErr != nil {
+			if errors.Is(sbErr, pgx.ErrNoRows) {
+				return notFoundError("Sub-batch not found")
+			}
+			return fmt.Errorf("load academic sub-batch: %w", sbErr)
+		}
+		sbGroupID, gErr := uuidFromPG(sb.AcademicGroupID)
+		if gErr != nil {
+			return fmt.Errorf("decode sub-batch academic_group_id: %w", gErr)
+		}
+		if sbGroupID != groupIDs[0] {
+			return badRequestError(ErrCodeBadRequest, "Sub-batch does not belong to the participating academic group")
+		}
+		subBatchPG = pgUUID(*subBatchID)
+	}
+
 	checkLive := excludeSession == nil || !excludeSession.EndedAt.Valid
 	if checkLive {
 		var excludePG pgtype.UUID
@@ -1156,6 +1203,7 @@ func validateAcademicSessionGroupsTx(
 		liveCount, err := qtx.CountLiveSessionsForAcademicGroups(ctx, db.CountLiveSessionsForAcademicGroupsParams{
 			AcademicGroupIds: pgIDs,
 			ExcludeSessionID: excludePG,
+			SubBatchID:       subBatchPG,
 		})
 		if err != nil {
 			return fmt.Errorf("check live academic sessions: %w", err)
@@ -1502,6 +1550,8 @@ func toSessionSummary(
 	anchorID, title, groupType string,
 	pgSubjectID pgtype.UUID,
 	subjectCode, subjectName *string,
+	pgSubBatchID pgtype.UUID,
+	subBatchName *string,
 	pgInstructorID pgtype.UUID,
 	instructorName, lifecycleState string,
 	startedAt, endedAt, editableUntil, createdAt, updatedAt pgtype.Timestamptz,
@@ -1522,6 +1572,17 @@ func toSessionSummary(
 		}
 		subjectID = &sid
 	}
+	var subBatch *SubBatchRef
+	if pgSubBatchID.Valid && subBatchName != nil {
+		sbID, sbErr := uuidFromPG(pgSubBatchID)
+		if sbErr != nil {
+			return SessionSummary{}, fmt.Errorf("decode sub_batch id: %w", sbErr)
+		}
+		subBatch = &SubBatchRef{
+			ID:   sbID,
+			Name: *subBatchName,
+		}
+	}
 	var endedPtr *time.Time
 	if endedAt.Valid {
 		t := endedAt.Time.UTC()
@@ -1541,6 +1602,7 @@ func toSessionSummary(
 		SubjectID:      subjectID,
 		SubjectCode:    subjectCode,
 		SubjectName:    subjectName,
+		SubBatch:       subBatch,
 		InstructorID:   instructorID,
 		InstructorName: instructorName,
 		LifecycleState: lifecycleState,

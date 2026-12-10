@@ -173,7 +173,7 @@ func setupStorageFixture(t *testing.T) storageFixture {
 	if _, err := acSvc.MapSubjectToGroups(ctx, sub.ID, []uuid.UUID{ag.ID}); err != nil {
 		t.Fatalf("MapSubjectToGroups: %v", err)
 	}
-	if _, err := acSvc.CreateInitialPlacement(ctx, stuSum.ID, ag.ID, today.AddDate(0, 0, -5)); err != nil {
+	if _, err := acSvc.CreateInitialPlacement(ctx, stuSum.ID, ag.ID, today.AddDate(0, 0, -5), nil); err != nil {
 		t.Fatalf("CreateInitialPlacement: %v", err)
 	}
 
@@ -630,4 +630,76 @@ func isForbidden(err error) bool {
 func isNotFound(err error) bool {
 	sErr, ok := storage.AsError(err)
 	return ok && sErr.Status == http.StatusNotFound
+}
+
+func TestSubBatchSwitchStrictTenureFileDownload(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupStorageFixture(t)
+
+	// Create A1 and A2 on ag, switch student from A1 -> A2 at tMinus2, and attach file to A2 session created at tMinus5.
+	var agID uuid.UUID
+	if err := fx.pool.QueryRow(ctx, `SELECT academic_group_id FROM academic_group_memberships WHERE student_id = $1 AND ended_at IS NULL`, fx.student.PersonID).Scan(&agID); err != nil {
+		t.Fatalf("lookup agID: %v", err)
+	}
+	var parentMemID uuid.UUID
+	var memStart time.Time
+	if err := fx.pool.QueryRow(ctx, `SELECT id, started_at FROM academic_group_memberships WHERE student_id = $1 AND ended_at IS NULL`, fx.student.PersonID).Scan(&parentMemID, &memStart); err != nil {
+		t.Fatalf("lookup parentMemID: %v", err)
+	}
+
+	var sbA1, sbA2 uuid.UUID
+	if err := fx.pool.QueryRow(ctx, `INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'stora101', 'A1') RETURNING id`, agID).Scan(&sbA1); err != nil {
+		t.Fatalf("insert A1: %v", err)
+	}
+	if err := fx.pool.QueryRow(ctx, `INSERT INTO academic_sub_batches (academic_group_id, anchor_id, name) VALUES ($1, 'stora202', 'A2') RETURNING id`, agID).Scan(&sbA2); err != nil {
+		t.Fatalf("insert A2: %v", err)
+	}
+
+	tMinus2 := memStart.Add(48 * time.Hour)
+	tMinus3 := memStart.Add(24 * time.Hour)
+	if _, err := fx.pool.Exec(ctx,
+		`INSERT INTO academic_sub_batch_memberships (academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at)
+		 VALUES ($1, $2, $3, $4, $5, $6), ($1, $7, $3, $4, $6, NULL)`,
+		agID, sbA1, parentMemID, fx.student.PersonID, memStart, tMinus2, sbA2,
+	); err != nil {
+		t.Fatalf("insert sub-batch history: %v", err)
+	}
+
+	var subID, facID uuid.UUID
+	if err := fx.pool.QueryRow(ctx, `SELECT id FROM subjects LIMIT 1`).Scan(&subID); err != nil {
+		t.Fatalf("lookup subject: %v", err)
+	}
+	facID = fx.faculty.PersonID
+
+	var a2EarlySessID uuid.UUID
+	if err := fx.pool.QueryRow(ctx, `
+		INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, created_at)
+		VALUES ('sba2sess', 'A2 Early Lab', 'ACADEMIC', $1, $2, $3, $4, $4)
+		RETURNING id
+	`, subID, sbA2, facID, tMinus3).Scan(&a2EarlySessID); err != nil {
+		t.Fatalf("insert A2 early session: %v", err)
+	}
+	if _, err := fx.pool.Exec(ctx, `INSERT INTO session_groups (session_id, group_type, academic_group_id) VALUES ($1, 'ACADEMIC', $2)`, a2EarlySessID, agID); err != nil {
+		t.Fatalf("insert session_group: %v", err)
+	}
+
+	payload := []byte("a2 early lab handout")
+	secName := "Lab"
+	pre, err := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+		SessionID: a2EarlySessID, SectionName: &secName, Filename: "a2.txt",
+		ContentType: "text/plain", SizeBytes: int64(len(payload)), SHA256Hex: sha256Of(payload),
+	})
+	if err != nil {
+		t.Fatalf("PresignUpload: %v", err)
+	}
+	httpPutPresigned(t, pre.UploadURL, payload, "text/plain")
+	comp, err := fx.svc.CompleteUpload(ctx, fx.faculty, pre.FileID)
+	if err != nil {
+		t.Fatalf("CompleteUpload: %v", err)
+	}
+
+	if _, err := fx.svc.PresignDownload(ctx, fx.student, comp.ID); !isForbidden(err) {
+		t.Fatalf("expected 403 for student downloading pre-switch A2 file, got %v", err)
+	}
 }

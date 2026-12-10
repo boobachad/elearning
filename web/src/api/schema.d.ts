@@ -671,6 +671,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/academic-groups/{slug}/sub-batches": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List intra-cohort sub-batches for an academic group */
+    get: operations["listAcademicGroupSubBatches"];
+    put?: never;
+    /** Create an intra-cohort sub-batch within an academic group */
+    post: operations["createAcademicGroupSubBatch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/{slug}/sub-batches/{subBatchId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Rename an intra-cohort sub-batch within an academic group */
+    patch: operations["updateAcademicGroupSubBatch"];
+    trace?: never;
+  };
+  "/api/v1/academic-groups/{slug}/sub-batches/memberships": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Bulk assign, switch, or clear intra-cohort sub-batch memberships for active group members */
+    post: operations["assignAcademicGroupSubBatchMemberships"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/academic-groups/{slug}/instructors/{instructorId}": {
     parameters: {
       query?: never;
@@ -1563,6 +1615,49 @@ export interface components {
       ended_at?: string | null;
       is_active: boolean;
       origin_intake?: string | null;
+      sub_batch?: components["schemas"]["SubBatchRef"] | null;
+    };
+    SubBatchRef: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+    };
+    AcademicSubBatch: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      academic_group_id: string;
+      anchor_id: string;
+      name: string;
+      active_student_count: number;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    AcademicSubBatchListResponse: {
+      items: components["schemas"]["AcademicSubBatch"][];
+    };
+    CreateSubBatchRequest: {
+      name: string;
+    };
+    UpdateSubBatchRequest: {
+      name: string;
+    };
+    SubBatchMembershipAssignmentItem: {
+      /** Format: uuid */
+      student_id: string;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
+    };
+    AssignSubBatchMembershipsRequest: {
+      assignments: components["schemas"]["SubBatchMembershipAssignmentItem"][];
+      /** Format: date-time */
+      effective_at?: string | null;
+    };
+    AssignSubBatchMembershipsResponse: {
+      updated_count: number;
+      skipped_count: number;
     };
     AcademicGroupRosterResponse: {
       academic_group: components["schemas"]["AcademicGroup"];
@@ -1573,6 +1668,8 @@ export interface components {
       student_id: string;
       /** Format: date-time */
       started_at?: string | null;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
     };
     CreateInitialPlacementRequest: {
       /** Format: uuid */
@@ -1581,6 +1678,8 @@ export interface components {
       academic_group_id: string;
       /** Format: date-time */
       started_at?: string | null;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
     };
     PlacementTransitionRequest: {
       /** Format: uuid */
@@ -1589,12 +1688,17 @@ export interface components {
       target_academic_group_id: string;
       /** Format: date-time */
       effective_at: string;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
     };
     PlacementCorrectionRequest: {
       /** Format: uuid */
       student_id: string;
       /** Format: uuid */
       target_academic_group_id: string;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
+      clear_sub_batch?: boolean;
     };
     PlacementConcludeRequest: {
       /** Format: uuid */
@@ -1615,6 +1719,7 @@ export interface components {
       ended_at?: string | null;
       /** Format: date-time */
       created_at: string;
+      sub_batch?: components["schemas"]["SubBatchRef"] | null;
     };
     SpecialGroup: {
       /** Format: uuid */
@@ -1754,6 +1859,7 @@ export interface components {
       subject_id?: string | null;
       subject_code?: string | null;
       subject_name?: string | null;
+      sub_batch?: components["schemas"]["SubBatchRef"] | null;
       /** Format: uuid */
       instructor_id: string;
       instructor_name: string;
@@ -1841,6 +1947,7 @@ export interface components {
       subject_id?: string | null;
       subject_code?: string | null;
       subject_name?: string | null;
+      sub_batch?: components["schemas"]["SubBatchRef"] | null;
       /** Format: uuid */
       instructor_id: string;
       instructor_name: string;
@@ -1866,6 +1973,8 @@ export interface components {
       subject_id?: string | null;
       academic_group_ids?: string[];
       special_group_ids?: string[];
+      /** Format: uuid */
+      sub_batch_id?: string | null;
     };
     UpdateSessionRequest: {
       title: string;
@@ -4377,6 +4486,269 @@ export interface operations {
         };
       };
       /** @description Active placement already exists or interval overlaps */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  listAcademicGroupSubBatches: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Academic sub-batches list */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcademicSubBatchListResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient role visibility or missing allocation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  createAcademicGroupSubBatch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateSubBatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Sub-batch created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcademicSubBatch"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Sub-batch name already exists in this academic group */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  updateAcademicGroupSubBatch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+        subBatchId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateSubBatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Sub-batch updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcademicSubBatch"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group or sub-batch not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Sub-batch name already exists in this academic group */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  assignAcademicGroupSubBatchMemberships: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AssignSubBatchMembershipsRequest"];
+      };
+    };
+    responses: {
+      /** @description Sub-batch memberships updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AssignSubBatchMembershipsResponse"];
+        };
+      };
+      /** @description Validation error or invalid placement interval */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group or sub-batch not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Student lacks active placement in this group or interval overlaps */
       409: {
         headers: {
           [name: string]: unknown;
