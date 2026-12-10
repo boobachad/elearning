@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import {
   type KeyboardEvent,
   lazy,
@@ -46,6 +47,227 @@ const LazyMarkdownPreview = lazy(async () => {
           >
             {content}
           </Markdown>
+        </div>
+      );
+    },
+  };
+});
+
+const LazyPdfCanvasPreview = lazy(async () => {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
+
+  return {
+    default: function PdfCanvasPreviewInner({
+      bytes,
+      filename,
+    }: {
+      bytes: Uint8Array;
+      filename: string;
+    }) {
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      const canvasRef = useRef<HTMLCanvasElement | null>(null);
+      const renderTaskRef = useRef<RenderTask | null>(null);
+      const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+      const [numPages, setNumPages] = useState(0);
+      const [pageNumber, setPageNumber] = useState(1);
+      const [loadingDoc, setLoadingDoc] = useState(true);
+      const [renderingPage, setRenderingPage] = useState(false);
+      const [renderError, setRenderError] = useState<string | null>(null);
+
+      useEffect(() => {
+        let cancelled = false;
+        let loadedDoc: PDFDocumentProxy | null = null;
+
+        setLoadingDoc(true);
+        setRenderError(null);
+        setPdfDoc(null);
+        setNumPages(0);
+        setPageNumber(1);
+
+        const loadingTask = pdfjs.getDocument({
+          data: bytes.slice(),
+          cMapUrl: "/pdfjs/cmaps/",
+          cMapPacked: true,
+          standardFontDataUrl: "/pdfjs/standard_fonts/",
+          wasmUrl: "/pdfjs/wasm/",
+          iccUrl: "/pdfjs/iccs/",
+          enableXfa: false,
+        });
+
+        void loadingTask.promise
+          .then((doc) => {
+            if (cancelled) {
+              void doc.cleanup().catch(() => undefined);
+              void loadingTask.destroy().catch(() => undefined);
+              return;
+            }
+            loadedDoc = doc;
+            setPdfDoc(doc);
+            setNumPages(doc.numPages);
+            setLoadingDoc(false);
+          })
+          .catch((err: unknown) => {
+            if (cancelled) {
+              return;
+            }
+            setLoadingDoc(false);
+            setRenderError(
+              err instanceof Error
+                ? err.message
+                : `Unable to render ${filename}.`,
+            );
+          });
+
+        return () => {
+          cancelled = true;
+          if (renderTaskRef.current) {
+            renderTaskRef.current.cancel();
+            renderTaskRef.current = null;
+          }
+          setPdfDoc(null);
+          if (loadedDoc) {
+            void loadedDoc.cleanup().catch(() => undefined);
+          }
+          void loadingTask.destroy().catch(() => undefined);
+        };
+      }, [bytes, filename]);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!pdfDoc || !canvas) {
+          return;
+        }
+        let cancelled = false;
+        if (renderTaskRef.current) {
+          renderTaskRef.current.cancel();
+          renderTaskRef.current = null;
+        }
+        setRenderingPage(true);
+
+        const renderPage = async () => {
+          const page = await pdfDoc.getPage(pageNumber);
+          if (cancelled) {
+            page.cleanup();
+            return;
+          }
+
+          try {
+            const baseViewport = page.getViewport({ scale: 1 });
+            const containerWidth = containerRef.current?.clientWidth ?? 0;
+            const cssScale =
+              containerWidth > 32 && baseViewport.width > 0
+                ? Math.min(
+                    2,
+                    Math.max(0.5, (containerWidth - 24) / baseViewport.width),
+                  )
+                : 1;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const cssViewport = page.getViewport({ scale: cssScale });
+            const renderViewport = page.getViewport({ scale: cssScale * dpr });
+
+            canvas.width = Math.max(1, Math.floor(renderViewport.width));
+            canvas.height = Math.max(1, Math.floor(renderViewport.height));
+            canvas.style.width = `${Math.floor(cssViewport.width)}px`;
+            canvas.style.height = `${Math.floor(cssViewport.height)}px`;
+
+            const context = canvas.getContext("2d");
+            const renderTask = page.render({
+              canvas,
+              canvasContext: context ?? undefined,
+              viewport: renderViewport,
+            });
+            renderTaskRef.current = renderTask;
+            await renderTask.promise;
+          } finally {
+            page.cleanup();
+          }
+        };
+
+        void renderPage()
+          .catch((err: unknown) => {
+            if (
+              cancelled ||
+              err instanceof pdfjs.RenderingCancelledException ||
+              (err instanceof Error &&
+                err.name === "RenderingCancelledException")
+            ) {
+              return;
+            }
+            setRenderError(
+              err instanceof Error
+                ? err.message
+                : `Unable to render page ${pageNumber} of ${filename}.`,
+            );
+          })
+          .finally(() => {
+            if (!cancelled) {
+              setRenderingPage(false);
+            }
+          });
+
+        return () => {
+          cancelled = true;
+          if (renderTaskRef.current) {
+            renderTaskRef.current.cancel();
+            renderTaskRef.current = null;
+          }
+        };
+      }, [filename, pageNumber, pdfDoc]);
+
+      if (renderError) {
+        return <AlertBanner variant="error" message={renderError} />;
+      }
+
+      return (
+        <div className="flex h-full flex-col gap-3">
+          <div className="flex items-center justify-between rounded-sm border border-border-hairline bg-surface px-3 py-2 text-xs text-ink-muted">
+            <span className="tabular-nums">
+              {loadingDoc
+                ? "Loading PDF..."
+                : `Page ${pageNumber} of ${numPages}`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Previous page"
+                disabled={loadingDoc || pageNumber <= 1}
+                onClick={() => {
+                  setPageNumber((prev) => Math.max(1, prev - 1));
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Prev</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Next page"
+                disabled={loadingDoc || pageNumber >= numPages}
+                onClick={() => {
+                  setPageNumber((prev) => Math.min(numPages, prev + 1));
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={containerRef}
+            className="flex-1 overflow-auto rounded-sm border border-border-hairline bg-surface-muted p-3"
+          >
+            {renderingPage && numPages === 0 ? (
+              <div className="h-64 w-full rounded-xs bg-surface animate-pulse motion-reduce:animate-none" />
+            ) : null}
+            <canvas
+              ref={canvasRef}
+              aria-label={`${filename} page ${pageNumber}`}
+              className="mx-auto block bg-surface shadow-sm"
+            />
+          </div>
         </div>
       );
     },
@@ -129,10 +351,11 @@ type PreviewState =
   | { status: "loading" }
   | { status: "blocked"; reason: string }
   | { status: "error"; message: string }
-  | { status: "blob"; kind: "pdf" | "image"; blobUrl: string }
+  | { status: "pdf"; bytes: Uint8Array }
+  | { status: "blob"; kind: "image"; blobUrl: string }
   | { status: "text"; kind: "markdown" | "text"; content: string };
 
-/** Right-aligned slide-over preview drawer with 10 MB cap, sandboxed PDF iframe, J/K stepping, and blob URL revocation. */
+/** Right-aligned slide-over preview drawer with 10 MB cap, lazy pdfjs canvas preview, J/K stepping, and image blob URL revocation. */
 export function FilePreviewDrawer({
   files,
   activeFileId,
@@ -235,7 +458,16 @@ export function FilePreviewDrawer({
         );
       }
 
-      if (kind === "pdf" || kind === "image") {
+      if (kind === "pdf") {
+        const buf = await fileRes.arrayBuffer();
+        if (controller.signal.aborted) {
+          return;
+        }
+        setPreviewState({ status: "pdf", bytes: new Uint8Array(buf) });
+        return;
+      }
+
+      if (kind === "image") {
         const blob = await fileRes.blob();
         if (controller.signal.aborted) {
           return;
@@ -441,13 +673,20 @@ export function FilePreviewDrawer({
           </div>
         ) : previewState.status === "error" ? (
           <AlertBanner variant="error" message={previewState.message} />
-        ) : previewState.status === "blob" && previewState.kind === "pdf" ? (
-          <iframe
-            title={activeFile.filename}
-            sandbox=""
-            src={previewState.blobUrl}
-            className="h-full min-h-96 w-full rounded-sm border border-border-hairline bg-surface"
-          />
+        ) : previewState.status === "pdf" ? (
+          <Suspense
+            fallback={
+              <div className="space-y-3 rounded-md border border-border-hairline bg-surface p-5">
+                <div className="h-4 w-40 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+                <div className="h-64 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+              </div>
+            }
+          >
+            <LazyPdfCanvasPreview
+              bytes={previewState.bytes}
+              filename={activeFile.filename}
+            />
+          </Suspense>
         ) : previewState.status === "blob" && previewState.kind === "image" ? (
           <div className="flex h-full items-center justify-center rounded-sm border border-border-hairline bg-surface p-4">
             <img

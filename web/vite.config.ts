@@ -1,7 +1,124 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { visualizer } from "rollup-plugin-visualizer";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+
+const PDFJS_ASSET_DIRS = ["cmaps", "standard_fonts", "wasm", "iccs"] as const;
+
+const PDFJS_CONTENT_TYPES: Record<string, string> = {
+  ".mjs": "text/javascript; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".bcmap": "application/octet-stream",
+  ".icc": "application/octet-stream",
+  ".pfb": "application/octet-stream",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+};
+
+function resolvePdfjsAssetPath(
+  pdfjsRoot: string,
+  requestPath: string,
+): string | null {
+  const cleanRel = requestPath.replace(/^\/pdfjs\//, "");
+  if (!cleanRel || cleanRel.includes("\0")) {
+    return null;
+  }
+
+  let candidate: string;
+  let allowedRoot: string;
+  if (cleanRel === "pdf.worker.min.mjs") {
+    allowedRoot = path.resolve(pdfjsRoot, "build");
+    candidate = path.resolve(allowedRoot, "pdf.worker.min.mjs");
+  } else {
+    const [topDir, ...rest] = cleanRel.split("/");
+    if (
+      !topDir ||
+      !(PDFJS_ASSET_DIRS as readonly string[]).includes(topDir) ||
+      rest.length === 0
+    ) {
+      return null;
+    }
+    allowedRoot = path.resolve(pdfjsRoot, topDir);
+    candidate = path.resolve(allowedRoot, ...rest);
+  }
+
+  if (
+    candidate !== allowedRoot &&
+    !candidate.startsWith(`${allowedRoot}${path.sep}`)
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+function pdfjsStaticAssetsPlugin(): Plugin {
+  const webRoot = path.dirname(fileURLToPath(import.meta.url));
+  const pdfjsRoot = path.resolve(webRoot, "node_modules/pdfjs-dist");
+  let outDir = path.resolve(webRoot, "dist");
+
+  return {
+    name: "pdfjs-static-assets",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url;
+        if (!rawUrl?.startsWith("/pdfjs/")) {
+          next();
+          return;
+        }
+        const urlPath = rawUrl.split("?")[0] ?? "";
+        let decodedPath: string;
+        try {
+          decodedPath = decodeURIComponent(urlPath);
+        } catch {
+          res.statusCode = 400;
+          res.end("Bad request");
+          return;
+        }
+
+        const filePath = resolvePdfjsAssetPath(pdfjsRoot, decodedPath);
+        if (!filePath || !fs.existsSync(filePath)) {
+          res.statusCode = 404;
+          res.end("Not found");
+          return;
+        }
+        const stat = fs.statSync(filePath);
+        if (!stat.isFile()) {
+          res.statusCode = 404;
+          res.end("Not found");
+          return;
+        }
+
+        const ext = path.extname(filePath).toLowerCase();
+        const contentType =
+          PDFJS_CONTENT_TYPES[ext] ?? "application/octet-stream";
+        res.setHeader("Content-Type", contentType);
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        fs.createReadStream(filePath).pipe(res);
+      });
+    },
+    closeBundle() {
+      const targetDir = path.resolve(outDir, "pdfjs");
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.copyFileSync(
+        path.resolve(pdfjsRoot, "build/pdf.worker.min.mjs"),
+        path.resolve(targetDir, "pdf.worker.min.mjs"),
+      );
+      for (const dir of PDFJS_ASSET_DIRS) {
+        fs.cpSync(path.resolve(pdfjsRoot, dir), path.resolve(targetDir, dir), {
+          recursive: true,
+        });
+      }
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
@@ -11,6 +128,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      pdfjsStaticAssetsPlugin(),
       ...(analyze
         ? [
             visualizer({

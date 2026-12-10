@@ -152,14 +152,17 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 		if directives["img-src"] != "'self' data: blob: https:" {
 			t.Fatalf("%s: expected img-src 'self' data: blob: https: in CSP, got %q", path, csp)
 		}
-		if directives["frame-src"] != "'self' blob: https://accounts.google.com/gsi/" {
-			t.Fatalf("%s: expected frame-src 'self' blob: https://accounts.google.com/gsi/ in CSP, got %q", path, csp)
+		if directives["frame-src"] != "'self' https://accounts.google.com/gsi/" {
+			t.Fatalf("%s: expected frame-src 'self' https://accounts.google.com/gsi/ in CSP, got %q", path, csp)
 		}
 		if directives["object-src"] != "'none'" || directives["frame-ancestors"] != "'none'" || directives["base-uri"] != "'self'" {
 			t.Fatalf("%s: expected strict object-src/frame-ancestors/base-uri in CSP, got %q", path, csp)
 		}
-		if strings.Contains(directives["script-src"], "unsafe-inline") || strings.Contains(directives["script-src"], "*") {
-			t.Fatalf("%s: script-src must not contain unsafe-inline or wildcard, got %q", path, directives["script-src"])
+		if !strings.Contains(directives["script-src"], "'wasm-unsafe-eval'") {
+			t.Fatalf("%s: script-src must contain 'wasm-unsafe-eval', got %q", path, directives["script-src"])
+		}
+		if strings.Contains(directives["script-src"], "'unsafe-eval'") || strings.Contains(directives["script-src"], "'unsafe-inline'") || strings.Contains(directives["script-src"], "*") {
+			t.Fatalf("%s: script-src must not contain unsafe-eval, unsafe-inline, or wildcard, got %q", path, directives["script-src"])
 		}
 		if strings.Contains(directives["frame-src"], "unsafe-inline") || strings.Contains(directives["frame-src"], "*") {
 			t.Fatalf("%s: frame-src must not contain unsafe-inline or wildcard, got %q", path, directives["frame-src"])
@@ -236,5 +239,73 @@ func TestSecurityHeadersEmbeddedSPAAndSelfHostedFonts(t *testing.T) {
 	}
 	if notFoundErr.Code != "NOT_FOUND" {
 		t.Fatalf("expected NOT_FOUND code, got %q", notFoundErr.Code)
+	}
+}
+
+func TestRouterPdfjsAssetsMimeCSPAndNoCache(t *testing.T) {
+	t.Parallel()
+	router := newTestRouter(t)
+
+	// Root HTML CSP permits wasm-unsafe-eval without legacy frame-src blob: or unsafe-eval.
+	rootReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	rootRec := httptest.NewRecorder()
+	router.ServeHTTP(rootRec, rootReq)
+	if rootRec.Code != http.StatusOK {
+		t.Fatalf("/: expected 200, got %d", rootRec.Code)
+	}
+	csp := rootRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "'wasm-unsafe-eval'") {
+		t.Fatalf("expected 'wasm-unsafe-eval' in CSP, got %q", csp)
+	}
+	if strings.Contains(csp, "'unsafe-eval'") {
+		t.Fatalf("unexpected 'unsafe-eval' in CSP, got %q", csp)
+	}
+	if strings.Contains(csp, "blob: https://accounts.google.com") || strings.Contains(csp, "frame-src 'self' blob:") {
+		t.Fatalf("expected frame-src without blob: in CSP, got %q", csp)
+	}
+
+	// Self-hosted pdfjs worker (.mjs) serves with text/javascript and Cache-Control: no-cache.
+	workerReq := httptest.NewRequest(http.MethodGet, "/pdfjs/pdf.worker.min.mjs", nil)
+	workerRec := httptest.NewRecorder()
+	router.ServeHTTP(workerRec, workerReq)
+	if workerRec.Code != http.StatusOK {
+		t.Fatalf("/pdfjs/pdf.worker.min.mjs: expected 200, got %d", workerRec.Code)
+	}
+	if ct := workerRec.Header().Get("Content-Type"); !strings.Contains(ct, "text/javascript") {
+		t.Fatalf("/pdfjs/pdf.worker.min.mjs: expected text/javascript Content-Type, got %q", ct)
+	}
+	if cc := workerRec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("/pdfjs/pdf.worker.min.mjs: expected Cache-Control no-cache, got %q", cc)
+	}
+	if workerRec.Body.Len() < 1000 {
+		t.Fatalf("/pdfjs/pdf.worker.min.mjs: expected non-empty worker bundle, got %d bytes", workerRec.Body.Len())
+	}
+
+	// Self-hosted pdfjs WASM assets serve with application/wasm and Cache-Control: no-cache.
+	wasmEntries, readDirErr := fs.ReadDir(web.DistFS, "dist/pdfjs/wasm")
+	if readDirErr != nil {
+		t.Fatalf("read embedded dist/pdfjs/wasm: %v", readDirErr)
+	}
+	wasmCount := 0
+	for _, entry := range wasmEntries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".wasm") {
+			continue
+		}
+		wasmCount++
+		wasmReq := httptest.NewRequest(http.MethodGet, "/pdfjs/wasm/"+entry.Name(), nil)
+		wasmRec := httptest.NewRecorder()
+		router.ServeHTTP(wasmRec, wasmReq)
+		if wasmRec.Code != http.StatusOK {
+			t.Fatalf("/pdfjs/wasm/%s: expected 200, got %d", entry.Name(), wasmRec.Code)
+		}
+		if ct := wasmRec.Header().Get("Content-Type"); ct != "application/wasm" {
+			t.Fatalf("/pdfjs/wasm/%s: expected application/wasm Content-Type, got %q", entry.Name(), ct)
+		}
+		if cc := wasmRec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("/pdfjs/wasm/%s: expected Cache-Control no-cache, got %q", entry.Name(), cc)
+		}
+	}
+	if wasmCount == 0 {
+		t.Fatalf("expected at least one .wasm asset in embedded dist/pdfjs/wasm")
 	}
 }

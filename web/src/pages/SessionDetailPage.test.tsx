@@ -14,6 +14,59 @@ import type {
   TeachingSessionDetail,
 } from "../api/client";
 
+const pdfjsMock = vi.hoisted(() => {
+  const renderCancel = vi.fn();
+  const pageCleanup = vi.fn();
+  const docCleanup = vi.fn(async () => undefined);
+  const loadingDestroy = vi.fn(async () => undefined);
+  const render = vi.fn(() => ({
+    promise: Promise.resolve(),
+    cancel: renderCancel,
+  }));
+  const getViewport = vi.fn(({ scale }: { scale: number }) => ({
+    width: 600 * scale,
+    height: 800 * scale,
+  }));
+  const getPage = vi.fn(async (_pageNumber: number) => ({
+    getViewport,
+    render,
+    cleanup: pageCleanup,
+  }));
+  const getDocument = vi.fn(() => ({
+    promise: Promise.resolve({
+      numPages: 2,
+      getPage,
+      cleanup: docCleanup,
+    }),
+    destroy: loadingDestroy,
+  }));
+  const GlobalWorkerOptions = { workerSrc: "" };
+  class RenderingCancelledException extends Error {
+    constructor(message = "Rendering cancelled") {
+      super(message);
+      this.name = "RenderingCancelledException";
+    }
+  }
+  return {
+    GlobalWorkerOptions,
+    RenderingCancelledException,
+    getDocument,
+    getPage,
+    getViewport,
+    render,
+    renderCancel,
+    pageCleanup,
+    docCleanup,
+    loadingDestroy,
+  };
+});
+
+vi.mock("pdfjs-dist", () => ({
+  GlobalWorkerOptions: pdfjsMock.GlobalWorkerOptions,
+  RenderingCancelledException: pdfjsMock.RenderingCancelledException,
+  getDocument: pdfjsMock.getDocument,
+}));
+
 function makeCurrentPerson(
   overrides: Partial<CurrentPersonResponse> = {},
 ): CurrentPersonResponse {
@@ -175,7 +228,10 @@ describe("SessionDetailPage", () => {
         return jsonResponse(faculty);
       }
       if (url.pathname === "/api/v1/sessions" && req.method === "GET") {
-        return jsonResponse({ items: deleteCalled ? [] : [session] });
+        return jsonResponse({
+          items: deleteCalled ? [] : [session],
+          total_count: deleteCalled ? 0 : 1,
+        });
       }
       if (
         url.pathname === "/api/v1/sessions/graph-traversal-101" &&
@@ -775,7 +831,16 @@ describe("SessionDetailPage", () => {
     ).toBeNull();
   });
 
-  it("opens FilePreviewDrawer with sandboxed PDF blob, J/K stepping, >10 MB cap, and URL.revokeObjectURL cleanup", async () => {
+  it("opens FilePreviewDrawer with lazy pdfjs canvas preview, page navigation, J/K stepping, >10 MB cap, and image blob URL cleanup", async () => {
+    pdfjsMock.GlobalWorkerOptions.workerSrc = "";
+    pdfjsMock.getDocument.mockClear();
+    pdfjsMock.getPage.mockClear();
+    pdfjsMock.render.mockClear();
+    pdfjsMock.renderCancel.mockClear();
+    pdfjsMock.pageCleanup.mockClear();
+    pdfjsMock.docCleanup.mockClear();
+    pdfjsMock.loadingDestroy.mockClear();
+
     const student = makeCurrentPerson({
       id: "stu-1",
       roles: ["STUDENT"],
@@ -783,6 +848,20 @@ describe("SessionDetailPage", () => {
       enrollment_number: "ENR-1",
       employee_id: null,
     });
+
+    const diagramImage = {
+      id: "file-img",
+      material_section_id: "sec-1",
+      session_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      filename: "b_diagram.png",
+      content_type: "image/png",
+      size_bytes: 1024,
+      sha256_hex: "b".repeat(64),
+      upload_status: "COMPLETE" as const,
+      uploaded_by: "11111111-1111-1111-1111-111111111111",
+      created_at: "2026-12-05T08:17:30Z",
+      completed_at: "2026-12-05T08:17:32Z",
+    };
 
     const largePdf = {
       id: "file-big",
@@ -799,11 +878,15 @@ describe("SessionDetailPage", () => {
     };
 
     const baseSession = makeSessionDetail();
-    const sessionWithBig = makeSessionDetail({
+    const sessionWithExtras = makeSessionDetail({
       material_sections: [
         {
           ...baseSession.material_sections[0],
-          files: [...baseSession.material_sections[0].files, largePdf],
+          files: [
+            ...baseSession.material_sections[0].files,
+            diagramImage,
+            largePdf,
+          ],
         },
       ],
     });
@@ -811,10 +894,11 @@ describe("SessionDetailPage", () => {
     let bigDownloadRequested = false;
     const createObjectUrlSpy = vi
       .spyOn(URL, "createObjectURL")
-      .mockReturnValue("blob:http://localhost/mock-pdf");
+      .mockReturnValue("blob:http://localhost/mock-image");
     const revokeObjectUrlSpy = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => undefined);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input instanceof Request ? input : new Request(input);
@@ -823,7 +907,7 @@ describe("SessionDetailPage", () => {
         return jsonResponse(student);
       }
       if (url.pathname === "/api/v1/sessions/graph-traversal-101") {
-        return jsonResponse(sessionWithBig);
+        return jsonResponse(sessionWithExtras);
       }
       if (url.pathname === "/api/v1/files/file-2/download") {
         return jsonResponse({
@@ -833,6 +917,17 @@ describe("SessionDetailPage", () => {
           size_bytes: 4096,
           sha256_hex: "1234567890abcdef".repeat(4),
           download_url: "https://minio.local/a_slides.pdf",
+          expires_at: "2026-12-06T12:00:00Z",
+        });
+      }
+      if (url.pathname === "/api/v1/files/file-img/download") {
+        return jsonResponse({
+          file_id: "file-img",
+          filename: "b_diagram.png",
+          content_type: "image/png",
+          size_bytes: 1024,
+          sha256_hex: diagramImage.sha256_hex,
+          download_url: "https://minio.local/b_diagram.png",
           expires_at: "2026-12-06T12:00:00Z",
         });
       }
@@ -859,14 +954,17 @@ describe("SessionDetailPage", () => {
           expires_at: "2026-12-06T12:00:00Z",
         });
       }
+      if (req.url === "https://minio.local/b_diagram.png") {
+        return new Response(new Blob(["PNGDATA"], { type: "image/png" }), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
       if (req.url.startsWith("https://minio.local/")) {
-        return new Response(
-          new Blob(["%PDF-1.4"], { type: "application/pdf" }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/pdf" },
-          },
-        );
+        return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        });
       }
       return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
     });
@@ -886,22 +984,55 @@ describe("SessionDetailPage", () => {
 
     const drawer = await screen.findByRole("dialog", { name: "File preview" });
     await waitFor(() => {
-      const iframe = drawer.querySelector("iframe");
-      expect(iframe).not.toBeNull();
-      expect(iframe?.getAttribute("sandbox")).toBe("");
-      expect(iframe?.getAttribute("src")).toBe(
-        "blob:http://localhost/mock-pdf",
-      );
+      expect(drawer.querySelector("iframe")).toBeNull();
+      const canvas = drawer.querySelector("canvas");
+      expect(canvas).not.toBeNull();
+      expect(drawer).toHaveTextContent("Page 1 of 2");
     });
-    expect(createObjectUrlSpy).toHaveBeenCalled();
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+    expect(pdfjsMock.GlobalWorkerOptions.workerSrc).toBe(
+      "/pdfjs/pdf.worker.min.mjs",
+    );
+    expect(pdfjsMock.getDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.any(Uint8Array),
+        cMapUrl: "/pdfjs/cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: "/pdfjs/standard_fonts/",
+        wasmUrl: "/pdfjs/wasm/",
+        iccUrl: "/pdfjs/iccs/",
+        enableXfa: false,
+      }),
+    );
 
-    // Press J to step to z_notes.pdf (revokes previous blob URL)
+    // Navigate to page 2 and back to page 1
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => {
+      expect(drawer).toHaveTextContent("Page 2 of 2");
+      expect(pdfjsMock.getPage).toHaveBeenCalledWith(2);
+    });
+    expect(pdfjsMock.pageCleanup).toHaveBeenCalled();
+
+    // Press J to step to b_diagram.png (image/* uses URL.createObjectURL; destroys previous PDF doc)
+    fireEvent.keyDown(drawer, { key: "j" });
+    await waitFor(() => {
+      expect(drawer).toHaveTextContent("b_diagram.png");
+      const img = drawer.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute("src")).toBe("blob:http://localhost/mock-image");
+    });
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(pdfjsMock.docCleanup).toHaveBeenCalled();
+    expect(pdfjsMock.loadingDestroy).toHaveBeenCalled();
+
+    // Press J to step to z_notes.pdf (revokes image blob URL and renders PDF canvas)
     fireEvent.keyDown(drawer, { key: "j" });
     await waitFor(() => {
       expect(drawer).toHaveTextContent("z_notes.pdf");
+      expect(drawer.querySelector("canvas")).not.toBeNull();
     });
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith(
-      "blob:http://localhost/mock-pdf",
+      "blob:http://localhost/mock-image",
     );
 
     // Press J again to step to >10 MB zz_huge_textbook.pdf -> blocks auto-fetch
