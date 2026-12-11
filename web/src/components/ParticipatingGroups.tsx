@@ -1,6 +1,6 @@
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { SessionGroupSummary } from "../api/client";
+import type { SessionGroupSummary, SubBatchRef } from "../api/client";
 
 /** Renders session participating group chips without type badges, emphasizing a single group and sizing up multi-group chips. */
 export function ParticipatingGroups({
@@ -9,6 +9,7 @@ export function ParticipatingGroups({
   linkable = false,
   canRemove = false,
   busy = false,
+  subBatch = null,
   onRemove,
 }: {
   groups: readonly SessionGroupSummary[];
@@ -16,6 +17,7 @@ export function ParticipatingGroups({
   linkable?: boolean;
   canRemove?: boolean;
   busy?: boolean;
+  subBatch?: SubBatchRef | null;
   onRemove?: (groupId: string) => void;
 }) {
   if (groups.length === 0) {
@@ -75,6 +77,12 @@ export function ParticipatingGroups({
           ) : null}
         </span>
       ))}
+      {subBatch ? (
+        <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2.5 py-1 text-xs font-medium text-status-slate-text">
+          <Lock className="h-3 w-3" aria-hidden="true" />
+          <span>Locked to sub-batch {subBatch.name}</span>
+        </span>
+      ) : null}
     </>
   );
 }

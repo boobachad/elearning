@@ -569,4 +569,270 @@ describe("SessionsPage list, calendar, pagination, and SPECIAL subject picker", 
       screen.getByRole("link", { name: "View all in Sessions" }),
     ).toHaveAttribute("href", "/sessions");
   });
+
+  it("shows optional Sub-batch picker in StartSessionDialog only when 1 ACADEMIC group is selected and resets on adding a 2nd group", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-acad-sb",
+    );
+
+    const faculty = makePerson({ active_role: "FACULTY" });
+    let createdBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions" && req.method === "GET") {
+        return jsonResponse({ items: [], total_count: 0 });
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({
+          levels: [
+            { level_order: 1, key: "batch", label: "Batch", tier_role: "NONE" },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/academic-groups") {
+        return jsonResponse({
+          items: [
+            {
+              id: "grp-1",
+              anchor_id: "AG-1",
+              slug: "btech-cs-s5",
+              label: "BTech CS S5",
+              canonical_key: "btech-cs-s5",
+              tiers: { batch: "2024" },
+              effective_from: "2026-01-01",
+              effective_to: null,
+              closed_at: null,
+              active_student_count: 20,
+              lifecycle_state: "OPEN",
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: "grp-2",
+              anchor_id: "AG-2",
+              slug: "btech-it-s5",
+              label: "BTech IT S5",
+              canonical_key: "btech-it-s5",
+              tiers: { batch: "2024" },
+              effective_from: "2026-01-01",
+              effective_to: null,
+              closed_at: null,
+              active_student_count: 20,
+              lifecycle_state: "OPEN",
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          total_count: 2,
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/btech-cs-s5/sub-batches") {
+        return jsonResponse({
+          items: [
+            {
+              id: "sb-1",
+              academic_group_id: "grp-1",
+              anchor_id: "SB-1",
+              name: "A1",
+              active_student_count: 10,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/subjects") {
+        return jsonResponse({
+          items: [
+            {
+              id: "sub-1",
+              subject_code: "CS301",
+              name: "Algorithms",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          total_count: 1,
+        });
+      }
+      if (url.pathname === "/api/v1/sessions" && req.method === "POST") {
+        createdBody = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        return jsonResponse(
+          {
+            ...makeSession({
+              id: "sess-sb-1",
+              slug: "lab-a1",
+              title: "Lab A1",
+              sub_batch: { id: "sb-1", name: "A1" },
+              lifecycle_state: "LIVE",
+            }),
+            text_blocks: [],
+            material_sections: [],
+          },
+          201,
+        );
+      }
+      if (url.pathname === "/api/v1/sessions/lab-a1") {
+        return jsonResponse({
+          ...makeSession({
+            id: "sess-sb-1",
+            slug: "lab-a1",
+            title: "Lab A1",
+            sub_batch: { id: "sb-1", name: "A1" },
+            lifecycle_state: "LIVE",
+          }),
+          text_blocks: [],
+          material_sections: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions?start=1&group_type=ACADEMIC"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Start session",
+    });
+
+    fireEvent.change(within(dialog).getByLabelText("Session title"), {
+      target: { value: "Lab A1" },
+    });
+
+    const groupCombo = within(dialog).getByRole("combobox", {
+      name: "Participating OPEN academic groups",
+    });
+    fireEvent.click(groupCombo);
+    fireEvent.click(
+      await within(dialog).findByRole("option", { name: "BTech CS S5" }),
+    );
+
+    const subBatchCombo = await within(dialog).findByRole("combobox", {
+      name: "Sub-batch (optional)",
+    });
+    fireEvent.click(subBatchCombo);
+    fireEvent.click(await within(dialog).findByRole("option", { name: "A1" }));
+    expect(subBatchCombo).toHaveValue("A1");
+
+    // Adding a 2nd group hides & resets the sub-batch selector
+    fireEvent.click(groupCombo);
+    fireEvent.click(
+      await within(dialog).findByRole("option", { name: "BTech IT S5" }),
+    );
+    expect(
+      within(dialog).queryByRole("combobox", { name: "Sub-batch (optional)" }),
+    ).not.toBeInTheDocument();
+
+    // Removing the 2nd group shows Sub-batch (optional) again, reset to blank
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove BTech IT S5" }),
+    );
+    const subBatchComboAgain = await within(dialog).findByRole("combobox", {
+      name: "Sub-batch (optional)",
+    });
+    expect(subBatchComboAgain).toHaveValue("");
+
+    // Re-pick A1 and pick subject
+    fireEvent.click(subBatchComboAgain);
+    fireEvent.click(await within(dialog).findByRole("option", { name: "A1" }));
+
+    const subjectCombo = within(dialog).getByRole("combobox", {
+      name: "Subject",
+    });
+    fireEvent.click(subjectCombo);
+    fireEvent.click(
+      await within(dialog).findByRole("option", { name: /CS301 — Algorithms/ }),
+    );
+
+    const submitButtons = within(dialog).getAllByRole("button", {
+      name: "Start session",
+    });
+    fireEvent.click(submitButtons[submitButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(createdBody).toEqual({
+        title: "Lab A1",
+        group_type: "ACADEMIC",
+        subject_id: "sub-1",
+        academic_group_ids: ["grp-1"],
+        sub_batch_id: "sb-1",
+      });
+    });
+  });
+
+  it("renders sub_batch badge on Metadata-only peer sessions in List view and Calendar Day Drawer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+
+    const faculty = makePerson({ active_role: "FACULTY" });
+    const peerSession = makeSession({
+      id: "sess-peer-sb",
+      slug: "peer-lab-a2",
+      title: "Peer Lab A2",
+      instructor_id: "22222222-2222-2222-2222-222222222222",
+      instructor_name: "Dr. Peer",
+      sub_batch: { id: "sb-2", name: "A2" },
+      started_at: "2026-12-05T08:00:00Z",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions/calendar-summary") {
+        return jsonResponse({
+          days: [{ date: "2026-12-05", total_count: 1, live_count: 0 }],
+        });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({
+          items: [peerSession],
+          total_count: 1,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Peer Lab A2")).toBeInTheDocument();
+    expect(screen.getByText("Metadata only")).toBeInTheDocument();
+    expect(screen.getByText("Sub-batch: A2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Peer Lab A2" }),
+    ).not.toBeInTheDocument();
+
+    // Also verify Day Drawer renders sub_batch badge on Metadata-only session
+    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+    const dayButton = await screen.findByRole("button", {
+      name: /2026-12-05.*1 session/i,
+    });
+    fireEvent.click(dayButton);
+
+    const drawer = await screen.findByRole("complementary", {
+      name: "Sessions on 2026-12-05",
+    });
+    expect(await within(drawer).findByText("Peer Lab A2")).toBeInTheDocument();
+    expect(within(drawer).getByText("Metadata only")).toBeInTheDocument();
+    expect(within(drawer).getByText("Sub-batch: A2")).toBeInTheDocument();
+  });
 });

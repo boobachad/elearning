@@ -138,10 +138,15 @@ export function SessionDetailPage() {
       ),
   );
 
+  const isSubBatchLocked = Boolean(session?.sub_batch);
+
   const openAcademicGroupsQuery = useQuery({
     queryKey: ["academic-groups", "open-for-session-edit"],
     enabled: Boolean(
-      canEdit && addingGroupOpen && session?.group_type === "ACADEMIC",
+      canEdit &&
+        !isSubBatchLocked &&
+        addingGroupOpen &&
+        session?.group_type === "ACADEMIC",
     ),
     queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
       const items = await fetchAllAcademicGroups(
@@ -157,7 +162,10 @@ export function SessionDetailPage() {
   const openSpecialGroupsQuery = useQuery({
     queryKey: ["special-groups", "open-for-session-edit"],
     enabled: Boolean(
-      canEdit && addingGroupOpen && session?.group_type === "SPECIAL",
+      canEdit &&
+        !isSubBatchLocked &&
+        addingGroupOpen &&
+        session?.group_type === "SPECIAL",
     ),
     queryFn: async (): Promise<SpecialGroup[]> => {
       const res = await apiClient.GET("/api/v1/special-groups", {
@@ -581,6 +589,12 @@ export function SessionDetailPage() {
                   </span>
                 ) : null}
 
+                {session.sub_batch ? (
+                  <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary-hover">
+                    Sub-batch: {session.sub_batch.name}
+                  </span>
+                ) : null}
+
                 <span className="text-ink-body">
                   Instructor:{" "}
                   <strong className="font-medium text-ink-strong">
@@ -640,14 +654,15 @@ export function SessionDetailPage() {
                 groups={session.groups}
                 size="detail"
                 linkable
-                canRemove={canEdit}
+                canRemove={canEdit && !isSubBatchLocked}
+                subBatch={session.sub_batch}
                 busy={busy}
                 onRemove={(groupId) => {
                   void handleRemoveGroup(groupId);
                 }}
               />
 
-              {canEdit && !addingGroupOpen ? (
+              {canEdit && !isSubBatchLocked && !addingGroupOpen ? (
                 <button
                   type="button"
                   disabled={busy}
@@ -660,14 +675,22 @@ export function SessionDetailPage() {
               ) : null}
             </div>
 
-            {canEdit && session.groups.length <= 1 ? (
+            {session.sub_batch ? (
+              <p className="text-xs text-ink-muted">
+                Participating groups are locked to sub-batch{" "}
+                <strong className="font-medium text-ink-strong">
+                  {session.sub_batch.name}
+                </strong>
+                .
+              </p>
+            ) : canEdit && session.groups.length <= 1 ? (
               <p className="text-xs text-ink-muted">
                 At least one participating group is required on a teaching
                 session.
               </p>
             ) : null}
 
-            {canEdit && addingGroupOpen ? (
+            {canEdit && !isSubBatchLocked && addingGroupOpen ? (
               <form
                 onSubmit={(event) => {
                   void handleAddGroup(event);

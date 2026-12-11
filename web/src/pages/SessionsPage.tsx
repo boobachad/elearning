@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import {
   type AcademicGroup,
   type AcademicHierarchyResponse,
+  type AcademicSubBatch,
   ApiRequestError,
   apiClient,
   type Role,
@@ -99,6 +100,7 @@ function StartSessionDialog({
   );
   const [groupPickerValue, setGroupPickerValue] = useState("");
   const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
+  const [subBatchId, setSubBatchId] = useState("");
   const [subjectId, setSubjectId] = useState(initialSubjectId);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -252,16 +254,66 @@ function StartSessionDialog({
     if (groupType === "ACADEMIC") {
       return (openAcademicGroupsQuery.data ?? []).map((g) => ({
         id: g.id,
+        slug: g.slug,
         label: g.label,
         hint: g.anchor_id,
       }));
     }
     return (openSpecialGroupsQuery.data ?? []).map((g) => ({
       id: g.id,
+      slug: g.slug,
       label: g.name,
       hint: g.anchor_id,
     }));
   }, [groupType, openAcademicGroupsQuery.data, openSpecialGroupsQuery.data]);
+
+  const singleAcademicGroupId =
+    groupType === "ACADEMIC" && selectedGroupIds.length === 1
+      ? selectedGroupIds[0]
+      : null;
+
+  const singleAcademicGroupSlug = useMemo(() => {
+    if (!singleAcademicGroupId) {
+      return null;
+    }
+    const match = (openAcademicGroupsQuery.data ?? []).find(
+      (g) => g.id === singleAcademicGroupId,
+    );
+    return match?.slug ?? null;
+  }, [singleAcademicGroupId, openAcademicGroupsQuery.data]);
+
+  const subBatchesQuery = useQuery({
+    queryKey: ["academic-group", singleAcademicGroupSlug, "sub-batches"],
+    enabled: Boolean(singleAcademicGroupSlug),
+    queryFn: async (): Promise<AcademicSubBatch[]> => {
+      if (!singleAcademicGroupSlug) {
+        return [];
+      }
+      const res = await apiClient.GET(
+        "/api/v1/academic-groups/{slug}/sub-batches",
+        {
+          params: { path: { slug: singleAcademicGroupSlug } },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load sub-batches.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
+  const subBatchOptions = useMemo<ComboboxOption[]>(() => {
+    return (subBatchesQuery.data ?? []).map((sb) => ({
+      value: sb.id,
+      label: sb.name,
+      hint: `${sb.active_student_count} active`,
+    }));
+  }, [subBatchesQuery.data]);
 
   const groupOptions = useMemo<ComboboxOption[]>(
     () =>
@@ -300,6 +352,7 @@ function StartSessionDialog({
     setSelectedGroupIds([]);
     setGroupPickerValue("");
     setSelectedTiers({});
+    setSubBatchId("");
     setSubjectId("");
     setErrorMessage(null);
   };
@@ -331,6 +384,10 @@ function StartSessionDialog({
                 group_type: "ACADEMIC",
                 subject_id: subjectId,
                 academic_group_ids: selectedGroupIds,
+                sub_batch_id:
+                  selectedGroupIds.length === 1 && subBatchId
+                    ? subBatchId
+                    : null,
               }
             : {
                 title: trimmedTitle,
@@ -473,6 +530,7 @@ function StartSessionDialog({
                   setSelectedGroupIds((prev) => [...prev, nextId]);
                   setGroupPickerValue("");
                   if (groupType === "ACADEMIC") {
+                    setSubBatchId("");
                     setSubjectId("");
                   }
                 }
@@ -501,6 +559,7 @@ function StartSessionDialog({
                           prev.filter((id) => id !== grp.id),
                         );
                         if (groupType === "ACADEMIC") {
+                          setSubBatchId("");
                           setSubjectId("");
                         }
                       }}
@@ -513,6 +572,25 @@ function StartSessionDialog({
               </div>
             ) : null}
           </div>
+
+          {groupType === "ACADEMIC" && selectedGroupIds.length === 1 ? (
+            <Combobox
+              id="start-session-sub-batch"
+              label="Sub-batch (optional)"
+              value={subBatchId}
+              options={subBatchOptions}
+              onChange={setSubBatchId}
+              clearable={true}
+              placeholder="Whole cohort (all students)"
+              emptyText="No sub-batches defined for this cohort"
+              helperText={
+                subBatchOptions.length === 0 && !subBatchesQuery.isFetching
+                  ? "No sub-batches defined for this cohort. Session will include all students."
+                  : "Optional. Target one sub-batch or leave blank for the whole cohort."
+              }
+              required={false}
+            />
+          ) : null}
 
           {groupType === "ACADEMIC" ? (
             <Combobox

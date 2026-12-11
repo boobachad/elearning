@@ -203,6 +203,12 @@ export function SessionTimeline({
                       ) : null}
                     </span>
                   ) : null}
+
+                  {sess.sub_batch ? (
+                    <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary-hover">
+                      Sub-batch: {sess.sub_batch.name}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">

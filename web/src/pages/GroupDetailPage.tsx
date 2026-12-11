@@ -7,10 +7,12 @@ import {
   type AcademicGroup,
   type AcademicGroupDetail,
   type AcademicGroupRosterResponse,
+  type AcademicSubBatch,
   ApiRequestError,
   apiClient,
   type GroupLifecycleState,
   type PersonSummary,
+  type PlacementCorrectionRequest,
   type RosterMember,
   type TeachingSessionSummary,
   toApiRequestError,
@@ -58,7 +60,13 @@ type WorkspaceSummaryResponse =
 type UpdateAcademicGroupRequest =
   components["schemas"]["UpdateAcademicGroupRequest"];
 
-type GroupTab = "sessions" | "subjects" | "roster" | "instructors";
+type GroupTab =
+  | "sessions"
+  | "subjects"
+  | "roster"
+  | "sub-batches"
+  | "instructors";
+const NONE_SUB_BATCH_VALUE = "__none__";
 type PlacementModalState =
   | { kind: "place" }
   | { kind: "progression"; member: RosterMember }
@@ -130,6 +138,8 @@ function PlacementDialog({
 }) {
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [targetGroupId, setTargetGroupId] = useState("");
+  const [selectedSubBatchId, setSelectedSubBatchId] = useState("");
+  const [clearSubBatch, setClearSubBatch] = useState(false);
   const [effectiveAt, setEffectiveAt] = useState(nowDateTimeLocal);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -170,7 +180,53 @@ function PlacementDialog({
         "Unable to load OPEN academic groups.",
         signal,
       );
-      return items.filter((g) => g.id !== group.id);
+      return state.kind === "correction"
+        ? items
+        : items.filter((g) => g.id !== group.id);
+    },
+    retry: false,
+  });
+
+  const targetSubBatchSlug = useMemo(() => {
+    if (state.kind === "place") {
+      return group.slug;
+    }
+    if (needsTargetGroup && targetGroupId) {
+      return (
+        (openGroupsQuery.data ?? []).find((g) => g.id === targetGroupId)
+          ?.slug ?? null
+      );
+    }
+    return null;
+  }, [
+    state.kind,
+    group.slug,
+    needsTargetGroup,
+    targetGroupId,
+    openGroupsQuery.data,
+  ]);
+
+  const subBatchesQuery = useQuery({
+    queryKey: ["academic-group", targetSubBatchSlug, "sub-batches"],
+    enabled: Boolean(targetSubBatchSlug),
+    queryFn: async (): Promise<AcademicSubBatch[]> => {
+      if (!targetSubBatchSlug) {
+        return [];
+      }
+      const res = await apiClient.GET(
+        "/api/v1/academic-groups/{slug}/sub-batches",
+        {
+          params: { path: { slug: targetSubBatchSlug } },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load sub-batches.",
+        );
+      }
+      return res.data.items;
     },
     retry: false,
   });
@@ -190,6 +246,14 @@ function PlacementDialog({
       hint: g.anchor_id,
     }));
   }, [openGroupsQuery.data]);
+
+  const subBatchOptions = useMemo<ComboboxOption[]>(() => {
+    return (subBatchesQuery.data ?? []).map((sb) => ({
+      value: sb.id,
+      label: sb.name,
+      hint: `${sb.active_student_count} active`,
+    }));
+  }, [subBatchesQuery.data]);
 
   const title =
     state.kind === "place"
@@ -222,6 +286,7 @@ function PlacementDialog({
             student_id: selectedStudentId,
             academic_group_id: group.id,
             started_at: toIsoDateTime(effectiveAt),
+            sub_batch_id: selectedSubBatchId || null,
           },
         });
         if (res.error || !res.data) {
@@ -245,6 +310,7 @@ function PlacementDialog({
               student_id: state.member.student_id,
               target_academic_group_id: targetGroupId,
               effective_at: toIsoDateTime(effectiveAt),
+              sub_batch_id: selectedSubBatchId || null,
             },
           },
         );
@@ -262,14 +328,18 @@ function PlacementDialog({
           setSubmitting(false);
           return;
         }
+        const body: PlacementCorrectionRequest = {
+          student_id: state.member.student_id,
+          target_academic_group_id: targetGroupId,
+        };
+        if (targetGroupId === group.id && clearSubBatch) {
+          body.clear_sub_batch = true;
+        } else if (selectedSubBatchId) {
+          body.sub_batch_id = selectedSubBatchId;
+        }
         const res = await apiClient.POST(
           "/api/v1/academic-groups/placements/correction",
-          {
-            body: {
-              student_id: state.member.student_id,
-              target_academic_group_id: targetGroupId,
-            },
-          },
+          { body },
         );
         if (res.error || !res.data) {
           throw toApiRequestError(
@@ -377,9 +447,70 @@ function PlacementDialog({
               label="Target academic group"
               value={targetGroupId}
               options={targetGroupOptions}
-              onChange={setTargetGroupId}
+              onChange={(nextGroupId) => {
+                setTargetGroupId(nextGroupId);
+                setSelectedSubBatchId("");
+                setClearSubBatch(false);
+              }}
               placeholder="Select OPEN target group"
               required={true}
+            />
+          ) : null}
+
+          {state.kind === "correction" &&
+          targetGroupId === group.id &&
+          state.member.sub_batch ? (
+            <label className="flex items-start gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3 text-sm text-ink-strong">
+              <input
+                id="placement-clear-sub-batch"
+                type="checkbox"
+                checked={clearSubBatch}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setClearSubBatch(checked);
+                  if (checked) {
+                    setSelectedSubBatchId("");
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <span>
+                <span className="font-medium">
+                  Clear sub-batch ({state.member.sub_batch.name})
+                </span>
+                <span className="block text-xs text-ink-muted">
+                  Removes the student from their current sub-batch without
+                  changing cohort placement.
+                </span>
+              </span>
+            </label>
+          ) : null}
+
+          {state.kind === "place" ||
+          (needsTargetGroup && Boolean(targetGroupId)) ? (
+            <Combobox
+              id="placement-sub-batch"
+              label="Sub-batch (optional)"
+              value={selectedSubBatchId}
+              options={subBatchOptions}
+              disabled={clearSubBatch}
+              onChange={(nextSubBatchId) => {
+                setSelectedSubBatchId(nextSubBatchId);
+                if (nextSubBatchId) {
+                  setClearSubBatch(false);
+                }
+              }}
+              clearable={true}
+              placeholder="None (whole cohort)"
+              emptyText="No sub-batches defined for this cohort"
+              helperText={
+                clearSubBatch
+                  ? "Disabled while Clear sub-batch is selected."
+                  : state.kind === "correction" && targetGroupId === group.id
+                    ? "Leave blank to keep the current sub-batch, or pick a replacement."
+                    : "Optional. Assign the student to an intra-cohort sub-batch."
+              }
+              required={false}
             />
           ) : null}
 
@@ -861,7 +992,526 @@ function EditGroupLifecycleDialog({
   );
 }
 
-/** Academic group detail page with canonical link, Sessions, Subjects, Roster, and Instructors tabs. */
+function SubBatchesPanel({
+  slug,
+  canManage,
+  subBatches,
+  isPending,
+  error,
+  members,
+  onChanged,
+}: {
+  slug: string;
+  canManage: boolean;
+  subBatches: AcademicSubBatch[];
+  isPending: boolean;
+  error: unknown;
+  members: RosterMember[];
+  onChanged: () => Promise<void>;
+}) {
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [bulkTarget, setBulkTarget] = useState("");
+  const [bulkEffectiveAt, setBulkEffectiveAt] = useState("");
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [panelError, setPanelError] = useState<string | null>(null);
+
+  const activeMembers = useMemo(
+    () => members.filter((member) => member.is_active),
+    [members],
+  );
+
+  const selectedSet = useMemo(
+    () => new Set(selectedStudentIds),
+    [selectedStudentIds],
+  );
+
+  const selectedTargetName = useMemo(() => {
+    if (!bulkTarget) {
+      return null;
+    }
+    if (bulkTarget === NONE_SUB_BATCH_VALUE) {
+      return null;
+    }
+    return subBatches.find((sb) => sb.id === bulkTarget)?.name ?? null;
+  }, [bulkTarget, subBatches]);
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPanelError(null);
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setPanelError("Sub-batch name is required.");
+      return;
+    }
+    setCreating(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/academic-groups/{slug}/sub-batches",
+        {
+          params: { path: { slug } },
+          body: { name: trimmed },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to create sub-batch.",
+        );
+      }
+      setNewName("");
+      toast.success(`Created sub-batch ${res.data.name}.`);
+      await onChanged();
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to create sub-batch.",
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleRename = async (
+    event: FormEvent<HTMLFormElement>,
+    subBatchId: string,
+  ) => {
+    event.preventDefault();
+    setPanelError(null);
+    const trimmed = editingName.trim();
+    if (!trimmed) {
+      setPanelError("Sub-batch name is required.");
+      return;
+    }
+    setRenamingId(subBatchId);
+    try {
+      const res = await apiClient.PATCH(
+        "/api/v1/academic-groups/{slug}/sub-batches/{subBatchId}",
+        {
+          params: { path: { slug, subBatchId } },
+          body: { name: trimmed },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to rename sub-batch.",
+        );
+      }
+      setEditingId(null);
+      setEditingName("");
+      toast.success(`Renamed sub-batch to ${res.data.name}.`);
+      await onChanged();
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to rename sub-batch.",
+      );
+    } finally {
+      setRenamingId(null);
+    }
+  };
+
+  const handleBulkAssign = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPanelError(null);
+    if (selectedStudentIds.length === 0) {
+      setPanelError("Select at least one active student.");
+      return;
+    }
+    if (!bulkTarget) {
+      setPanelError("Select a target sub-batch or remove action.");
+      return;
+    }
+
+    const subBatchId = bulkTarget === NONE_SUB_BATCH_VALUE ? null : bulkTarget;
+    setBulkSubmitting(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/academic-groups/{slug}/sub-batches/memberships",
+        {
+          params: { path: { slug } },
+          body: {
+            assignments: selectedStudentIds.map((studentId) => ({
+              student_id: studentId,
+              sub_batch_id: subBatchId,
+            })),
+            effective_at: bulkEffectiveAt.trim()
+              ? toIsoDateTime(bulkEffectiveAt)
+              : null,
+          },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to update sub-batch memberships.",
+        );
+      }
+      setSelectedStudentIds([]);
+      setBulkTarget("");
+      setBulkEffectiveAt("");
+      toast.success(
+        res.data.skipped_count > 0
+          ? `Updated ${res.data.updated_count} students (${res.data.skipped_count} skipped).`
+          : `Updated ${res.data.updated_count} ${res.data.updated_count === 1 ? "student" : "students"}.`,
+      );
+      await onChanged();
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to update sub-batch memberships.",
+      );
+    } finally {
+      setBulkSubmitting(false);
+    }
+  };
+
+  return (
+    <section
+      role="tabpanel"
+      id="panel-sub-batches"
+      aria-labelledby="tab-sub-batches"
+      className="space-y-4"
+    >
+      {panelError ? <AlertBanner variant="error" message={panelError} /> : null}
+
+      <div className="rounded-md border border-border-hairline bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+          <h2 className="text-base font-semibold text-ink-strong">
+            Sub-batches
+          </h2>
+
+          {canManage ? (
+            <form
+              onSubmit={(event) => {
+                void handleCreate(event);
+              }}
+              className="flex flex-wrap items-end gap-2"
+              noValidate
+            >
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-sub-batch-name"
+                  className="block text-xs font-medium text-ink-strong"
+                >
+                  Sub-batch name
+                </label>
+                <input
+                  id="new-sub-batch-name"
+                  type="text"
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  placeholder="e.g. A1"
+                  className="h-9 rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>{creating ? "Creating..." : "Create sub-batch"}</span>
+              </button>
+            </form>
+          ) : null}
+        </div>
+
+        {isPending ? (
+          <p className="p-6 text-sm text-ink-muted">Loading sub-batches...</p>
+        ) : error ? (
+          <div className="p-4">
+            <AlertBanner
+              variant="error"
+              message={
+                error instanceof ApiRequestError
+                  ? error.message
+                  : "Unable to load sub-batches."
+              }
+            />
+          </div>
+        ) : subBatches.length === 0 ? (
+          <p className="p-6 text-sm text-ink-muted">
+            No sub-batches defined for this cohort.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                <tr className="border-b border-border-hairline">
+                  <th scope="col" className="px-4 py-3">
+                    Sub-batch
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    ID
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Active students
+                  </th>
+                  {canManage ? (
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Actions
+                    </th>
+                  ) : null}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-hairline">
+                {subBatches.map((sb) => (
+                  <tr key={sb.id} className="hover:bg-canvas">
+                    <td className="px-4 py-3 font-medium text-ink-strong">
+                      {canManage && editingId === sb.id ? (
+                        <form
+                          onSubmit={(event) => {
+                            void handleRename(event, sb.id);
+                          }}
+                          className="flex flex-wrap items-center gap-2"
+                          noValidate
+                        >
+                          <input
+                            type="text"
+                            aria-label={`Rename sub-batch ${sb.name}`}
+                            value={editingName}
+                            onChange={(event) =>
+                              setEditingName(event.target.value)
+                            }
+                            className="h-8 rounded-sm border border-border-control bg-surface px-2.5 text-sm text-ink-strong"
+                          />
+                          <button
+                            type="submit"
+                            disabled={renamingId === sb.id}
+                            className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditingName("");
+                            }}
+                            className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      ) : (
+                        sb.name
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-ink-muted">
+                      {sb.anchor_id}
+                    </td>
+                    <td className="px-4 py-3 tabular-nums text-ink-body">
+                      {sb.active_student_count}
+                    </td>
+                    {canManage ? (
+                      <td className="px-4 py-3 text-right">
+                        {editingId !== sb.id ? (
+                          <button
+                            type="button"
+                            aria-label={`Rename ${sb.name}`}
+                            onClick={() => {
+                              setEditingId(sb.id);
+                              setEditingName(sb.name);
+                              setPanelError(null);
+                            }}
+                            className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                          >
+                            Rename
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {canManage ? (
+        <div className="rounded-md border border-border-hairline bg-surface p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
+            <div>
+              <h3 className="text-base font-semibold text-ink-strong">
+                Assign sub-batch memberships
+              </h3>
+              <p className="text-xs text-ink-muted">
+                Assign, switch, or clear sub-batches for active students in this
+                cohort.
+              </p>
+            </div>
+
+            {activeMembers.length > 0 ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedStudentIds(
+                      activeMembers.map((member) => member.student_id),
+                    )
+                  }
+                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  Select all active
+                </button>
+                {selectedStudentIds.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentIds([])}
+                    className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                  >
+                    Clear selection
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {activeMembers.length === 0 ? (
+            <p className="text-sm text-ink-muted">
+              No active students in this cohort to assign.
+            </p>
+          ) : (
+            <form
+              onSubmit={(event) => {
+                void handleBulkAssign(event);
+              }}
+              className="space-y-4"
+              noValidate
+            >
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {activeMembers.map((member) => {
+                  const checked = selectedSet.has(member.student_id);
+                  return (
+                    <label
+                      key={member.membership_id}
+                      className={`flex items-center justify-between gap-3 rounded-sm border px-3 py-2 text-sm cursor-pointer ${
+                        checked
+                          ? "border-primary bg-surface-tint"
+                          : "border-border-hairline bg-canvas hover:bg-surface-muted"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`Select ${member.name}`}
+                          onChange={(event) => {
+                            const nextChecked = event.target.checked;
+                            setSelectedStudentIds((prev) =>
+                              nextChecked
+                                ? [...prev, member.student_id]
+                                : prev.filter((id) => id !== member.student_id),
+                            );
+                          }}
+                          className="h-4 w-4 shrink-0 accent-primary"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium text-ink-strong">
+                            {member.name}
+                          </span>
+                          <span className="block font-mono text-xs text-ink-muted">
+                            {member.enrollment_number}
+                          </span>
+                        </span>
+                      </span>
+
+                      <span className="shrink-0 rounded-xs border border-border-hairline bg-surface px-2 py-0.5 text-xs font-medium text-ink-body">
+                        {member.sub_batch
+                          ? member.sub_batch.name
+                          : "Unassigned"}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="bulk-sub-batch-target"
+                    className="block text-sm font-medium text-ink-strong"
+                  >
+                    Target sub-batch
+                  </label>
+                  <select
+                    id="bulk-sub-batch-target"
+                    value={bulkTarget}
+                    onChange={(event) => setBulkTarget(event.target.value)}
+                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                  >
+                    <option value="">Select target action...</option>
+                    <option value={NONE_SUB_BATCH_VALUE}>
+                      Remove from sub-batch (unassign)
+                    </option>
+                    {subBatches.map((sb) => (
+                      <option key={sb.id} value={sb.id}>
+                        {sb.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="bulk-sub-batch-effective-at"
+                    className="block text-sm font-medium text-ink-strong"
+                  >
+                    Effective date and time (optional)
+                  </label>
+                  <input
+                    id="bulk-sub-batch-effective-at"
+                    type="datetime-local"
+                    value={bulkEffectiveAt}
+                    onChange={(event) => setBulkEffectiveAt(event.target.value)}
+                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                  />
+                </div>
+              </div>
+
+              {selectedStudentIds.length > 0 && bulkTarget ? (
+                <div className="rounded-sm border border-border-hairline bg-surface-tint px-3.5 py-2.5 text-sm text-ink-strong">
+                  {bulkTarget === NONE_SUB_BATCH_VALUE
+                    ? `Remove ${selectedStudentIds.length} active ${selectedStudentIds.length === 1 ? "student" : "students"} from their current sub-batch.`
+                    : `Assign ${selectedStudentIds.length} active ${selectedStudentIds.length === 1 ? "student" : "students"} to sub-batch ${selectedTargetName ?? ""}.`}
+                </div>
+              ) : null}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={
+                    bulkSubmitting ||
+                    selectedStudentIds.length === 0 ||
+                    !bulkTarget
+                  }
+                  className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                >
+                  {bulkSubmitting ? "Applying..." : "Apply sub-batch update"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** Academic group detail page with canonical link, Sessions, Subjects, Roster, Sub-batches, and Instructors tabs. */
 export function GroupDetailPage() {
   const { slug = "" } = useParams<{ slug: string }>();
   const { person } = useAuth();
@@ -966,9 +1616,37 @@ export function GroupDetailPage() {
     retry: false,
   });
 
+  const subBatchesQuery = useQuery({
+    queryKey: ["academic-group", slug, "sub-batches"],
+    enabled: Boolean(slug),
+    queryFn: async (): Promise<AcademicSubBatch[]> => {
+      const res = await apiClient.GET(
+        "/api/v1/academic-groups/{slug}/sub-batches",
+        {
+          params: { path: { slug } },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load sub-batches.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
   const refreshGroup = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["academic-group", slug] }),
+      queryClient.invalidateQueries({
+        queryKey: ["academic-group", slug, "sub-batches"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["academic-group", slug, "roster"],
+      }),
       queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
       queryClient.invalidateQueries({ queryKey: ["workspace-summary"] }),
     ]);
@@ -1091,12 +1769,14 @@ export function GroupDetailPage() {
 
   const group = detailQuery.data;
   const members = rosterQuery.data?.members ?? [];
+  const subBatches = subBatchesQuery.data ?? [];
   const allocatedIds = new Set(group.instructors.map((inst) => inst.id));
 
   const tabs: Array<{ id: GroupTab; label: string; count?: number }> = [
     { id: "sessions", label: "Sessions" },
     { id: "subjects", label: "Subjects", count: group.subjects.length },
     { id: "roster", label: "Roster", count: members.length },
+    { id: "sub-batches", label: "Sub-batches", count: subBatches.length },
     {
       id: "instructors",
       label: "Instructors",
@@ -1464,6 +2144,11 @@ export function GroupDetailPage() {
                               From {member.origin_intake}
                             </span>
                           ) : null}
+                          {member.sub_batch ? (
+                            <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary-hover">
+                              Sub-batch: {member.sub_batch.name}
+                            </span>
+                          ) : null}
                         </div>
                         <p className="text-xs text-ink-muted">{member.email}</p>
                       </td>
@@ -1540,6 +2225,18 @@ export function GroupDetailPage() {
             </div>
           )}
         </section>
+      ) : null}
+
+      {activeTab === "sub-batches" ? (
+        <SubBatchesPanel
+          slug={slug}
+          canManage={canManage}
+          subBatches={subBatches}
+          isPending={subBatchesQuery.isPending}
+          error={subBatchesQuery.error}
+          members={members}
+          onChanged={refreshGroup}
+        />
       ) : null}
 
       {activeTab === "instructors" ? (

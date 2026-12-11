@@ -1051,4 +1051,56 @@ describe("SessionDetailPage", () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  it("displays sub_batch badge and locks participating groups when session has sub_batch != null", async () => {
+    const faculty = makeCurrentPerson();
+    const subBatchSession = makeSessionDetail({
+      sub_batch: { id: "sb-1", name: "A1" },
+      groups: [
+        {
+          id: "grp-1",
+          anchor_id: "AG-1",
+          slug: "btech-cs-s5",
+          name: "BTech CS S5",
+          group_type: "ACADEMIC",
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(faculty);
+      }
+      if (url.pathname === "/api/v1/sessions/graph-traversal-101") {
+        return jsonResponse(subBatchSession);
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sessions/graph-traversal-101"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Graph Traversal Lecture" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Sub-batch: A1")).toBeInTheDocument();
+    expect(screen.getByText("Locked to sub-batch A1")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Participating groups are locked to sub-batch/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add group" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Remove BTech/i }),
+    ).not.toBeInTheDocument();
+  });
 });
