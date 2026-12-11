@@ -1064,11 +1064,8 @@ func (s *Service) executePromoteChunked(ctx context.Context, items []promoteElig
 					}
 					return classifyPlacementConstraintError(err)
 				}
-				if err := qtx.CloseSubBatchMembershipByParentID(ctx, db.CloseSubBatchMembershipByParentIDParams{
-					ParentMembershipID: pgUUID(item.membershipID),
-					EndedAt:            effPG,
-				}); err != nil {
-					return classifyPlacementConstraintError(err)
+				if err := closeActiveChildSubBatchTx(ctx, qtx, pgUUID(item.membershipID), effectiveAt); err != nil {
+					return err
 				}
 				if _, err := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
 					AcademicGroupID: pgUUID(item.targetGroupID),
@@ -1355,11 +1352,8 @@ func (s *Service) executeConcludeChunked(ctx context.Context, items []concludeEl
 					}
 					return classifyPlacementConstraintError(err)
 				}
-				if err := qtx.CloseSubBatchMembershipByParentID(ctx, db.CloseSubBatchMembershipByParentIDParams{
-					ParentMembershipID: pgUUID(item.membershipID),
-					EndedAt:            effPG,
-				}); err != nil {
-					return classifyPlacementConstraintError(err)
+				if err := closeActiveChildSubBatchTx(ctx, qtx, pgUUID(item.membershipID), effectiveAt); err != nil {
+					return err
 				}
 				return nil
 			})

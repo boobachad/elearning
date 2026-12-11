@@ -1040,6 +1040,19 @@ function SubBatchesPanel({
     return subBatches.find((sb) => sb.id === bulkTarget)?.name ?? null;
   }, [bulkTarget, subBatches]);
 
+  const bulkTargetOptions = useMemo<ComboboxOption[]>(() => {
+    return [
+      {
+        value: NONE_SUB_BATCH_VALUE,
+        label: "Remove from sub-batch (unassign)",
+      },
+      ...subBatches.map((sb) => ({
+        value: sb.id,
+        label: sb.name,
+      })),
+    ];
+  }, [subBatches]);
+
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPanelError(null);
@@ -1440,30 +1453,16 @@ function SubBatchesPanel({
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="bulk-sub-batch-target"
-                    className="block text-sm font-medium text-ink-strong"
-                  >
-                    Target sub-batch
-                  </label>
-                  <select
-                    id="bulk-sub-batch-target"
-                    value={bulkTarget}
-                    onChange={(event) => setBulkTarget(event.target.value)}
-                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
-                  >
-                    <option value="">Select target action...</option>
-                    <option value={NONE_SUB_BATCH_VALUE}>
-                      Remove from sub-batch (unassign)
-                    </option>
-                    {subBatches.map((sb) => (
-                      <option key={sb.id} value={sb.id}>
-                        {sb.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <Combobox
+                  id="bulk-sub-batch-target"
+                  label="Target sub-batch"
+                  value={bulkTarget}
+                  options={bulkTargetOptions}
+                  onChange={setBulkTarget}
+                  clearable={true}
+                  placeholder="Select target action..."
+                  emptyText="No sub-batches available"
+                />
 
                 <div className="space-y-1.5">
                   <label

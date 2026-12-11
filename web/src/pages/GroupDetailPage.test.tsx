@@ -780,9 +780,12 @@ describe("GroupDetailPage", () => {
     fireEvent.click(
       within(panel).getByRole("checkbox", { name: /Vikram Student/i }),
     );
-    fireEvent.change(within(panel).getByLabelText("Target sub-batch"), {
-      target: { value: "sb-2" },
-    });
+    fireEvent.click(
+      within(panel).getByRole("combobox", { name: "Target sub-batch" }),
+    );
+    fireEvent.click(
+      await within(panel).findByRole("option", { name: "Lab-A2" }),
+    );
     fireEvent.click(
       within(panel).getByRole("button", { name: "Apply sub-batch update" }),
     );
@@ -799,9 +802,14 @@ describe("GroupDetailPage", () => {
     fireEvent.click(
       within(panel).getByRole("checkbox", { name: /Asha Student/i }),
     );
-    fireEvent.change(within(panel).getByLabelText("Target sub-batch"), {
-      target: { value: "__none__" },
-    });
+    fireEvent.click(
+      within(panel).getByRole("combobox", { name: "Target sub-batch" }),
+    );
+    fireEvent.click(
+      await within(panel).findByRole("option", {
+        name: "Remove from sub-batch (unassign)",
+      }),
+    );
     fireEvent.click(
       within(panel).getByRole("button", { name: "Apply sub-batch update" }),
     );
