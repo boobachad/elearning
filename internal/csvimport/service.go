@@ -42,7 +42,7 @@ func NewService(pool *pgxpool.Pool, academicSvc *academic.Service, loc *time.Loc
 	}
 }
 
-// ListTemplates returns metadata and dynamic hierarchy headers for all 7 CSV operations.
+// ListTemplates returns metadata and dynamic hierarchy headers for all 9 CSV operations.
 func (s *Service) ListTemplates(ctx context.Context, actorRole auth.Role) ([]Template, error) {
 	if err := ensureAnyImportCapability(actorRole); err != nil {
 		return nil, err
@@ -60,14 +60,9 @@ func (s *Service) ListTemplates(ctx context.Context, actorRole auth.Role) ([]Tem
 	return out, nil
 }
 
-// DownloadTemplate builds a UTF-8 BOM-prefixed CSV header template for op.
-func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op Operation) (string, string, error) {
-	return s.DownloadTemplateWithPinnedTiers(ctx, actorRole, op, nil)
-}
-
-// DownloadTemplateWithPinnedTiers builds a UTF-8 BOM-prefixed CSV header template for op,
+// DownloadTemplate builds a UTF-8 BOM-prefixed CSV header template for op,
 // omitting any hierarchy tier keys pinned in pinnedTiers.
-func (s *Service) DownloadTemplateWithPinnedTiers(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) (string, string, error) {
+func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) (string, string, error) {
 	if !op.Valid() {
 		return "", "", badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
 	}
@@ -124,19 +119,8 @@ const (
 var errBatchChunkConflict = errors.New("csv batch chunk conflict")
 
 // Preflight executes Stages 1-3 (header check, per-row validation & intra-file deduplication,
-// and missing AcademicGroup discovery) without mutating the database.
+// and missing AcademicGroup / AcademicSubBatch discovery) with column mapping, batch defaults, and idempotency options.
 func (s *Service) Preflight(
-	ctx context.Context,
-	actorRole auth.Role,
-	op Operation,
-	csvText string,
-	academicGroupIDs []uuid.UUID,
-) (PreflightResult, error) {
-	return s.PreflightWithOptions(ctx, actorRole, op, csvText, academicGroupIDs, ImportOptions{})
-}
-
-// PreflightWithOptions executes Stages 1-3 with column mapping, batch defaults, and idempotency options.
-func (s *Service) PreflightWithOptions(
 	ctx context.Context,
 	actorRole auth.Role,
 	op Operation,
@@ -201,22 +185,24 @@ func (s *Service) PreflightWithOptions(
 	}
 
 	return PreflightResult{
-		Operation:           op,
-		Headers:             stage3.headers,
-		IgnoredColumns:      stage3.ignoredColumns,
-		TotalRows:           len(stage3.rows),
-		ValidRows:           validCount,
-		SkippedExistingRows: skippedCount,
-		InvalidRows:         invalidCount,
-		PreviewTruncated:    previewTruncated,
-		AutoCreateGroups:    stage3.autoCreateGroups,
-		Rows:                rows,
+		Operation:            op,
+		Headers:              stage3.headers,
+		IgnoredColumns:       stage3.ignoredColumns,
+		TotalRows:            len(stage3.rows),
+		ValidRows:            validCount,
+		SkippedExistingRows:  skippedCount,
+		InvalidRows:          invalidCount,
+		PreviewTruncated:     previewTruncated,
+		AutoCreateGroups:     stage3.autoCreateGroups,
+		AutoCreateSubBatches: stage3.autoCreateSubBatches,
+		CohortTransitions:    stage3.cohortTransitions,
+		Rows:                 rows,
 	}, nil
 }
 
-// Execute re-runs Stages 1-3, enforces confirmation if missing groups will be auto-created,
-// executes each valid row in its own db.WithTx for partial success (Stage 4), and builds a
-// UTF-8 BOM formula-safe error CSV for failed rows (Stage 5).
+// Execute re-runs Stages 1-3, enforces confirmation if missing groups or sub-batches will be auto-created,
+// executes chunked/per-row transactions for partial success (Stage 4), and builds a UTF-8 BOM formula-safe
+// error CSV for failed rows (Stage 5).
 func (s *Service) Execute(
 	ctx context.Context,
 	actorRole auth.Role,
@@ -224,18 +210,7 @@ func (s *Service) Execute(
 	csvText string,
 	academicGroupIDs []uuid.UUID,
 	confirmAutoCreate bool,
-) (ExecuteResult, error) {
-	return s.ExecuteWithOptions(ctx, actorRole, op, csvText, academicGroupIDs, confirmAutoCreate, ImportOptions{})
-}
-
-// ExecuteWithOptions re-runs Stages 1-3 with options and executes Stage 4-5.
-func (s *Service) ExecuteWithOptions(
-	ctx context.Context,
-	actorRole auth.Role,
-	op Operation,
-	csvText string,
-	academicGroupIDs []uuid.UUID,
-	confirmAutoCreate bool,
+	confirmAutoCreateSubBatches bool,
 	opts ImportOptions,
 ) (ExecuteResult, error) {
 	stage3, err := s.runStages1To3(ctx, actorRole, op, csvText, academicGroupIDs, opts)
@@ -247,6 +222,12 @@ func (s *Service) ExecuteWithOptions(
 		return ExecuteResult{}, conflictError(
 			ErrCodeAutoCreateConfirmationRequired,
 			fmt.Sprintf("Confirm auto-creation of %d missing academic group(s) before executing import", len(stage3.autoCreateGroups)),
+		)
+	}
+	if len(stage3.autoCreateSubBatches) > 0 && !confirmAutoCreateSubBatches {
+		return ExecuteResult{}, conflictError(
+			ErrCodeAutoCreateConfirmationRequired,
+			fmt.Sprintf("Confirm auto-creation of %d missing sub-batch(es) before executing import", len(stage3.autoCreateSubBatches)),
 		)
 	}
 
@@ -286,6 +267,10 @@ func (s *Service) ExecuteWithOptions(
 	if resolvedGroupsByKey == nil {
 		resolvedGroupsByKey = make(map[string]academic.AcademicGroup)
 	}
+	resolvedSubBatches := stage3.resolvedSubBatches
+	if resolvedSubBatches == nil {
+		resolvedSubBatches = make(map[subBatchCacheKey]uuid.UUID)
+	}
 
 	var createdGroupsOrder []academic.AcademicGroup
 	if len(validIndices) > 0 && len(stage3.autoCreateGroups) > 0 {
@@ -295,8 +280,14 @@ func (s *Service) ExecuteWithOptions(
 		}
 	}
 
+	if len(validIndices) > 0 && len(stage3.autoCreateSubBatches) > 0 {
+		if sbErr := s.executeStage4SubBatches(ctx, stage3.autoCreateSubBatches, resolvedGroupsByKey, resolvedSubBatches); sbErr != nil {
+			return ExecuteResult{}, sbErr
+		}
+	}
+
 	if len(validIndices) > 0 {
-		if execErr := s.executeChunked(ctx, actorRole, op, stage3.levels, stage3.targetGroupIDs, stage3.rows, validIndices, resolvedGroupsByKey, results); execErr != nil {
+		if execErr := s.executeChunked(ctx, actorRole, op, stage3.levels, stage3.targetGroupIDs, stage3.rows, validIndices, resolvedGroupsByKey, resolvedSubBatches, results); execErr != nil {
 			return ExecuteResult{}, execErr
 		}
 	}
@@ -341,13 +332,16 @@ func (s *Service) ExecuteWithOptions(
 }
 
 type stage1To3Output struct {
-	levels              []academic.HierarchyLevel
-	headers             []string
-	ignoredColumns      []string
-	targetGroupIDs      []uuid.UUID
-	rows                []validatedRow
-	autoCreateGroups    []AutoCreateGroupPreview
-	resolvedGroupsByKey map[string]academic.AcademicGroup
+	levels               []academic.HierarchyLevel
+	headers              []string
+	ignoredColumns       []string
+	targetGroupIDs       []uuid.UUID
+	rows                 []validatedRow
+	autoCreateGroups     []AutoCreateGroupPreview
+	autoCreateSubBatches []AutoCreateSubBatchPreview
+	cohortTransitions    []CohortTransitionSummary
+	resolvedGroupsByKey  map[string]academic.AcademicGroup
+	resolvedSubBatches   map[subBatchCacheKey]uuid.UUID
 }
 
 func (s *Service) runStages1To3(
@@ -418,19 +412,22 @@ func (s *Service) runStages1To3(
 		}
 	}
 
-	validated, autoCreate, resolvedByKey, err := s.validateRowsStage2And3(ctx, actorRole, op, cfg.Levels, parsedRows, defaultTiers, targetGroupIDs, opts)
+	stage3Out, err := s.validateRowsStage2And3(ctx, actorRole, op, cfg.Levels, parsedRows, defaultTiers, targetGroupIDs, opts)
 	if err != nil {
 		return stage1To3Output{}, err
 	}
 
 	return stage1To3Output{
-		levels:              cfg.Levels,
-		headers:             headers,
-		ignoredColumns:      ignoredCols,
-		targetGroupIDs:      targetGroupIDs,
-		rows:                validated,
-		autoCreateGroups:    autoCreate,
-		resolvedGroupsByKey: resolvedByKey,
+		levels:               cfg.Levels,
+		headers:              headers,
+		ignoredColumns:       ignoredCols,
+		targetGroupIDs:       targetGroupIDs,
+		rows:                 stage3Out.rows,
+		autoCreateGroups:     stage3Out.autoCreateGroups,
+		autoCreateSubBatches: stage3Out.autoCreateSubBatches,
+		cohortTransitions:    stage3Out.cohortTransitions,
+		resolvedGroupsByKey:  stage3Out.resolvedGroupsByKey,
+		resolvedSubBatches:   stage3Out.resolvedSubBatches,
 	}, nil
 }
 
@@ -445,29 +442,38 @@ type personCacheEntry struct {
 	roles            []string
 }
 
+type subBatchCacheKey struct {
+	groupID   uuid.UUID
+	nameLower string
+}
+
 type validationCache struct {
-	academicGroupsByKey    map[string]db.GetAcademicGroupsByCanonicalKeysRow
-	academicGroupsByAnchor map[string]db.GetAcademicGroupsByAnchorIDsRow
-	personsByEmail         map[string]personCacheEntry
-	personsByEnrollment    map[string]personCacheEntry
-	activeMemberships      map[uuid.UUID]db.AcademicGroupMembership
-	employeeIDOwners       map[string]uuid.UUID
-	subjectsByCode         map[string]db.Subject
-	specialGroupsByAnchor  map[string]pgtype.UUID
-	specialGroupsByID      map[uuid.UUID]pgtype.UUID
+	academicGroupsByKey      map[string]db.GetAcademicGroupsByCanonicalKeysRow
+	academicGroupsByID       map[uuid.UUID]db.GetAcademicGroupsByIDsRow
+	academicGroupsByAnchor   map[string]db.GetAcademicGroupsByAnchorIDsRow
+	personsByEmail           map[string]personCacheEntry
+	personsByEnrollment      map[string]personCacheEntry
+	activeMemberships        map[uuid.UUID]db.GetActiveStudentMembershipsByStudentIDsRow
+	subBatchesByGroupAndName map[subBatchCacheKey]uuid.UUID
+	employeeIDOwners         map[string]uuid.UUID
+	subjectsByCode           map[string]db.Subject
+	specialGroupsByAnchor    map[string]pgtype.UUID
+	specialGroupsByID        map[uuid.UUID]pgtype.UUID
 }
 
 func newValidationCache() validationCache {
 	return validationCache{
-		academicGroupsByKey:    make(map[string]db.GetAcademicGroupsByCanonicalKeysRow),
-		academicGroupsByAnchor: make(map[string]db.GetAcademicGroupsByAnchorIDsRow),
-		personsByEmail:         make(map[string]personCacheEntry),
-		personsByEnrollment:    make(map[string]personCacheEntry),
-		activeMemberships:      make(map[uuid.UUID]db.AcademicGroupMembership),
-		employeeIDOwners:       make(map[string]uuid.UUID),
-		subjectsByCode:         make(map[string]db.Subject),
-		specialGroupsByAnchor:  make(map[string]pgtype.UUID),
-		specialGroupsByID:      make(map[uuid.UUID]pgtype.UUID),
+		academicGroupsByKey:      make(map[string]db.GetAcademicGroupsByCanonicalKeysRow),
+		academicGroupsByID:       make(map[uuid.UUID]db.GetAcademicGroupsByIDsRow),
+		academicGroupsByAnchor:   make(map[string]db.GetAcademicGroupsByAnchorIDsRow),
+		personsByEmail:           make(map[string]personCacheEntry),
+		personsByEnrollment:      make(map[string]personCacheEntry),
+		activeMemberships:        make(map[uuid.UUID]db.GetActiveStudentMembershipsByStudentIDsRow),
+		subBatchesByGroupAndName: make(map[subBatchCacheKey]uuid.UUID),
+		employeeIDOwners:         make(map[string]uuid.UUID),
+		subjectsByCode:           make(map[string]db.Subject),
+		specialGroupsByAnchor:    make(map[string]pgtype.UUID),
+		specialGroupsByID:        make(map[uuid.UUID]pgtype.UUID),
 	}
 }
 
@@ -509,6 +515,7 @@ func (s *Service) prefetchValidationCache(
 	var sgUUIDs []pgtype.UUID
 	seenGroupAnchors := make(map[string]struct{})
 	var groupAnchors []string
+	hasSubBatchValues := false
 
 	extractTierCanonicalKey := func(values map[string]string) {
 		if len(levels) == 0 {
@@ -525,6 +532,16 @@ func (s *Service) prefetchValidationCache(
 		canonicalKeys = appendUniqueString(seenCanonical, canonicalKeys, canonicalKey)
 	}
 
+	checkSubBatchValue := func(values map[string]string) {
+		if hasSubBatchValues {
+			return
+		}
+		sb := strings.TrimSpace(values["sub_batch"])
+		if sb != "" && !strings.EqualFold(sb, academic.NoneTierSentinel) {
+			hasSubBatchValues = true
+		}
+	}
+
 	for _, pr := range parsedRows {
 		if pr.colErr != "" {
 			continue
@@ -539,6 +556,7 @@ func (s *Service) prefetchValidationCache(
 			enr := strings.ToLower(strings.TrimSpace(pr.values["enrollment_number"]))
 			enrollments = appendUniqueString(seenEnrollments, enrollments, enr)
 			extractTierCanonicalKey(pr.values)
+			checkSubBatchValue(pr.values)
 		case OpProgression, OpCorrection:
 			if rawEmail := strings.TrimSpace(pr.values["email"]); rawEmail != "" {
 				if email, fail := normalizeEmail(rawEmail); fail == nil {
@@ -548,6 +566,7 @@ func (s *Service) prefetchValidationCache(
 			enr := strings.ToLower(strings.TrimSpace(pr.values["enrollment_number"]))
 			enrollments = appendUniqueString(seenEnrollments, enrollments, enr)
 			extractTierCanonicalKey(pr.values)
+			checkSubBatchValue(pr.values)
 		case OpStudentConclude:
 			if rawEmail := strings.TrimSpace(pr.values["email"]); rawEmail != "" {
 				if email, fail := normalizeEmail(rawEmail); fail == nil {
@@ -556,6 +575,15 @@ func (s *Service) prefetchValidationCache(
 			}
 			enr := strings.ToLower(strings.TrimSpace(pr.values["enrollment_number"]))
 			enrollments = appendUniqueString(seenEnrollments, enrollments, enr)
+		case OpSubBatchAssignment:
+			if rawEmail := strings.TrimSpace(pr.values["email"]); rawEmail != "" {
+				if email, fail := normalizeEmail(rawEmail); fail == nil {
+					emails = appendUniqueString(seenEmails, emails, email)
+				}
+			}
+			enr := strings.ToLower(strings.TrimSpace(pr.values["enrollment_number"]))
+			enrollments = appendUniqueString(seenEnrollments, enrollments, enr)
+			checkSubBatchValue(pr.values)
 		case OpSubjectContextAssignment:
 			code := strings.ToLower(strings.TrimSpace(pr.values["subject_code"]))
 			subjectCodes = appendUniqueString(seenSubjectCodes, subjectCodes, code)
@@ -640,7 +668,7 @@ func (s *Service) prefetchValidationCache(
 		}
 	}
 
-	if op == OpProgression || op == OpCorrection || op == OpStudentConclude || (op == OpStudentOnboarding && opts.SkipAlreadyOnboarded) {
+	if op == OpProgression || op == OpCorrection || op == OpStudentConclude || op == OpSubBatchAssignment || (op == OpStudentOnboarding && opts.SkipAlreadyOnboarded) {
 		seenStudentPG := make(map[uuid.UUID]struct{})
 		var studentPGIDs []pgtype.UUID
 		if op == OpStudentOnboarding {
@@ -771,7 +799,95 @@ func (s *Service) prefetchValidationCache(
 		}
 	}
 
+	if (op == OpProgression || op == OpSubBatchAssignment) && len(cache.activeMemberships) > 0 {
+		seenGIDs := make(map[uuid.UUID]struct{})
+		var activeGroupPGIDs []pgtype.UUID
+		for _, m := range cache.activeMemberships {
+			gid, gErr := uuidFromPG(m.AcademicGroupID)
+			if gErr != nil {
+				return validationCache{}, fmt.Errorf("decode active membership academic_group_id: %w", gErr)
+			}
+			if _, ok := seenGIDs[gid]; !ok {
+				seenGIDs[gid] = struct{}{}
+				activeGroupPGIDs = append(activeGroupPGIDs, m.AcademicGroupID)
+			}
+		}
+		if len(activeGroupPGIDs) > 0 {
+			grpRows, gErr := s.queries.GetAcademicGroupsByIDs(ctx, db.GetAcademicGroupsByIDsParams{
+				InstitutionTz: s.loc.String(),
+				Ids:           activeGroupPGIDs,
+			})
+			if gErr != nil {
+				return validationCache{}, fmt.Errorf("batch lookup active academic groups by id: %w", gErr)
+			}
+			for _, ag := range grpRows {
+				gid, idErr := uuidFromPG(ag.ID)
+				if idErr != nil {
+					return validationCache{}, fmt.Errorf("decode academic group id: %w", idErr)
+				}
+				cache.academicGroupsByID[gid] = ag
+			}
+		}
+	}
+
+	if hasSubBatchValues {
+		seenSBGroupIDs := make(map[uuid.UUID]struct{})
+		var sbGroupPGIDs []pgtype.UUID
+		for _, ag := range cache.academicGroupsByKey {
+			gid, gErr := uuidFromPG(ag.ID)
+			if gErr != nil {
+				return validationCache{}, fmt.Errorf("decode academic group id for sub-batch lookup: %w", gErr)
+			}
+			if _, ok := seenSBGroupIDs[gid]; !ok {
+				seenSBGroupIDs[gid] = struct{}{}
+				sbGroupPGIDs = append(sbGroupPGIDs, ag.ID)
+			}
+		}
+		if op == OpSubBatchAssignment {
+			for gid, ag := range cache.academicGroupsByID {
+				if _, ok := seenSBGroupIDs[gid]; !ok {
+					seenSBGroupIDs[gid] = struct{}{}
+					sbGroupPGIDs = append(sbGroupPGIDs, ag.ID)
+				}
+			}
+		}
+		if len(sbGroupPGIDs) > 0 {
+			sbRows, sbErr := s.queries.ListAcademicSubBatchesByGroupIDs(ctx, sbGroupPGIDs)
+			if sbErr != nil {
+				return validationCache{}, fmt.Errorf("batch lookup academic sub-batches: %w", sbErr)
+			}
+			for _, sb := range sbRows {
+				gid, gErr := uuidFromPG(sb.AcademicGroupID)
+				if gErr != nil {
+					return validationCache{}, fmt.Errorf("decode sub-batch academic_group_id: %w", gErr)
+				}
+				sbid, idErr := uuidFromPG(sb.ID)
+				if idErr != nil {
+					return validationCache{}, fmt.Errorf("decode sub-batch id: %w", idErr)
+				}
+				cache.subBatchesByGroupAndName[subBatchCacheKey{
+					groupID:   gid,
+					nameLower: strings.ToLower(sb.Name),
+				}] = sbid
+			}
+		}
+	}
+
 	return cache, nil
+}
+
+type stage2And3Output struct {
+	rows                 []validatedRow
+	autoCreateGroups     []AutoCreateGroupPreview
+	autoCreateSubBatches []AutoCreateSubBatchPreview
+	cohortTransitions    []CohortTransitionSummary
+	resolvedGroupsByKey  map[string]academic.AcademicGroup
+	resolvedSubBatches   map[subBatchCacheKey]uuid.UUID
+}
+
+type subBatchPreviewKey struct {
+	canonicalKey string
+	nameLower    string
 }
 
 func (s *Service) validateRowsStage2And3(
@@ -783,20 +899,39 @@ func (s *Service) validateRowsStage2And3(
 	defaultTiers map[string]*string,
 	targetGroupIDs []uuid.UUID,
 	opts ImportOptions,
-) ([]validatedRow, []AutoCreateGroupPreview, map[string]academic.AcademicGroup, error) {
+) (stage2And3Output, error) {
 	cache, err := s.prefetchValidationCache(ctx, op, levels, parsedRows, defaultTiers, targetGroupIDs, opts)
 	if err != nil {
-		return nil, nil, nil, err
+		return stage2And3Output{}, err
 	}
 
 	resolvedByKey := make(map[string]academic.AcademicGroup, len(cache.academicGroupsByKey))
 	for k, row := range cache.academicGroupsByKey {
 		grp, mapErr := academic.ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 		if mapErr != nil {
-			return nil, nil, nil, mapErr
+			return stage2And3Output{}, mapErr
 		}
 		resolvedByKey[k] = grp
 	}
+
+	groupTiersByID := make(map[uuid.UUID]map[string]*string, len(cache.academicGroupsByID))
+	groupLabelByID := make(map[uuid.UUID]string, len(cache.academicGroupsByID))
+	for gid, row := range cache.academicGroupsByID {
+		var tiersMap map[string]*string
+		if len(row.Tiers) > 0 {
+			if uErr := json.Unmarshal(row.Tiers, &tiersMap); uErr != nil {
+				return stage2And3Output{}, fmt.Errorf("decode academic group tiers: %w", uErr)
+			}
+		}
+		groupTiersByID[gid] = tiersMap
+		lbl := academic.FormatGroupLabel(levels, tiersMap)
+		if lbl == "" {
+			lbl = row.CanonicalKey
+		}
+		groupLabelByID[gid] = lbl
+	}
+
+	intakeKey := findIntakeTierKey(levels)
 
 	today := academic.NormalizeDate(time.Now().In(s.loc))
 	seenStrings := make(map[string]struct{})
@@ -805,6 +940,9 @@ func (s *Service) validateRowsStage2And3(
 	seenStudentIDs := make(map[uuid.UUID]struct{})
 	autoCreateMap := make(map[string]AutoCreateGroupPreview)
 	autoCreateList := make([]AutoCreateGroupPreview, 0)
+	autoCreateSBMap := make(map[subBatchPreviewKey]struct{})
+	autoCreateSBList := make([]AutoCreateSubBatchPreview, 0)
+	transitionsByKey := make(map[string]*CohortTransitionSummary)
 
 	out := make([]validatedRow, 0, len(parsedRows))
 
@@ -824,13 +962,15 @@ func (s *Service) validateRowsStage2And3(
 		case OpAcademicGroupCreate:
 			vr.parsed, vr.failure, valErr = validateAcademicGroupCreateRow(levels, pr.values, defaultTiers, opts.Defaults, cache, seenStrings)
 		case OpStudentOnboarding:
-			vr.parsed, vr.autoCreateTarget, vr.skippedExisting, vr.failure, valErr = validateStudentOnboardingRow(levels, pr.values, defaultTiers, opts, today, cache, seenStrings, seenSecondary)
+			vr.parsed, vr.autoCreateTarget, vr.autoCreateSubBatch, vr.skippedExisting, vr.failure, valErr = validateStudentOnboardingRow(levels, pr.values, defaultTiers, opts, today, cache, resolvedByKey, seenStrings, seenSecondary)
 		case OpProgression:
-			vr.parsed, vr.autoCreateTarget, vr.failure, valErr = validateProgressionRow(levels, pr.values, defaultTiers, opts.Defaults, today, cache, seenStudentIDs, seenStrings, seenSecondary)
+			vr.parsed, vr.autoCreateTarget, vr.autoCreateSubBatch, vr.failure, valErr = validateProgressionRow(levels, pr.values, defaultTiers, opts.Defaults, today, cache, resolvedByKey, seenStudentIDs, seenStrings, seenSecondary)
 		case OpCorrection:
 			vr.parsed, vr.failure, valErr = validateCorrectionRow(levels, pr.values, defaultTiers, cache, seenStudentIDs, seenStrings, seenSecondary)
 		case OpStudentConclude:
 			vr.parsed, vr.failure, valErr = validateStudentConcludeRow(pr.values, opts.Defaults, cache, seenStudentIDs, seenStrings, seenSecondary)
+		case OpSubBatchAssignment:
+			vr.parsed, vr.autoCreateSubBatch, vr.skippedExisting, vr.failure, valErr = validateSubBatchAssignmentRow(pr.values, opts.Defaults, cache, groupLabelByID, seenStudentIDs, seenStrings, seenSecondary)
 		case OpSubjectContextAssignment:
 			vr.parsed, vr.failure, valErr = validateSubjectContextRow(levels, pr.values, defaultTiers, targetGroupIDs, cache, seenSubjectNames, seenStrings)
 		case OpSpecialGroupMembership:
@@ -838,10 +978,10 @@ func (s *Service) validateRowsStage2And3(
 		case OpEmployeeOnboarding:
 			vr.parsed, vr.failure, valErr = validateEmployeeOnboardingRow(actorRole, pr.values, cache, seenStrings, seenSecondary)
 		default:
-			return nil, nil, nil, badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
+			return stage2And3Output{}, badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
 		}
 		if valErr != nil {
-			return nil, nil, nil, valErr
+			return stage2And3Output{}, valErr
 		}
 
 		if vr.failure == nil && !vr.skippedExisting && vr.autoCreateTarget != nil {
@@ -852,6 +992,7 @@ func (s *Service) validateRowsStage2And3(
 						message: fmt.Sprintf("Conflicting effective_from/effective_to dates for auto-created group %q", vr.autoCreateTarget.Label),
 					}
 					vr.autoCreateTarget = nil
+					vr.autoCreateSubBatch = nil
 				}
 			} else {
 				autoCreateMap[vr.autoCreateTarget.CanonicalKey] = *vr.autoCreateTarget
@@ -859,10 +1000,85 @@ func (s *Service) validateRowsStage2And3(
 			}
 		}
 
+		if vr.failure == nil && !vr.skippedExisting && vr.autoCreateSubBatch != nil {
+			sbKey := subBatchPreviewKey{
+				canonicalKey: vr.autoCreateSubBatch.CanonicalKey,
+				nameLower:    strings.ToLower(vr.autoCreateSubBatch.SubBatchName),
+			}
+			if _, ok := autoCreateSBMap[sbKey]; !ok {
+				autoCreateSBMap[sbKey] = struct{}{}
+				autoCreateSBList = append(autoCreateSBList, *vr.autoCreateSubBatch)
+			}
+		}
+
+		if op == OpProgression && vr.failure == nil && !vr.skippedExisting {
+			pdata := vr.parsed.(progressionData)
+			intakeChanged := false
+			if intakeKey != "" {
+				srcTiers := groupTiersByID[pdata.sourceGroupID]
+				intakeChanged = intakeTierDiffers(intakeKey, srcTiers, pdata.tiers)
+			}
+			summary, exists := transitionsByKey[pdata.canonicalKey]
+			if !exists {
+				summary = &CohortTransitionSummary{
+					TargetGroupID:  pdata.targetGroupID,
+					TargetLabel:    pdata.targetLabel,
+					StudentCount:   0,
+					IsIntakeChange: false,
+				}
+				transitionsByKey[pdata.canonicalKey] = summary
+			}
+			summary.StudentCount++
+			if intakeChanged {
+				summary.IsIntakeChange = true
+			}
+		}
+
 		out = append(out, vr)
 	}
 
-	return out, autoCreateList, resolvedByKey, nil
+	var cohortTransitions []CohortTransitionSummary
+	if op == OpProgression {
+		cohortTransitions = make([]CohortTransitionSummary, 0, len(transitionsByKey))
+		for _, summary := range transitionsByKey {
+			cohortTransitions = append(cohortTransitions, *summary)
+		}
+		sort.Slice(cohortTransitions, func(i, j int) bool {
+			return cohortTransitions[i].TargetLabel < cohortTransitions[j].TargetLabel
+		})
+	}
+
+	return stage2And3Output{
+		rows:                 out,
+		autoCreateGroups:     autoCreateList,
+		autoCreateSubBatches: autoCreateSBList,
+		cohortTransitions:    cohortTransitions,
+		resolvedGroupsByKey:  resolvedByKey,
+		resolvedSubBatches:   cache.subBatchesByGroupAndName,
+	}, nil
+}
+
+func findIntakeTierKey(levels []academic.HierarchyLevel) string {
+	for _, lvl := range levels {
+		if lvl.TierRole == academic.TierRoleIntake {
+			return lvl.Key
+		}
+	}
+	return ""
+}
+
+func intakeTierDiffers(intakeKey string, srcTiers, dstTiers map[string]*string) bool {
+	if intakeKey == "" {
+		return false
+	}
+	var srcVal, dstVal string
+	if v := srcTiers[intakeKey]; v != nil {
+		srcVal = strings.TrimSpace(*v)
+	}
+	if v := dstTiers[intakeKey]; v != nil {
+		dstVal = strings.TrimSpace(*v)
+	}
+	return !strings.EqualFold(srcVal, dstVal)
 }
 
 func validateAcademicGroupCreateRow(
@@ -929,6 +1145,14 @@ func validateAcademicGroupCreateRow(
 	}, nil, nil
 }
 
+func normalizeOptionalSubBatchName(raw string) *string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, academic.NoneTierSentinel) {
+		return nil
+	}
+	return &trimmed
+}
+
 func validateStudentOnboardingRow(
 	levels []academic.HierarchyLevel,
 	values map[string]string,
@@ -936,47 +1160,48 @@ func validateStudentOnboardingRow(
 	opts ImportOptions,
 	today time.Time,
 	cache validationCache,
+	resolvedByKey map[string]academic.AcademicGroup,
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
-) (studentOnboardingData, *AutoCreateGroupPreview, bool, *rowFailure, error) {
+) (studentOnboardingData, *AutoCreateGroupPreview, *AutoCreateSubBatchPreview, bool, *rowFailure, error) {
 	name := strings.TrimSpace(values["name"])
 	if name == "" {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeInvalidInput, message: "name is required"}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeInvalidInput, message: "name is required"}, nil
 	}
 	email, fail := normalizeEmail(values["email"])
 	if fail != nil {
-		return studentOnboardingData{}, nil, false, fail, nil
+		return studentOnboardingData{}, nil, nil, false, fail, nil
 	}
 	enrollment := strings.TrimSpace(values["enrollment_number"])
 	if enrollment == "" {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeAffiliationRequired, message: "enrollment_number is required"}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeAffiliationRequired, message: "enrollment_number is required"}, nil
 	}
 
 	if _, dup := seenEmails[email]; dup {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate email %q in CSV", email)}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate email %q in CSV", email)}, nil
 	}
 	enrKey := strings.ToLower(enrollment)
 	if _, dup := seenEnrollments[enrKey]; dup {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate enrollment_number %q in CSV", enrollment)}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate enrollment_number %q in CSV", enrollment)}, nil
 	}
 	seenEmails[email] = struct{}{}
 	seenEnrollments[enrKey] = struct{}{}
 
 	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
 	if tierFail != nil {
-		return studentOnboardingData{}, nil, false, tierFail, nil
+		return studentOnboardingData{}, nil, nil, false, tierFail, nil
 	}
 	tiersDisplay, _, canonicalKey, err := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if err != nil {
 		code, msg := classifyRowError(err)
-		return studentOnboardingData{}, nil, false, &rowFailure{code: code, message: msg}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: code, message: msg}, nil
 	}
 
 	startedAt := time.Now().UTC()
 	if rawStarted := strings.TrimSpace(values["started_at"]); rawStarted != "" {
 		parsedTS, tsFail := parseTimestampFlexible(rawStarted, "started_at")
 		if tsFail != nil {
-			return studentOnboardingData{}, nil, false, tsFail, nil
+			return studentOnboardingData{}, nil, nil, false, tsFail, nil
 		}
 		startedAt = parsedTS
 	} else if opts.Defaults.StartedAt != nil {
@@ -987,7 +1212,7 @@ func validateStudentOnboardingRow(
 	if rawFrom := strings.TrimSpace(values["effective_from"]); rawFrom != "" {
 		parsedFrom, dateFail := parseRequiredDate(rawFrom, "effective_from")
 		if dateFail != nil {
-			return studentOnboardingData{}, nil, false, dateFail, nil
+			return studentOnboardingData{}, nil, nil, false, dateFail, nil
 		}
 		effFrom = parsedFrom
 	} else if opts.Defaults.EffectiveFrom != nil {
@@ -999,14 +1224,14 @@ func validateStudentOnboardingRow(
 		var dateFail *rowFailure
 		effTo, dateFail = parseOptionalDate(values["effective_to"], "effective_to")
 		if dateFail != nil {
-			return studentOnboardingData{}, nil, false, dateFail, nil
+			return studentOnboardingData{}, nil, nil, false, dateFail, nil
 		}
 	} else if opts.Defaults.EffectiveTo != nil {
 		t := academic.NormalizeDate(*opts.Defaults.EffectiveTo)
 		effTo = &t
 	}
 	if effTo != nil && effTo.Before(effFrom) {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
 	}
 
 	byEmail, emailFound := cache.personsByEmail[email]
@@ -1015,21 +1240,45 @@ func validateStudentOnboardingRow(
 	if opts.SkipAlreadyOnboarded && emailFound && enrollFound && byEmail.id == byEnroll.id {
 		if existingGrp, grpFound := cache.academicGroupsByKey[canonicalKey]; grpFound {
 			if active, actFound := cache.activeMemberships[byEmail.id]; actFound && active.AcademicGroupID == existingGrp.ID {
-				return studentOnboardingData{}, nil, true, nil, nil
+				return studentOnboardingData{}, nil, nil, true, nil, nil
 			}
 		}
 	}
 
 	if emailFound {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeEmailAlreadyExists, message: fmt.Sprintf("A person with email %q already exists", email)}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeEmailAlreadyExists, message: fmt.Sprintf("A person with email %q already exists", email)}, nil
 	}
 	if enrollFound {
-		return studentOnboardingData{}, nil, false, &rowFailure{code: ErrCodeEnrollmentAlreadyExists, message: fmt.Sprintf("Enrollment number %q already exists", enrollment)}, nil
+		return studentOnboardingData{}, nil, nil, false, &rowFailure{code: ErrCodeEnrollmentAlreadyExists, message: fmt.Sprintf("Enrollment number %q already exists", enrollment)}, nil
 	}
 
 	autoPreview, grpFail := inspectTargetGroupForAutoCreateFromCache(levels, tiersDisplay, canonicalKey, effFrom, effTo, today, cache)
 	if grpFail != nil {
-		return studentOnboardingData{}, nil, false, grpFail, nil
+		return studentOnboardingData{}, nil, nil, false, grpFail, nil
+	}
+
+	subBatchName := normalizeOptionalSubBatchName(values["sub_batch"])
+	var autoSBPreview *AutoCreateSubBatchPreview
+	if subBatchName != nil {
+		if existingGrp, found := resolvedByKey[canonicalKey]; found {
+			key := subBatchCacheKey{groupID: existingGrp.ID, nameLower: strings.ToLower(*subBatchName)}
+			if _, sbFound := cache.subBatchesByGroupAndName[key]; !sbFound {
+				gid := existingGrp.ID
+				autoSBPreview = &AutoCreateSubBatchPreview{
+					AcademicGroupID:    &gid,
+					CanonicalKey:       canonicalKey,
+					AcademicGroupLabel: existingGrp.Label,
+					SubBatchName:       *subBatchName,
+				}
+			}
+		} else if autoPreview != nil {
+			autoSBPreview = &AutoCreateSubBatchPreview{
+				AcademicGroupID:    nil,
+				CanonicalKey:       canonicalKey,
+				AcademicGroupLabel: autoPreview.Label,
+				SubBatchName:       *subBatchName,
+			}
+		}
 	}
 
 	return studentOnboardingData{
@@ -1039,10 +1288,11 @@ func validateStudentOnboardingRow(
 		enrollmentNumber: enrollment,
 		canonicalKey:     canonicalKey,
 		tiers:            tiersDisplay,
+		subBatchName:     subBatchName,
 		startedAt:        startedAt,
 		effectiveFrom:    effFrom,
 		effectiveTo:      effTo,
-	}, autoPreview, false, nil, nil
+	}, autoPreview, autoSBPreview, false, nil, nil
 }
 
 func validateProgressionRow(
@@ -1052,16 +1302,17 @@ func validateProgressionRow(
 	defaults ImportDefaults,
 	today time.Time,
 	cache validationCache,
+	resolvedByKey map[string]academic.AcademicGroup,
 	seenStudentIDs map[uuid.UUID]struct{},
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
-) (progressionData, *AutoCreateGroupPreview, *rowFailure, error) {
-	studentID, activeMembershipID, activeGroupID, activeStartedAt, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
+) (progressionData, *AutoCreateGroupPreview, *AutoCreateSubBatchPreview, *rowFailure, error) {
+	active, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
 	if err != nil {
-		return progressionData{}, nil, nil, err
+		return progressionData{}, nil, nil, nil, err
 	}
 	if fail != nil {
-		return progressionData{}, nil, fail, nil
+		return progressionData{}, nil, nil, fail, nil
 	}
 
 	var effectiveAt time.Time
@@ -1069,32 +1320,35 @@ func validateProgressionRow(
 		var tsFail *rowFailure
 		effectiveAt, tsFail = parseTimestampFlexible(rawEffAt, "effective_at")
 		if tsFail != nil {
-			return progressionData{}, nil, tsFail, nil
+			return progressionData{}, nil, nil, tsFail, nil
 		}
 	} else if defaults.EffectiveAt != nil {
 		effectiveAt = defaults.EffectiveAt.UTC()
 	} else {
-		return progressionData{}, nil, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
+		return progressionData{}, nil, nil, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
 	}
-	if !effectiveAt.After(activeStartedAt) {
-		return progressionData{}, nil, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}, nil
+	if !effectiveAt.After(active.startedAt) {
+		return progressionData{}, nil, nil, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}, nil
+	}
+	if active.activeSubBatchStart != nil && !effectiveAt.After(*active.activeSubBatchStart) {
+		return progressionData{}, nil, nil, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the active sub-batch membership started_at"}, nil
 	}
 
 	rawTiers, tierFail := mergeRowTiersWithDefaults(levels, values, defaultTiers)
 	if tierFail != nil {
-		return progressionData{}, nil, tierFail, nil
+		return progressionData{}, nil, nil, tierFail, nil
 	}
 	tiersDisplay, _, canonicalKey, tierErr := academic.BuildAcademicGroupTiers(levels, rawTiers)
 	if tierErr != nil {
 		code, msg := classifyRowError(tierErr)
-		return progressionData{}, nil, &rowFailure{code: code, message: msg}, nil
+		return progressionData{}, nil, nil, &rowFailure{code: code, message: msg}, nil
 	}
 
 	effFrom := today
 	if rawFrom := strings.TrimSpace(values["effective_from"]); rawFrom != "" {
 		parsedFrom, dateFail := parseRequiredDate(rawFrom, "effective_from")
 		if dateFail != nil {
-			return progressionData{}, nil, dateFail, nil
+			return progressionData{}, nil, nil, dateFail, nil
 		}
 		effFrom = parsedFrom
 	} else if defaults.EffectiveFrom != nil {
@@ -1105,40 +1359,58 @@ func validateProgressionRow(
 		var dateFail *rowFailure
 		effTo, dateFail = parseOptionalDate(values["effective_to"], "effective_to")
 		if dateFail != nil {
-			return progressionData{}, nil, dateFail, nil
+			return progressionData{}, nil, nil, dateFail, nil
 		}
 	} else if defaults.EffectiveTo != nil {
 		t := academic.NormalizeDate(*defaults.EffectiveTo)
 		effTo = &t
 	}
 	if effTo != nil && effTo.Before(effFrom) {
-		return progressionData{}, nil, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
+		return progressionData{}, nil, nil, &rowFailure{code: academic.ErrCodeInvalidDateRange, message: "effective_to must be on or after effective_from"}, nil
 	}
 
-	if existingGrp, found := cache.academicGroupsByKey[canonicalKey]; found {
-		targetGroupID, idErr := uuidFromPG(existingGrp.ID)
-		if idErr != nil {
-			return progressionData{}, nil, nil, fmt.Errorf("decode target group id: %w", idErr)
-		}
-		if targetGroupID == activeGroupID {
-			return progressionData{}, nil, &rowFailure{code: ErrCodeAlreadyInTargetGroup, message: "Student is already placed in the target academic group"}, nil
+	subBatchName := normalizeOptionalSubBatchName(values["sub_batch"])
+
+	if existingGrp, found := resolvedByKey[canonicalKey]; found {
+		if existingGrp.ID == active.activeGroupID {
+			return progressionData{}, nil, nil, &rowFailure{code: ErrCodeAlreadyInTargetGroup, message: "Student is already placed in the target academic group"}, nil
 		}
 		if existingGrp.LifecycleState != academic.LifecycleOpen {
-			return progressionData{}, nil, &rowFailure{code: ErrCodeGroupNotOpen, message: "Target academic group must be OPEN"}, nil
+			return progressionData{}, nil, nil, &rowFailure{code: ErrCodeGroupNotOpen, message: "Target academic group must be OPEN"}, nil
 		}
+
+		var autoSBPreview *AutoCreateSubBatchPreview
+		if subBatchName != nil {
+			key := subBatchCacheKey{groupID: existingGrp.ID, nameLower: strings.ToLower(*subBatchName)}
+			if _, sbFound := cache.subBatchesByGroupAndName[key]; !sbFound {
+				gid := existingGrp.ID
+				autoSBPreview = &AutoCreateSubBatchPreview{
+					AcademicGroupID:    &gid,
+					CanonicalKey:       canonicalKey,
+					AcademicGroupLabel: existingGrp.Label,
+					SubBatchName:       *subBatchName,
+				}
+			}
+		}
+
+		targetGID := existingGrp.ID
 		return progressionData{
-			studentID:          studentID,
-			activeMembershipID: activeMembershipID,
+			studentID:          active.studentID,
+			activeMembershipID: active.membershipID,
+			sourceGroupID:      active.activeGroupID,
+			targetGroupID:      &targetGID,
 			canonicalKey:       canonicalKey,
+			targetLabel:        existingGrp.Label,
 			tiers:              tiersDisplay,
+			subBatchName:       subBatchName,
 			effectiveAt:        effectiveAt,
 			effectiveFrom:      effFrom,
 			effectiveTo:        effTo,
-		}, nil, nil, nil
+		}, nil, autoSBPreview, nil, nil
 	}
 
 	if deriveLifecycle(effFrom, effTo, today) != academic.LifecycleOpen {
-		return progressionData{}, nil, &rowFailure{code: ErrCodeGroupNotOpen, message: "Auto-created target academic group must be OPEN"}, nil
+		return progressionData{}, nil, nil, &rowFailure{code: ErrCodeGroupNotOpen, message: "Auto-created target academic group must be OPEN"}, nil
 	}
 
 	label := academic.FormatGroupLabel(levels, tiersDisplay)
@@ -1153,15 +1425,29 @@ func validateProgressionRow(
 		EffectiveTo:   effTo,
 	}
 
+	var autoSBPreview *AutoCreateSubBatchPreview
+	if subBatchName != nil {
+		autoSBPreview = &AutoCreateSubBatchPreview{
+			AcademicGroupID:    nil,
+			CanonicalKey:       canonicalKey,
+			AcademicGroupLabel: label,
+			SubBatchName:       *subBatchName,
+		}
+	}
+
 	return progressionData{
-		studentID:          studentID,
-		activeMembershipID: activeMembershipID,
+		studentID:          active.studentID,
+		activeMembershipID: active.membershipID,
+		sourceGroupID:      active.activeGroupID,
+		targetGroupID:      nil,
 		canonicalKey:       canonicalKey,
+		targetLabel:        label,
 		tiers:              tiersDisplay,
+		subBatchName:       subBatchName,
 		effectiveAt:        effectiveAt,
 		effectiveFrom:      effFrom,
 		effectiveTo:        effTo,
-	}, preview, nil, nil
+	}, preview, autoSBPreview, nil, nil
 }
 
 func validateCorrectionRow(
@@ -1173,7 +1459,7 @@ func validateCorrectionRow(
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
 ) (correctionData, *rowFailure, error) {
-	studentID, activeMembershipID, _, _, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
+	active, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
 	if err != nil {
 		return correctionData{}, nil, err
 	}
@@ -1203,10 +1489,31 @@ func validateCorrectionRow(
 		return correctionData{}, nil, fmt.Errorf("decode target group id: %w", idErr)
 	}
 
+	var subBatchID *uuid.UUID
+	clearSubBatch := false
+	rawSB := strings.TrimSpace(values["sub_batch"])
+	if strings.EqualFold(rawSB, academic.NoneTierSentinel) {
+		clearSubBatch = true
+	} else if rawSB != "" {
+		sbID, sbFound := cache.subBatchesByGroupAndName[subBatchCacheKey{
+			groupID:   targetGroupID,
+			nameLower: strings.ToLower(rawSB),
+		}]
+		if !sbFound {
+			return correctionData{}, &rowFailure{
+				code:    ErrCodeNotFound,
+				message: fmt.Sprintf("Sub-batch %q does not exist in target academic group (correction does not auto-create sub-batches)", rawSB),
+			}, nil
+		}
+		subBatchID = &sbID
+	}
+
 	return correctionData{
-		studentID:          studentID,
-		activeMembershipID: activeMembershipID,
+		studentID:          active.studentID,
+		activeMembershipID: active.membershipID,
 		targetGroupID:      targetGroupID,
+		subBatchID:         subBatchID,
+		clearSubBatch:      clearSubBatch,
 	}, nil, nil
 }
 
@@ -1218,7 +1525,7 @@ func validateStudentConcludeRow(
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
 ) (studentConcludeData, *rowFailure, error) {
-	studentID, activeMembershipID, _, activeStartedAt, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
+	active, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
 	if err != nil {
 		return studentConcludeData{}, nil, err
 	}
@@ -1239,15 +1546,120 @@ func validateStudentConcludeRow(
 		return studentConcludeData{}, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
 	}
 
-	if !effectiveAt.After(activeStartedAt) {
+	if !effectiveAt.After(active.startedAt) {
 		return studentConcludeData{}, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}, nil
+	}
+	if active.activeSubBatchStart != nil && !effectiveAt.After(*active.activeSubBatchStart) {
+		return studentConcludeData{}, &rowFailure{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the active sub-batch membership started_at"}, nil
 	}
 
 	return studentConcludeData{
-		studentID:          studentID,
-		activeMembershipID: activeMembershipID,
+		studentID:          active.studentID,
+		activeMembershipID: active.membershipID,
 		effectiveAt:        effectiveAt,
 	}, nil, nil
+}
+
+func validateSubBatchAssignmentRow(
+	values map[string]string,
+	defaults ImportDefaults,
+	cache validationCache,
+	groupLabelByID map[uuid.UUID]string,
+	seenStudentIDs map[uuid.UUID]struct{},
+	seenEmails map[string]struct{},
+	seenEnrollments map[string]struct{},
+) (subBatchAssignmentData, *AutoCreateSubBatchPreview, bool, *rowFailure, error) {
+	active, fail, err := resolveStudentWithActivePlacementFromCache(values, cache, seenStudentIDs, seenEmails, seenEnrollments)
+	if err != nil {
+		return subBatchAssignmentData{}, nil, false, nil, err
+	}
+	if fail != nil {
+		return subBatchAssignmentData{}, nil, false, fail, nil
+	}
+
+	rawSB := strings.TrimSpace(values["sub_batch"])
+	if rawSB == "" {
+		return subBatchAssignmentData{}, nil, false, &rowFailure{
+			code:    ErrCodeInvalidInput,
+			message: "sub_batch is required (use __none__ to clear an active sub-batch)",
+		}, nil
+	}
+
+	var effectiveAt time.Time
+	if rawEffAt := strings.TrimSpace(values["effective_at"]); rawEffAt != "" {
+		var tsFail *rowFailure
+		effectiveAt, tsFail = parseTimestampFlexible(rawEffAt, "effective_at")
+		if tsFail != nil {
+			return subBatchAssignmentData{}, nil, false, tsFail, nil
+		}
+	} else if defaults.EffectiveAt != nil {
+		effectiveAt = defaults.EffectiveAt.UTC()
+	} else {
+		return subBatchAssignmentData{}, nil, false, &rowFailure{code: ErrCodeInvalidTimestamp, message: "effective_at is required"}, nil
+	}
+
+	if effectiveAt.Before(active.startedAt) {
+		return subBatchAssignmentData{}, nil, false, &rowFailure{
+			code:    ErrCodeInvalidPlacementInterval,
+			message: "effective_at cannot be before the parent placement started_at",
+		}, nil
+	}
+
+	if strings.EqualFold(rawSB, academic.NoneTierSentinel) {
+		if active.activeSubBatchID == nil {
+			return subBatchAssignmentData{}, nil, true, nil, nil
+		}
+		if active.activeSubBatchStart != nil && !effectiveAt.After(*active.activeSubBatchStart) {
+			return subBatchAssignmentData{}, nil, false, &rowFailure{
+				code:    ErrCodeInvalidPlacementInterval,
+				message: "effective_at must be strictly after the active sub-batch membership started_at",
+			}, nil
+		}
+		return subBatchAssignmentData{
+			studentID:          active.studentID,
+			activeMembershipID: active.membershipID,
+			activeGroupID:      active.activeGroupID,
+			clearSubBatch:      true,
+			effectiveAt:        effectiveAt,
+		}, nil, false, nil, nil
+	}
+
+	if active.activeSubBatchName != nil && strings.EqualFold(*active.activeSubBatchName, rawSB) {
+		return subBatchAssignmentData{}, nil, true, nil, nil
+	}
+	if active.activeSubBatchStart != nil && !effectiveAt.After(*active.activeSubBatchStart) {
+		return subBatchAssignmentData{}, nil, false, &rowFailure{
+			code:    ErrCodeInvalidPlacementInterval,
+			message: "effective_at must be strictly after the active sub-batch membership started_at",
+		}, nil
+	}
+
+	var autoSBPreview *AutoCreateSubBatchPreview
+	key := subBatchCacheKey{groupID: active.activeGroupID, nameLower: strings.ToLower(rawSB)}
+	if _, found := cache.subBatchesByGroupAndName[key]; !found {
+		grp := cache.academicGroupsByID[active.activeGroupID]
+		gid := active.activeGroupID
+		lbl := groupLabelByID[active.activeGroupID]
+		if lbl == "" {
+			lbl = grp.CanonicalKey
+		}
+		autoSBPreview = &AutoCreateSubBatchPreview{
+			AcademicGroupID:    &gid,
+			CanonicalKey:       grp.CanonicalKey,
+			AcademicGroupLabel: lbl,
+			SubBatchName:       rawSB,
+		}
+	}
+
+	sbNameCopy := rawSB
+	return subBatchAssignmentData{
+		studentID:          active.studentID,
+		activeMembershipID: active.membershipID,
+		activeGroupID:      active.activeGroupID,
+		subBatchName:       &sbNameCopy,
+		clearSubBatch:      false,
+		effectiveAt:        effectiveAt,
+	}, autoSBPreview, false, nil, nil
 }
 
 func validateSubjectContextRow(
@@ -1483,17 +1895,27 @@ func validateEmployeeOnboardingRow(
 	}, nil, nil
 }
 
+type resolvedActivePlacement struct {
+	studentID           uuid.UUID
+	membershipID        uuid.UUID
+	activeGroupID       uuid.UUID
+	startedAt           time.Time
+	activeSubBatchID    *uuid.UUID
+	activeSubBatchName  *string
+	activeSubBatchStart *time.Time
+}
+
 func resolveStudentWithActivePlacementFromCache(
 	values map[string]string,
 	cache validationCache,
 	seenStudentIDs map[uuid.UUID]struct{},
 	seenEmails map[string]struct{},
 	seenEnrollments map[string]struct{},
-) (uuid.UUID, uuid.UUID, uuid.UUID, time.Time, *rowFailure, error) {
+) (resolvedActivePlacement, *rowFailure, error) {
 	rawEnrollment := strings.TrimSpace(values["enrollment_number"])
 	rawEmail := strings.TrimSpace(values["email"])
 	if rawEnrollment == "" && rawEmail == "" {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeInvalidInput, message: "enrollment_number or email is required"}, nil
+		return resolvedActivePlacement{}, &rowFailure{code: ErrCodeInvalidInput, message: "enrollment_number or email is required"}, nil
 	}
 
 	var normEmail string
@@ -1501,17 +1923,17 @@ func resolveStudentWithActivePlacementFromCache(
 		var fail *rowFailure
 		normEmail, fail = normalizeEmail(rawEmail)
 		if fail != nil {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, fail, nil
+			return resolvedActivePlacement{}, fail, nil
 		}
 		if _, dup := seenEmails[normEmail]; dup {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate student email %q in CSV", normEmail)}, nil
+			return resolvedActivePlacement{}, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate student email %q in CSV", normEmail)}, nil
 		}
 		seenEmails[normEmail] = struct{}{}
 	}
 	if rawEnrollment != "" {
 		enrKey := strings.ToLower(rawEnrollment)
 		if _, dup := seenEnrollments[enrKey]; dup {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate student enrollment_number %q in CSV", rawEnrollment)}, nil
+			return resolvedActivePlacement{}, &rowFailure{code: ErrCodeDuplicateInFile, message: fmt.Sprintf("Duplicate student enrollment_number %q in CSV", rawEnrollment)}, nil
 		}
 		seenEnrollments[enrKey] = struct{}{}
 	}
@@ -1521,7 +1943,7 @@ func resolveStudentWithActivePlacementFromCache(
 	if rawEnrollment != "" {
 		entry, ok := cache.personsByEnrollment[strings.ToLower(rawEnrollment)]
 		if !ok {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodePersonNotFound, message: fmt.Sprintf("Student with enrollment_number %q not found", rawEnrollment)}, nil
+			return resolvedActivePlacement{}, &rowFailure{code: ErrCodePersonNotFound, message: fmt.Sprintf("Student with enrollment_number %q not found", rawEnrollment)}, nil
 		}
 		byEnroll = entry
 		hasEnroll = true
@@ -1532,7 +1954,7 @@ func resolveStudentWithActivePlacementFromCache(
 	if normEmail != "" {
 		entry, ok := cache.personsByEmail[normEmail]
 		if !ok {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodePersonNotFound, message: fmt.Sprintf("Student with email %q not found", normEmail)}, nil
+			return resolvedActivePlacement{}, &rowFailure{code: ErrCodePersonNotFound, message: fmt.Sprintf("Student with email %q not found", normEmail)}, nil
 		}
 		byEmail = entry
 		hasEmail = true
@@ -1542,7 +1964,7 @@ func resolveStudentWithActivePlacementFromCache(
 	switch {
 	case hasEnroll && hasEmail:
 		if byEnroll.id != byEmail.id {
-			return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeStudentMismatch, message: "enrollment_number and email refer to different persons"}, nil
+			return resolvedActivePlacement{}, &rowFailure{code: ErrCodeStudentMismatch, message: "enrollment_number and email refer to different persons"}, nil
 		}
 		resolved = byEnroll
 	case hasEnroll:
@@ -1552,31 +1974,53 @@ func resolveStudentWithActivePlacementFromCache(
 	}
 
 	if _, dup := seenStudentIDs[resolved.id]; dup {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeDuplicateInFile, message: "Duplicate student in CSV"}, nil
+		return resolvedActivePlacement{}, &rowFailure{code: ErrCodeDuplicateInFile, message: "Duplicate student in CSV"}, nil
 	}
 	seenStudentIDs[resolved.id] = struct{}{}
 
 	if resolved.accountStatus != "ACTIVE" {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodePersonDeactivated, message: "Student account is deactivated"}, nil
+		return resolvedActivePlacement{}, &rowFailure{code: ErrCodePersonDeactivated, message: "Student account is deactivated"}, nil
 	}
 	if !hasRole(resolved.roles, auth.RoleStudent) {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeInvalidRole, message: "Person does not hold STUDENT role"}, nil
+		return resolvedActivePlacement{}, &rowFailure{code: ErrCodeInvalidRole, message: "Person does not hold STUDENT role"}, nil
 	}
 
 	active, hasActive := cache.activeMemberships[resolved.id]
 	if !hasActive {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, &rowFailure{code: ErrCodeNoActivePlacement, message: "Student does not have an active academic group placement"}, nil
+		return resolvedActivePlacement{}, &rowFailure{code: ErrCodeNoActivePlacement, message: "Student does not have an active academic group placement"}, nil
 	}
 	membershipID, err := uuidFromPG(active.ID)
 	if err != nil {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, nil, fmt.Errorf("decode membership id: %w", err)
+		return resolvedActivePlacement{}, nil, fmt.Errorf("decode membership id: %w", err)
 	}
 	activeGroupID, err := uuidFromPG(active.AcademicGroupID)
 	if err != nil {
-		return uuid.Nil, uuid.Nil, uuid.Nil, time.Time{}, nil, fmt.Errorf("decode active academic_group_id: %w", err)
+		return resolvedActivePlacement{}, nil, fmt.Errorf("decode active academic_group_id: %w", err)
 	}
 
-	return resolved.id, membershipID, activeGroupID, active.StartedAt.Time.UTC(), nil, nil
+	var activeSBID *uuid.UUID
+	var activeSBStart *time.Time
+	if active.SubBatchID.Valid {
+		sbID, sbErr := uuidFromPG(active.SubBatchID)
+		if sbErr != nil {
+			return resolvedActivePlacement{}, nil, fmt.Errorf("decode active sub_batch_id: %w", sbErr)
+		}
+		activeSBID = &sbID
+	}
+	if active.SubBatchStartedAt.Valid {
+		t := active.SubBatchStartedAt.Time.UTC()
+		activeSBStart = &t
+	}
+
+	return resolvedActivePlacement{
+		studentID:           resolved.id,
+		membershipID:        membershipID,
+		activeGroupID:       activeGroupID,
+		startedAt:           active.StartedAt.Time.UTC(),
+		activeSubBatchID:    activeSBID,
+		activeSubBatchName:  active.SubBatchName,
+		activeSubBatchStart: activeSBStart,
+	}, nil, nil
 }
 
 func inspectTargetGroupForAutoCreateFromCache(
@@ -1766,6 +2210,153 @@ func (s *Service) executeStage4A(
 	return createdGroups, nil
 }
 
+func (s *Service) executeStage4SubBatches(
+	ctx context.Context,
+	autoCreate []AutoCreateSubBatchPreview,
+	resolvedGroupsByKey map[string]academic.AcademicGroup,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
+) error {
+	type pendingSB struct {
+		groupID uuid.UUID
+		name    string
+		key     subBatchCacheKey
+	}
+
+	seenGroupIDs := make(map[uuid.UUID]struct{})
+	groupUUIDs := make([]uuid.UUID, 0, len(autoCreate))
+	seenSBKeys := make(map[subBatchCacheKey]struct{})
+	pending := make([]pendingSB, 0, len(autoCreate))
+
+	for _, ac := range autoCreate {
+		var groupID uuid.UUID
+		if ac.AcademicGroupID != nil {
+			groupID = *ac.AcademicGroupID
+		} else if grp, ok := resolvedGroupsByKey[ac.CanonicalKey]; ok {
+			groupID = grp.ID
+		} else {
+			continue
+		}
+		key := subBatchCacheKey{
+			groupID:   groupID,
+			nameLower: strings.ToLower(ac.SubBatchName),
+		}
+		if _, exists := resolvedSubBatches[key]; exists {
+			continue
+		}
+		if _, dup := seenSBKeys[key]; dup {
+			continue
+		}
+		seenSBKeys[key] = struct{}{}
+		pending = append(pending, pendingSB{
+			groupID: groupID,
+			name:    ac.SubBatchName,
+			key:     key,
+		})
+		if _, gSeen := seenGroupIDs[groupID]; !gSeen {
+			seenGroupIDs[groupID] = struct{}{}
+			groupUUIDs = append(groupUUIDs, groupID)
+		}
+	}
+
+	if len(pending) == 0 {
+		return nil
+	}
+	sort.Slice(groupUUIDs, func(i, j int) bool {
+		return groupUUIDs[i].String() < groupUUIDs[j].String()
+	})
+
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		groupPGIDs := pgUUIDSlice(groupUUIDs)
+		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
+			InstitutionTz: s.loc.String(),
+			Ids:           groupPGIDs,
+		})
+		if lockErr != nil {
+			return fmt.Errorf("lock academic groups for sub-batch creation: %w", lockErr)
+		}
+		if len(locked) != len(groupUUIDs) {
+			return notFoundError(ErrCodeAcademicGroupNotFound, "One or more target academic groups for sub-batches were not found")
+		}
+
+		existingRows, listErr := qtx.ListAcademicSubBatchesByGroupIDs(ctx, groupPGIDs)
+		if listErr != nil {
+			return fmt.Errorf("lookup existing sub-batches in Stage 4: %w", listErr)
+		}
+		for _, sb := range existingRows {
+			gid, gErr := uuidFromPG(sb.AcademicGroupID)
+			if gErr != nil {
+				return fmt.Errorf("decode sub-batch group id: %w", gErr)
+			}
+			sbid, idErr := uuidFromPG(sb.ID)
+			if idErr != nil {
+				return fmt.Errorf("decode sub-batch id: %w", idErr)
+			}
+			resolvedSubBatches[subBatchCacheKey{
+				groupID:   gid,
+				nameLower: strings.ToLower(sb.Name),
+			}] = sbid
+		}
+
+		for _, item := range pending {
+			if _, ok := resolvedSubBatches[item.key]; ok {
+				continue
+			}
+			var createdID uuid.UUID
+			created := false
+			for attempt := 0; attempt < 5; attempt++ {
+				anchorID, genErr := academic.GenerateAnchorID()
+				if genErr != nil {
+					return genErr
+				}
+				row, insErr := qtx.CreateAcademicSubBatch(ctx, db.CreateAcademicSubBatchParams{
+					AcademicGroupID: pgUUID(item.groupID),
+					AnchorID:        anchorID,
+					Name:            item.name,
+				})
+				if insErr != nil {
+					var pgErr *pgconn.PgError
+					if errors.As(insErr, &pgErr) && pgErr.Code == "23505" {
+						if pgErr.ConstraintName == "academic_sub_batches_anchor_id_key" {
+							continue
+						}
+						if pgErr.ConstraintName == "uq_academic_sub_batches_group_name_lower" {
+							existingRow, raceErr := qtx.GetAcademicSubBatchByGroupAndNameLower(ctx, db.GetAcademicSubBatchByGroupAndNameLowerParams{
+								AcademicGroupID: pgUUID(item.groupID),
+								Lower:           item.name,
+							})
+							if raceErr != nil {
+								return fmt.Errorf("lookup sub-batch after race: %w", raceErr)
+							}
+							id, idErr := uuidFromPG(existingRow.ID)
+							if idErr != nil {
+								return fmt.Errorf("decode raced sub-batch id: %w", idErr)
+							}
+							createdID = id
+							created = true
+							break
+						}
+					}
+					return fmt.Errorf("auto-create academic sub-batch: %w", insErr)
+				}
+				id, idErr := uuidFromPG(row.ID)
+				if idErr != nil {
+					return fmt.Errorf("decode created sub-batch id: %w", idErr)
+				}
+				createdID = id
+				created = true
+				break
+			}
+			if !created {
+				return fmt.Errorf("failed to generate unique academic sub-batch anchor_id")
+			}
+			resolvedSubBatches[item.key] = createdID
+		}
+		return nil
+	})
+}
+
 func (s *Service) executeChunked(
 	ctx context.Context,
 	actorRole auth.Role,
@@ -1775,6 +2366,7 @@ func (s *Service) executeChunked(
 	rows []validatedRow,
 	validIndices []int,
 	resolvedGroupsByKey map[string]academic.AcademicGroup,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
 	results []ExecuteRow,
 ) error {
 	markSucceeded := func(indices []int) {
@@ -1832,13 +2424,15 @@ func (s *Service) executeChunked(
 		case OpAcademicGroupCreate:
 			chunkErr = s.executeAcademicGroupCreateChunk(ctx, levels, rows, chunkIdx)
 		case OpStudentOnboarding:
-			chunkErr = s.executeStudentOnboardingChunk(ctx, rows, chunkIdx, resolvedGroupsByKey)
+			chunkErr = s.executeStudentOnboardingChunk(ctx, rows, chunkIdx, resolvedGroupsByKey, resolvedSubBatches)
 		case OpProgression:
-			chunkErr = s.executeProgressionChunk(ctx, rows, chunkIdx, resolvedGroupsByKey)
+			chunkErr = s.executeProgressionChunk(ctx, rows, chunkIdx, resolvedGroupsByKey, resolvedSubBatches)
 		case OpStudentConclude:
 			chunkErr = s.executeStudentConcludeChunk(ctx, rows, chunkIdx)
 		case OpCorrection:
 			chunkErr = s.executeCorrectionChunk(ctx, rows, chunkIdx)
+		case OpSubBatchAssignment:
+			chunkErr = s.executeSubBatchAssignmentChunk(ctx, rows, chunkIdx, resolvedSubBatches)
 		case OpSubjectContextAssignment:
 			chunkErr = s.executeSubjectContextChunk(ctx, targetGroupIDs, rows, chunkIdx)
 		case OpSpecialGroupMembership:
@@ -1859,7 +2453,7 @@ func (s *Service) executeChunked(
 
 		// Replay failed 50-row chunk as independent per-row short TXs (0 SAVEPOINTs).
 		for _, idx := range chunkIdx {
-			rowErr := s.executeValidRowFallback(ctx, actorRole, op, targetGroupIDs, rows[idx], resolvedGroupsByKey)
+			rowErr := s.executeValidRowFallback(ctx, actorRole, op, targetGroupIDs, rows[idx], resolvedGroupsByKey, resolvedSubBatches)
 			if rowErr != nil {
 				markFailed(idx, rowErr)
 				continue
@@ -1934,11 +2528,29 @@ func (s *Service) executeAcademicGroupCreateChunk(
 	})
 }
 
+func resolveSubBatchPGUUID(groupID uuid.UUID, subBatchName *string, resolvedSubBatches map[subBatchCacheKey]uuid.UUID) (pgtype.UUID, error) {
+	if subBatchName == nil {
+		return pgtype.UUID{Valid: false}, nil
+	}
+	sbID, ok := resolvedSubBatches[subBatchCacheKey{
+		groupID:   groupID,
+		nameLower: strings.ToLower(*subBatchName),
+	}]
+	if !ok {
+		return pgtype.UUID{}, &rowFailureError{
+			code:    ErrCodeNotFound,
+			message: fmt.Sprintf("Sub-batch %q was not resolved for target academic group", *subBatchName),
+		}
+	}
+	return pgUUID(sbID), nil
+}
+
 func (s *Service) executeStudentOnboardingChunk(
 	ctx context.Context,
 	rows []validatedRow,
 	chunkIdx []int,
 	resolvedGroupsByKey map[string]academic.AcademicGroup,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
 ) error {
 	names := make([]string, len(chunkIdx))
 	emails := make([]string, len(chunkIdx))
@@ -1946,6 +2558,7 @@ func (s *Service) executeStudentOnboardingChunk(
 	enrollments := make([]string, len(chunkIdx))
 	groupIDs := make([]pgtype.UUID, len(chunkIdx))
 	startedAts := make([]pgtype.Timestamptz, len(chunkIdx))
+	subBatchIDs := make([]pgtype.UUID, len(chunkIdx))
 
 	for i, idx := range chunkIdx {
 		data := rows[idx].parsed.(studentOnboardingData)
@@ -1958,6 +2571,11 @@ func (s *Service) executeStudentOnboardingChunk(
 		enrollments[i] = data.enrollmentNumber
 		groupIDs[i] = pgUUID(grp.ID)
 		startedAts[i] = pgTimestamptz(data.startedAt)
+		sbPG, sbErr := resolveSubBatchPGUUID(grp.ID, data.subBatchName, resolvedSubBatches)
+		if sbErr != nil {
+			return sbErr
+		}
+		subBatchIDs[i] = sbPG
 	}
 
 	return s.queries.CreateStudentOnboardingBatch(ctx, db.CreateStudentOnboardingBatchParams{
@@ -1967,6 +2585,7 @@ func (s *Service) executeStudentOnboardingChunk(
 		EnrollmentNumbers: enrollments,
 		AcademicGroupIds:  groupIDs,
 		StartedAts:        startedAts,
+		SubBatchIds:       subBatchIDs,
 	})
 }
 
@@ -1975,11 +2594,13 @@ func (s *Service) executeProgressionChunk(
 	rows []validatedRow,
 	chunkIdx []int,
 	resolvedGroupsByKey map[string]academic.AcademicGroup,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
 ) error {
 	memIDs := make([]pgtype.UUID, len(chunkIdx))
 	studentIDs := make([]pgtype.UUID, len(chunkIdx))
 	targetIDs := make([]pgtype.UUID, len(chunkIdx))
 	effectiveAts := make([]pgtype.Timestamptz, len(chunkIdx))
+	subBatchIDs := make([]pgtype.UUID, len(chunkIdx))
 
 	for i, idx := range chunkIdx {
 		data := rows[idx].parsed.(progressionData)
@@ -1988,10 +2609,21 @@ func (s *Service) executeProgressionChunk(
 		studentIDs[i] = pgUUID(data.studentID)
 		targetIDs[i] = pgUUID(grp.ID)
 		effectiveAts[i] = pgTimestamptz(data.effectiveAt)
+		sbPG, sbErr := resolveSubBatchPGUUID(grp.ID, data.subBatchName, resolvedSubBatches)
+		if sbErr != nil {
+			return sbErr
+		}
+		subBatchIDs[i] = sbPG
 	}
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
+		if closeSBErr := qtx.CloseSubBatchMembershipsPerRowBatch(ctx, db.CloseSubBatchMembershipsPerRowBatchParams{
+			ParentMembershipIds: memIDs,
+			EffectiveAts:        effectiveAts,
+		}); closeSBErr != nil {
+			return closeSBErr
+		}
 		closedIDs, err := qtx.CloseStudentMembershipsPerRowBatch(ctx, db.CloseStudentMembershipsPerRowBatchParams{
 			MembershipIds:  memIDs,
 			StudentIds:     studentIDs,
@@ -2008,6 +2640,7 @@ func (s *Service) executeProgressionChunk(
 			AcademicGroupIds: targetIDs,
 			StudentIds:       studentIDs,
 			StartedAts:       effectiveAts,
+			SubBatchIds:      subBatchIDs,
 		})
 	})
 }
@@ -2030,6 +2663,12 @@ func (s *Service) executeStudentConcludeChunk(
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
+		if closeSBErr := qtx.CloseSubBatchMembershipsPerRowBatch(ctx, db.CloseSubBatchMembershipsPerRowBatchParams{
+			ParentMembershipIds: memIDs,
+			EffectiveAts:        effectiveAts,
+		}); closeSBErr != nil {
+			return closeSBErr
+		}
 		closedIDs, err := qtx.CloseStudentMembershipsConcludeBatch(ctx, db.CloseStudentMembershipsConcludeBatchParams{
 			MembershipIds: memIDs,
 			StudentIds:    studentIDs,
@@ -2053,17 +2692,19 @@ func (s *Service) executeCorrectionChunk(
 	memIDs := make([]pgtype.UUID, len(chunkIdx))
 	studentIDs := make([]pgtype.UUID, len(chunkIdx))
 	targetIDs := make([]pgtype.UUID, len(chunkIdx))
+	dataByMemID := make(map[uuid.UUID]correctionData, len(chunkIdx))
 
 	for i, idx := range chunkIdx {
 		data := rows[idx].parsed.(correctionData)
 		memIDs[i] = pgUUID(data.activeMembershipID)
 		studentIDs[i] = pgUUID(data.studentID)
 		targetIDs[i] = pgUUID(data.targetGroupID)
+		dataByMemID[data.activeMembershipID] = data
 	}
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		updatedIDs, err := qtx.CorrectStudentMembershipsBatch(ctx, db.CorrectStudentMembershipsBatchParams{
+		lockedRows, err := qtx.LockCorrectionMembershipsBatch(ctx, db.LockCorrectionMembershipsBatchParams{
 			MembershipIds:  memIDs,
 			StudentIds:     studentIDs,
 			TargetGroupIds: targetIDs,
@@ -2072,9 +2713,292 @@ func (s *Service) executeCorrectionChunk(
 		if err != nil {
 			return err
 		}
-		if len(updatedIDs) != len(chunkIdx) {
+		if len(lockedRows) != len(chunkIdx) {
 			return errBatchChunkConflict
 		}
+
+		var (
+			crossParentPGIDs   []pgtype.UUID
+			crossStudentPGIDs  []pgtype.UUID
+			crossTargetPGIDs   []pgtype.UUID
+			crossSetGroupIDs   []pgtype.UUID
+			crossSetSBIDs      []pgtype.UUID
+			crossSetParentIDs  []pgtype.UUID
+			crossSetStudentIDs []pgtype.UUID
+			crossSetStartedAts []pgtype.Timestamptz
+
+			sameClearParentIDs []pgtype.UUID
+			sameSetParentIDs   []pgtype.UUID
+			sameSetSBIDs       []pgtype.UUID
+			sameSetByParent    = make(map[uuid.UUID]db.LockCorrectionMembershipsBatchRow)
+		)
+
+		for _, lr := range lockedRows {
+			mid, mErr := uuidFromPG(lr.ID)
+			if mErr != nil {
+				return fmt.Errorf("decode locked membership id: %w", mErr)
+			}
+			curGroupID, gErr := uuidFromPG(lr.AcademicGroupID)
+			if gErr != nil {
+				return fmt.Errorf("decode locked academic_group_id: %w", gErr)
+			}
+			data := dataByMemID[mid]
+			if curGroupID != data.targetGroupID {
+				crossParentPGIDs = append(crossParentPGIDs, lr.ID)
+				crossStudentPGIDs = append(crossStudentPGIDs, lr.StudentID)
+				crossTargetPGIDs = append(crossTargetPGIDs, pgUUID(data.targetGroupID))
+				if data.subBatchID != nil {
+					crossSetGroupIDs = append(crossSetGroupIDs, pgUUID(data.targetGroupID))
+					crossSetSBIDs = append(crossSetSBIDs, pgUUID(*data.subBatchID))
+					crossSetParentIDs = append(crossSetParentIDs, lr.ID)
+					crossSetStudentIDs = append(crossSetStudentIDs, lr.StudentID)
+					crossSetStartedAts = append(crossSetStartedAts, lr.StartedAt)
+				}
+			} else {
+				switch {
+				case data.clearSubBatch:
+					sameClearParentIDs = append(sameClearParentIDs, lr.ID)
+				case data.subBatchID != nil:
+					sameSetParentIDs = append(sameSetParentIDs, lr.ID)
+					sameSetSBIDs = append(sameSetSBIDs, pgUUID(*data.subBatchID))
+					sameSetByParent[mid] = lr
+				}
+			}
+		}
+
+		if len(crossParentPGIDs) > 0 {
+			if delErr := qtx.DeleteAllSubBatchMembershipsByParentIDsBatch(ctx, crossParentPGIDs); delErr != nil {
+				return delErr
+			}
+			updatedIDs, updErr := qtx.CorrectStudentMembershipsBatch(ctx, db.CorrectStudentMembershipsBatchParams{
+				MembershipIds:  crossParentPGIDs,
+				StudentIds:     crossStudentPGIDs,
+				TargetGroupIds: crossTargetPGIDs,
+				InstitutionTz:  s.loc.String(),
+			})
+			if updErr != nil {
+				return updErr
+			}
+			if len(updatedIDs) != len(crossParentPGIDs) {
+				return errBatchChunkConflict
+			}
+			if len(crossSetParentIDs) > 0 {
+				if insErr := qtx.CreateSubBatchMembershipsBatch(ctx, db.CreateSubBatchMembershipsBatchParams{
+					AcademicGroupIds:    crossSetGroupIDs,
+					SubBatchIds:         crossSetSBIDs,
+					ParentMembershipIds: crossSetParentIDs,
+					StudentIds:          crossSetStudentIDs,
+					StartedAts:          crossSetStartedAts,
+				}); insErr != nil {
+					return insErr
+				}
+			}
+		}
+
+		if len(sameClearParentIDs) > 0 {
+			if delErr := qtx.DeleteActiveSubBatchMembershipsByParentIDsBatch(ctx, sameClearParentIDs); delErr != nil {
+				return delErr
+			}
+		}
+
+		if len(sameSetParentIDs) > 0 {
+			updatedParents, updErr := qtx.UpdateActiveSubBatchMembershipsBatch(ctx, db.UpdateActiveSubBatchMembershipsBatchParams{
+				ParentMembershipIds: sameSetParentIDs,
+				SubBatchIds:         sameSetSBIDs,
+			})
+			if updErr != nil {
+				return updErr
+			}
+			updatedSet := make(map[uuid.UUID]struct{}, len(updatedParents))
+			for _, pidPG := range updatedParents {
+				pid, idErr := uuidFromPG(pidPG)
+				if idErr != nil {
+					return fmt.Errorf("decode updated parent membership id: %w", idErr)
+				}
+				updatedSet[pid] = struct{}{}
+			}
+			var (
+				insGroupIDs   []pgtype.UUID
+				insSBIDs      []pgtype.UUID
+				insParentIDs  []pgtype.UUID
+				insStudentIDs []pgtype.UUID
+				insFallbacks  []pgtype.Timestamptz
+			)
+			for mid, lr := range sameSetByParent {
+				if _, ok := updatedSet[mid]; ok {
+					continue
+				}
+				data := dataByMemID[mid]
+				insGroupIDs = append(insGroupIDs, pgUUID(data.targetGroupID))
+				insSBIDs = append(insSBIDs, pgUUID(*data.subBatchID))
+				insParentIDs = append(insParentIDs, lr.ID)
+				insStudentIDs = append(insStudentIDs, lr.StudentID)
+				insFallbacks = append(insFallbacks, lr.StartedAt)
+			}
+			if len(insParentIDs) > 0 {
+				if insErr := qtx.CreateCorrectedSubBatchMembershipsBatch(ctx, db.CreateCorrectedSubBatchMembershipsBatchParams{
+					AcademicGroupIds:    insGroupIDs,
+					SubBatchIds:         insSBIDs,
+					ParentMembershipIds: insParentIDs,
+					StudentIds:          insStudentIDs,
+					FallbackStartedAts:  insFallbacks,
+				}); insErr != nil {
+					return insErr
+				}
+			}
+		}
+
+		return nil
+	})
+}
+
+func (s *Service) executeSubBatchAssignmentChunk(
+	ctx context.Context,
+	rows []validatedRow,
+	chunkIdx []int,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
+) error {
+	memIDs := make([]pgtype.UUID, len(chunkIdx))
+	studentIDs := make([]pgtype.UUID, len(chunkIdx))
+	dataByMemID := make(map[uuid.UUID]subBatchAssignmentData, len(chunkIdx))
+
+	for i, idx := range chunkIdx {
+		data := rows[idx].parsed.(subBatchAssignmentData)
+		memIDs[i] = pgUUID(data.activeMembershipID)
+		studentIDs[i] = pgUUID(data.studentID)
+		dataByMemID[data.activeMembershipID] = data
+	}
+
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		lockedParents, lockErr := qtx.LockActivePlacementsForSubBatchBatch(ctx, db.LockActivePlacementsForSubBatchBatchParams{
+			MembershipIds: memIDs,
+			StudentIds:    studentIDs,
+		})
+		if lockErr != nil {
+			return lockErr
+		}
+		if len(lockedParents) != len(chunkIdx) {
+			return errBatchChunkConflict
+		}
+
+		activeSBRows, sbLockErr := qtx.LockActiveSubBatchMembershipsByParentIDs(ctx, memIDs)
+		if sbLockErr != nil {
+			return sbLockErr
+		}
+		type activeSBInfo struct {
+			id         pgtype.UUID
+			subBatchID uuid.UUID
+			startedAt  time.Time
+		}
+		activeSBByParent := make(map[uuid.UUID]activeSBInfo, len(activeSBRows))
+		for _, ar := range activeSBRows {
+			pid, pErr := uuidFromPG(ar.ParentMembershipID)
+			if pErr != nil {
+				return fmt.Errorf("decode active sub-batch parent_membership_id: %w", pErr)
+			}
+			sbid, bErr := uuidFromPG(ar.SubBatchID)
+			if bErr != nil {
+				return fmt.Errorf("decode active sub-batch sub_batch_id: %w", bErr)
+			}
+			activeSBByParent[pid] = activeSBInfo{
+				id:         ar.ID,
+				subBatchID: sbid,
+				startedAt:  ar.StartedAt.Time.UTC(),
+			}
+		}
+
+		var (
+			closeIDs      []pgtype.UUID
+			closeEndedAts []pgtype.Timestamptz
+
+			insGroupIDs   []pgtype.UUID
+			insSBIDs      []pgtype.UUID
+			insParentIDs  []pgtype.UUID
+			insStudentIDs []pgtype.UUID
+			insStartedAts []pgtype.Timestamptz
+		)
+
+		for _, lp := range lockedParents {
+			mid, mErr := uuidFromPG(lp.ID)
+			if mErr != nil {
+				return fmt.Errorf("decode parent membership id: %w", mErr)
+			}
+			curGroupID, gErr := uuidFromPG(lp.AcademicGroupID)
+			if gErr != nil {
+				return fmt.Errorf("decode parent academic_group_id: %w", gErr)
+			}
+			data := dataByMemID[mid]
+			if curGroupID != data.activeGroupID {
+				return errBatchChunkConflict
+			}
+			if data.effectiveAt.Before(lp.StartedAt.Time.UTC()) {
+				return errBatchChunkConflict
+			}
+
+			var targetSBID *uuid.UUID
+			if !data.clearSubBatch && data.subBatchName != nil {
+				resolvedID, ok := resolvedSubBatches[subBatchCacheKey{
+					groupID:   curGroupID,
+					nameLower: strings.ToLower(*data.subBatchName),
+				}]
+				if !ok {
+					return errBatchChunkConflict
+				}
+				targetSBID = &resolvedID
+			}
+
+			activeSB, hasActiveSB := activeSBByParent[mid]
+			if !hasActiveSB && targetSBID == nil {
+				continue
+			}
+			if hasActiveSB && targetSBID != nil && activeSB.subBatchID == *targetSBID {
+				continue
+			}
+
+			if hasActiveSB {
+				if !data.effectiveAt.After(activeSB.startedAt) {
+					return errBatchChunkConflict
+				}
+				closeIDs = append(closeIDs, activeSB.id)
+				closeEndedAts = append(closeEndedAts, pgTimestamptz(data.effectiveAt))
+			}
+
+			if targetSBID != nil {
+				insGroupIDs = append(insGroupIDs, pgUUID(curGroupID))
+				insSBIDs = append(insSBIDs, pgUUID(*targetSBID))
+				insParentIDs = append(insParentIDs, lp.ID)
+				insStudentIDs = append(insStudentIDs, lp.StudentID)
+				insStartedAts = append(insStartedAts, pgTimestamptz(data.effectiveAt))
+			}
+		}
+
+		if len(closeIDs) > 0 {
+			closedIDs, closeErr := qtx.CloseSubBatchMembershipsByIDsBatch(ctx, db.CloseSubBatchMembershipsByIDsBatchParams{
+				Ids:      closeIDs,
+				EndedAts: closeEndedAts,
+			})
+			if closeErr != nil {
+				return closeErr
+			}
+			if len(closedIDs) != len(closeIDs) {
+				return errBatchChunkConflict
+			}
+		}
+
+		if len(insParentIDs) > 0 {
+			if insErr := qtx.CreateSubBatchMembershipsBatch(ctx, db.CreateSubBatchMembershipsBatchParams{
+				AcademicGroupIds:    insGroupIDs,
+				SubBatchIds:         insSBIDs,
+				ParentMembershipIds: insParentIDs,
+				StudentIds:          insStudentIDs,
+				StartedAts:          insStartedAts,
+			}); insErr != nil {
+				return insErr
+			}
+		}
+
 		return nil
 	})
 }
@@ -2137,9 +3061,9 @@ func (s *Service) executeSubjectContextChunk(
 		}
 
 		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
-		InstitutionTz: s.loc.String(),
-		Ids:           pgUUIDSlice(distinctGroupIDs),
-	})
+			InstitutionTz: s.loc.String(),
+			Ids:           pgUUIDSlice(distinctGroupIDs),
+		})
 		if lockErr != nil {
 			return fmt.Errorf("lock academic groups: %w", lockErr)
 		}
@@ -2340,6 +3264,7 @@ func (s *Service) executeValidRowFallback(
 	targetGroupIDs []uuid.UUID,
 	row validatedRow,
 	resolvedGroupsByKey map[string]academic.AcademicGroup,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
 ) error {
 	switch op {
 	case OpAcademicGroupCreate:
@@ -2360,7 +3285,11 @@ func (s *Service) executeValidRowFallback(
 		if grp.LifecycleState != academic.LifecycleOpen {
 			return &rowFailureError{code: ErrCodeGroupNotOpen, message: "Target academic group must be OPEN"}
 		}
-		return s.executeStudentOnboardingRow(ctx, grp.ID, data)
+		sbPG, sbErr := resolveSubBatchPGUUID(grp.ID, data.subBatchName, resolvedSubBatches)
+		if sbErr != nil {
+			return sbErr
+		}
+		return s.executeStudentOnboardingRow(ctx, grp.ID, sbPG, data)
 
 	case OpProgression:
 		data := row.parsed.(progressionData)
@@ -2371,17 +3300,28 @@ func (s *Service) executeValidRowFallback(
 		if grp.LifecycleState != academic.LifecycleOpen {
 			return &rowFailureError{code: ErrCodeGroupNotOpen, message: "Target academic group must be OPEN"}
 		}
-		return s.executeProgressionRow(ctx, grp.ID, data)
+		sbPG, sbErr := resolveSubBatchPGUUID(grp.ID, data.subBatchName, resolvedSubBatches)
+		if sbErr != nil {
+			return sbErr
+		}
+		return s.executeProgressionRow(ctx, grp.ID, sbPG, data)
 
 	case OpCorrection:
 		data := row.parsed.(correctionData)
-		_, err := s.academic.CorrectionPlacement(ctx, data.studentID, data.targetGroupID, academic.CorrectionPlacementOptions{})
+		_, err := s.academic.CorrectionPlacement(ctx, data.studentID, data.targetGroupID, academic.CorrectionPlacementOptions{
+			SubBatchID:    data.subBatchID,
+			ClearSubBatch: data.clearSubBatch,
+		})
 		return err
 
 	case OpStudentConclude:
 		data := row.parsed.(studentConcludeData)
 		_, err := s.academic.ConcludePlacement(ctx, data.studentID, data.effectiveAt)
 		return err
+
+	case OpSubBatchAssignment:
+		data := row.parsed.(subBatchAssignmentData)
+		return s.executeSubBatchAssignmentRow(ctx, data, resolvedSubBatches)
 
 	case OpSubjectContextAssignment:
 		data := row.parsed.(subjectContextData)
@@ -2404,7 +3344,7 @@ func (s *Service) executeValidRowFallback(
 	}
 }
 
-func (s *Service) executeStudentOnboardingRow(ctx context.Context, groupID uuid.UUID, data studentOnboardingData) error {
+func (s *Service) executeStudentOnboardingRow(ctx context.Context, groupID uuid.UUID, subBatchPG pgtype.UUID, data studentOnboardingData) error {
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 		personRow, insErr := qtx.CreatePersonRecord(ctx, db.CreatePersonRecordParams{
@@ -2427,18 +3367,30 @@ func (s *Service) executeStudentOnboardingRow(ctx context.Context, groupID uuid.
 		}); roleErr != nil {
 			return fmt.Errorf("grant STUDENT role: %w", roleErr)
 		}
-		if _, memErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
+		memRow, memErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
 			AcademicGroupID: pgUUID(groupID),
 			StudentID:       personRow.ID,
 			StartedAt:       pgTimestamptz(data.startedAt),
-		}); memErr != nil {
+		})
+		if memErr != nil {
 			return mapPGWriteError(memErr)
+		}
+		if subBatchPG.Valid {
+			if _, sbErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+				AcademicGroupID:    pgUUID(groupID),
+				SubBatchID:         subBatchPG,
+				ParentMembershipID: memRow.ID,
+				StudentID:          personRow.ID,
+				StartedAt:          pgTimestamptz(data.startedAt),
+			}); sbErr != nil {
+				return mapPGWriteError(sbErr)
+			}
 		}
 		return nil
 	})
 }
 
-func (s *Service) executeProgressionRow(ctx context.Context, targetGroupID uuid.UUID, data progressionData) error {
+func (s *Service) executeProgressionRow(ctx context.Context, targetGroupID uuid.UUID, subBatchPG pgtype.UUID, data progressionData) error {
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 		personRow, lockErr := qtx.GetPersonByIDForUpdate(ctx, pgUUID(data.studentID))
@@ -2467,18 +3419,133 @@ func (s *Service) executeProgressionRow(ctx context.Context, targetGroupID uuid.
 			return &rowFailureError{code: ErrCodeAlreadyInTargetGroup, message: "Student is already placed in the target academic group"}
 		}
 
+		childSB, childErr := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, active.ID)
+		switch {
+		case childErr == nil:
+			if !data.effectiveAt.After(childSB.StartedAt.Time.UTC()) {
+				return &rowFailureError{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the active sub-batch membership started_at"}
+			}
+			if _, closeSBErr := qtx.CloseSubBatchMembershipByID(ctx, db.CloseSubBatchMembershipByIDParams{
+				ID:      childSB.ID,
+				EndedAt: pgTimestamptz(data.effectiveAt),
+			}); closeSBErr != nil {
+				return mapPGWriteError(closeSBErr)
+			}
+		case !errors.Is(childErr, pgx.ErrNoRows):
+			return fmt.Errorf("lock active child sub-batch: %w", childErr)
+		}
+
 		if _, closeErr := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
 			ID:      active.ID,
 			EndedAt: pgTimestamptz(data.effectiveAt),
 		}); closeErr != nil {
 			return mapPGWriteError(closeErr)
 		}
-		if _, openErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
+		newMem, openErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
 			AcademicGroupID: pgUUID(targetGroupID),
 			StudentID:       pgUUID(data.studentID),
 			StartedAt:       pgTimestamptz(data.effectiveAt),
-		}); openErr != nil {
+		})
+		if openErr != nil {
 			return mapPGWriteError(openErr)
+		}
+		if subBatchPG.Valid {
+			if _, sbErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+				AcademicGroupID:    pgUUID(targetGroupID),
+				SubBatchID:         subBatchPG,
+				ParentMembershipID: newMem.ID,
+				StudentID:          pgUUID(data.studentID),
+				StartedAt:          pgTimestamptz(data.effectiveAt),
+			}); sbErr != nil {
+				return mapPGWriteError(sbErr)
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Service) executeSubBatchAssignmentRow(
+	ctx context.Context,
+	data subBatchAssignmentData,
+	resolvedSubBatches map[subBatchCacheKey]uuid.UUID,
+) error {
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		personRow, lockErr := qtx.GetPersonByIDForUpdate(ctx, pgUUID(data.studentID))
+		if lockErr != nil {
+			if errors.Is(lockErr, pgx.ErrNoRows) {
+				return &rowFailureError{code: ErrCodePersonNotFound, message: "Student not found"}
+			}
+			return fmt.Errorf("lock student: %w", lockErr)
+		}
+		if personRow.AccountStatus != "ACTIVE" {
+			return &rowFailureError{code: ErrCodePersonDeactivated, message: "Student account is deactivated"}
+		}
+
+		active, activeErr := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(data.studentID))
+		if activeErr != nil {
+			if errors.Is(activeErr, pgx.ErrNoRows) {
+				return &rowFailureError{code: ErrCodeNoActivePlacement, message: "Student does not have an active academic group placement"}
+			}
+			return fmt.Errorf("lock active placement: %w", activeErr)
+		}
+		curGroupID, idErr := uuidFromPG(active.AcademicGroupID)
+		if idErr != nil {
+			return idErr
+		}
+		if data.effectiveAt.Before(active.StartedAt.Time.UTC()) {
+			return &rowFailureError{code: ErrCodeInvalidPlacementInterval, message: "effective_at cannot be before the parent placement started_at"}
+		}
+
+		var targetSBID *uuid.UUID
+		if !data.clearSubBatch && data.subBatchName != nil {
+			sbID, ok := resolvedSubBatches[subBatchCacheKey{
+				groupID:   curGroupID,
+				nameLower: strings.ToLower(*data.subBatchName),
+			}]
+			if !ok {
+				return &rowFailureError{code: ErrCodeNotFound, message: fmt.Sprintf("Sub-batch %q was not resolved for active academic group", *data.subBatchName)}
+			}
+			targetSBID = &sbID
+		}
+
+		childSB, childErr := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, active.ID)
+		switch {
+		case childErr == nil:
+			curSBID, sbIDErr := uuidFromPG(childSB.SubBatchID)
+			if sbIDErr != nil {
+				return fmt.Errorf("decode active sub_batch_id: %w", sbIDErr)
+			}
+			if targetSBID != nil && curSBID == *targetSBID {
+				return nil
+			}
+			if !data.effectiveAt.After(childSB.StartedAt.Time.UTC()) {
+				return &rowFailureError{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the active sub-batch membership started_at"}
+			}
+			if _, closeErr := qtx.CloseSubBatchMembershipByID(ctx, db.CloseSubBatchMembershipByIDParams{
+				ID:      childSB.ID,
+				EndedAt: pgTimestamptz(data.effectiveAt),
+			}); closeErr != nil {
+				return mapPGWriteError(closeErr)
+			}
+		case errors.Is(childErr, pgx.ErrNoRows):
+			if targetSBID == nil {
+				return nil
+			}
+		default:
+			return fmt.Errorf("lock active child sub-batch: %w", childErr)
+		}
+
+		if targetSBID != nil {
+			if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+				AcademicGroupID:    pgUUID(curGroupID),
+				SubBatchID:         pgUUID(*targetSBID),
+				ParentMembershipID: active.ID,
+				StudentID:          pgUUID(data.studentID),
+				StartedAt:          pgTimestamptz(data.effectiveAt),
+			}); insErr != nil {
+				return mapPGWriteError(insErr)
+			}
 		}
 		return nil
 	})
@@ -2513,9 +3580,9 @@ func (s *Service) executeSubjectContextRow(ctx context.Context, effectiveGroupID
 		}
 
 		locked, lockErr := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
-		InstitutionTz: s.loc.String(),
-		Ids:           pgUUIDSlice(effectiveGroupIDs),
-	})
+			InstitutionTz: s.loc.String(),
+			Ids:           pgUUIDSlice(effectiveGroupIDs),
+		})
 		if lockErr != nil {
 			return fmt.Errorf("lock academic groups: %w", lockErr)
 		}
@@ -2538,9 +3605,9 @@ func (s *Service) executeSpecialGroupRow(ctx context.Context, data specialGroupM
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 		if _, sgErr := qtx.GetSpecialGroupByID(ctx, db.GetSpecialGroupByIDParams{
-		InstitutionTz: s.loc.String(),
-		ID:            pgUUID(data.specialGroupID),
-	}); sgErr != nil {
+			InstitutionTz: s.loc.String(),
+			ID:            pgUUID(data.specialGroupID),
+		}); sgErr != nil {
 			if errors.Is(sgErr, pgx.ErrNoRows) {
 				return &rowFailureError{code: ErrCodeSpecialGroupNotFound, message: "Special group not found"}
 			}
@@ -2720,39 +3787,40 @@ func buildTemplate(op Operation, levels []academic.HierarchyLevel) Template {
 			SupportsAutoCreateGroup: false,
 		}
 	case OpStudentOnboarding:
-		headers := make([]string, 0, len(tierKeys)+7)
+		headers := make([]string, 0, len(tierKeys)+8)
 		headers = append(headers, "name", "email", "phone", "enrollment_number")
 		headers = append(headers, tierKeys...)
-		headers = append(headers, "started_at", "effective_from", "effective_to")
+		headers = append(headers, "sub_batch", "started_at", "effective_from", "effective_to")
 		return Template{
 			Operation:               op,
 			Label:                   "Student Onboarding",
-			Description:             "Onboard active students, assign permanent enrollment numbers, and place them into cohorts (auto-creating missing open groups).",
+			Description:             "Onboard active students, assign permanent enrollment numbers, and place them into cohorts (auto-creating missing open groups and sub-batches).",
 			Headers:                 headers,
 			RequiresAcademicGroups:  false,
 			SupportsAutoCreateGroup: true,
 		}
 	case OpProgression:
-		headers := make([]string, 0, len(tierKeys)+5)
+		headers := make([]string, 0, len(tierKeys)+6)
 		headers = append(headers, "enrollment_number", "email")
 		headers = append(headers, tierKeys...)
-		headers = append(headers, "effective_at", "effective_from", "effective_to")
+		headers = append(headers, "sub_batch", "effective_at", "effective_from", "effective_to")
 		return Template{
 			Operation:               op,
 			Label:                   "Student Progression",
-			Description:             "Advance or transfer students into a new cohort at effective_at (auto-creating missing open groups).",
+			Description:             "Advance or transfer students into a new cohort at effective_at (auto-creating missing open groups and sub-batches).",
 			Headers:                 headers,
 			RequiresAcademicGroups:  false,
 			SupportsAutoCreateGroup: true,
 		}
 	case OpCorrection:
-		headers := make([]string, 0, len(tierKeys)+2)
+		headers := make([]string, 0, len(tierKeys)+3)
 		headers = append(headers, "enrollment_number", "email")
 		headers = append(headers, tierKeys...)
+		headers = append(headers, "sub_batch")
 		return Template{
 			Operation:               op,
 			Label:                   "Placement Correction",
-			Description:             "Fix a student's active academic group in-place while preserving started_at (existing open groups only).",
+			Description:             "Fix a student's active academic group or sub-batch in-place while preserving started_at (existing open groups and sub-batches only).",
 			Headers:                 headers,
 			RequiresAcademicGroups:  false,
 			SupportsAutoCreateGroup: false,
@@ -2763,6 +3831,15 @@ func buildTemplate(op Operation, levels []academic.HierarchyLevel) Template {
 			Label:                   "Student Conclude",
 			Description:             "Conclude active student cohort placements at effective_at (graduations, withdrawals, exits).",
 			Headers:                 []string{"enrollment_number", "email", "effective_at"},
+			RequiresAcademicGroups:  false,
+			SupportsAutoCreateGroup: false,
+		}
+	case OpSubBatchAssignment:
+		return Template{
+			Operation:               op,
+			Label:                   "Sub-Batch Assignment",
+			Description:             "Assign, switch, or clear intra-cohort sub-batches (e.g., A1, A2) for active students at effective_at (auto-creating missing sub-batches).",
+			Headers:                 []string{"enrollment_number", "email", "sub_batch", "effective_at"},
 			RequiresAcademicGroups:  false,
 			SupportsAutoCreateGroup: false,
 		}
@@ -2830,7 +3907,7 @@ func capabilityForOperation(op Operation) auth.Capability {
 		return auth.CapAcademicGroupCreate
 	case OpStudentOnboarding:
 		return auth.CapStudentOnboard
-	case OpProgression:
+	case OpProgression, OpSubBatchAssignment:
 		return auth.CapStudentAcademicGroupTransition
 	case OpCorrection:
 		return auth.CapStudentAcademicGroupCorrection
@@ -2908,12 +3985,12 @@ func headerSpecForOperation(
 		reqTiers, optTiers := splitTiers()
 		required = append(required, "name", "email", "enrollment_number")
 		required = append(required, reqTiers...)
-		optional = append(optional, "phone", "started_at", "effective_from", "effective_to")
+		optional = append(optional, "phone", "sub_batch", "started_at", "effective_from", "effective_to")
 		optional = append(optional, optTiers...)
 	case OpProgression:
 		reqTiers, optTiers := splitTiers()
 		required = append(required, reqTiers...)
-		optional = append(optional, "enrollment_number", "email", "effective_from", "effective_to")
+		optional = append(optional, "enrollment_number", "email", "sub_batch", "effective_from", "effective_to")
 		optional = append(optional, optTiers...)
 		if defaults.EffectiveAt != nil {
 			optional = append(optional, "effective_at")
@@ -2923,9 +4000,17 @@ func headerSpecForOperation(
 	case OpCorrection:
 		reqTiers, optTiers := splitTiers()
 		required = append(required, reqTiers...)
-		optional = append(optional, "enrollment_number", "email")
+		optional = append(optional, "enrollment_number", "email", "sub_batch")
 		optional = append(optional, optTiers...)
 	case OpStudentConclude:
+		optional = append(optional, "enrollment_number", "email")
+		if defaults.EffectiveAt != nil {
+			optional = append(optional, "effective_at")
+		} else {
+			required = append(required, "effective_at")
+		}
+	case OpSubBatchAssignment:
+		required = append(required, "sub_batch")
 		optional = append(optional, "enrollment_number", "email")
 		if defaults.EffectiveAt != nil {
 			optional = append(optional, "effective_at")

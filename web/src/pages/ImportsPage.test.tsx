@@ -109,6 +109,15 @@ const TEMPLATES: ImportTemplate[] = [
     supports_auto_create_groups: false,
   },
   {
+    operation: "SUB_BATCH_ASSIGNMENT",
+    label: "Sub-Batch Assignment",
+    description:
+      "Assign, switch, or clear intra-cohort sub-batches at effective_at.",
+    headers: ["enrollment_number", "email", "sub_batch", "effective_at"],
+    requires_academic_group_ids: false,
+    supports_auto_create_groups: false,
+  },
+  {
     operation: "SUBJECT_CONTEXT_ASSIGNMENT",
     label: "Subject Context Assignment",
     description: "Map global subjects to selected academic groups.",
@@ -157,7 +166,7 @@ afterEach(() => {
 });
 
 describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
-  it("renders all 8 templates across 3 tabs, downloads BOM CSV template, blocks unmapped required columns, steps through Stage 3 amber Summary Box, and downloads formula-safe error CSV", async () => {
+  it("renders all 9 templates across 3 tabs, downloads BOM CSV template, blocks unmapped required columns, steps through Stage 3 amber Summary Box, and downloads formula-safe error CSV", async () => {
     vi.spyOn(document, "cookie", "get").mockReturnValue(
       "elearning_csrf=csrf-imp-1",
     );
@@ -301,7 +310,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("8 templates")).toBeInTheDocument();
+        expect(screen.getByText("9 templates")).toBeInTheDocument();
       });
 
       const templatesSection = screen.getByRole("region", {
@@ -336,6 +345,9 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       fireEvent.click(termTab);
       expect(
         within(templatesSection).getByText("Student Progression"),
+      ).toBeInTheDocument();
+      expect(
+        within(templatesSection).getByText("Sub-Batch Assignment"),
       ).toBeInTheDocument();
       expect(
         within(templatesSection).getByText("Subject Context Assignment"),
@@ -1360,5 +1372,246 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       { limit: 500, offset: 0 },
       { limit: 500, offset: 500 },
     ]);
+  });
+
+  it("supports SUB_BATCH_ASSIGNMENT with auto_create_sub_batches confirmation gate and PROGRESSION cohort_transitions Intake change pill", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-subbatch",
+    );
+
+    const preflightBodies: Array<Record<string, unknown>> = [];
+    const executeBodies: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({
+          locked: true,
+          levels: [
+            {
+              id: "l1",
+              position: 1,
+              key: "college",
+              label: "College",
+              tier_role: "STRUCTURAL",
+              is_required: true,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: "l2",
+              position: 2,
+              key: "batch",
+              label: "Batch",
+              tier_role: "INTAKE",
+              is_required: true,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/academic-groups/tier-options") {
+        return jsonResponse({ levels: [] });
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/preflight" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        preflightBodies.push(body);
+        if (body.operation === "SUB_BATCH_ASSIGNMENT") {
+          return jsonResponse({
+            operation: "SUB_BATCH_ASSIGNMENT",
+            headers: [
+              "enrollment_number",
+              "email",
+              "sub_batch",
+              "effective_at",
+            ],
+            ignored_columns: [],
+            total_rows: 1,
+            valid_rows: 1,
+            skipped_existing_rows: 0,
+            invalid_rows: 0,
+            preview_truncated: false,
+            auto_create_groups: [],
+            auto_create_sub_batches: [
+              {
+                academic_group_id: GROUP_1.id,
+                canonical_key: GROUP_1.canonical_key,
+                academic_group_label: GROUP_1.label,
+                sub_batch_name: "Lab-A1",
+              },
+            ],
+            rows: [
+              {
+                row_number: 1,
+                status: "VALID",
+                error_code: null,
+                error_message: null,
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          operation: "PROGRESSION",
+          headers: [
+            "enrollment_number",
+            "email",
+            "college",
+            "batch",
+            "sub_batch",
+            "effective_at",
+          ],
+          ignored_columns: [],
+          total_rows: 2,
+          valid_rows: 2,
+          skipped_existing_rows: 0,
+          invalid_rows: 0,
+          preview_truncated: false,
+          auto_create_groups: [],
+          auto_create_sub_batches: [],
+          cohort_transitions: [
+            {
+              target_group_id: GROUP_1.id,
+              target_label: "Engineering / 2027",
+              student_count: 2,
+              is_intake_change: true,
+            },
+          ],
+          rows: [
+            {
+              row_number: 1,
+              status: "VALID",
+              error_code: null,
+              error_message: null,
+            },
+            {
+              row_number: 2,
+              status: "VALID",
+              error_code: null,
+              error_message: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/imports/execute" && req.method === "POST") {
+        const body = JSON.parse(await req.clone().text()) as Record<
+          string,
+          unknown
+        >;
+        executeBodies.push(body);
+        return jsonResponse({
+          operation: body.operation,
+          ignored_columns: [],
+          total_rows: 1,
+          succeeded_rows: 1,
+          skipped_existing_rows: 0,
+          failed_rows: 0,
+          created_groups: [],
+          results: [
+            {
+              row_number: 1,
+              status: "SUCCEEDED",
+              error_code: null,
+              error_message: null,
+            },
+          ],
+          error_csv: null,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter
+        initialEntries={["/imports?operation=SUB_BATCH_ASSIGNMENT"]}
+      >
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          (_, el) =>
+            el?.tagName === "P" &&
+            /Use __none__ in sub_batch to clear/i.test(el.textContent ?? ""),
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Omit effective_at column and supply via Batch Defaults instead
+    fireEvent.change(screen.getByLabelText("CSV content"), {
+      target: { value: "enrollment_number,sub_batch\nENR-1,Lab-A1\n" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(/Default effective timestamp \(effective_at\)/i),
+      { target: { value: "2026-08-01T09:00" } },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Missing sub-batches will be created"),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText("Lab-A1")).toBeInTheDocument();
+
+    const runBtn = screen.getByRole("button", { name: "Run import" });
+    expect(runBtn).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByLabelText("Confirm creation of 1 missing sub-batch"),
+    );
+    expect(runBtn).not.toBeDisabled();
+    fireEvent.click(runBtn);
+
+    await waitFor(() => {
+      expect(executeBodies).toHaveLength(1);
+    });
+    expect(executeBodies[0].confirm_auto_create_sub_batches).toBe(true);
+
+    // Switch to PROGRESSION and inspect cohort_transitions + Intake change pill
+    fireEvent.click(screen.getByRole("button", { name: "Start new import" }));
+    const templatesSection = screen.getByRole("region", {
+      name: "1. Choose an import template",
+    });
+    fireEvent.click(
+      within(templatesSection).getByRole("tab", { name: "Term Operations" }),
+    );
+    const progCard = within(templatesSection)
+      .getByText("Student Progression")
+      .closest("article");
+    fireEvent.click(
+      within(progCard as HTMLElement).getByRole("button", {
+        name: /Select template|Active/,
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("CSV content"), {
+      target: {
+        value:
+          "enrollment_number,college,batch,sub_batch,effective_at\nENR-1,Engineering,2027,Lab-A1,2026-09-01T09:00:00Z\n",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Target cohort transitions")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Engineering / 2027")).toBeInTheDocument();
+    expect(screen.getByText("2 students")).toBeInTheDocument();
+    expect(screen.getByText("Intake change")).toBeInTheDocument();
   });
 });

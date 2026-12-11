@@ -68,7 +68,7 @@ func (s *Server) DownloadImportTemplate(ctx context.Context, request DownloadImp
 		return DownloadImportTemplate400JSONResponse{Code: "BAD_REQUEST", Message: tierErr.Error()}, nil
 	}
 
-	filename, content, err := s.csvImport.DownloadTemplateWithPinnedTiers(ctx, session.ActiveRole, csvimport.Operation(request.Operation), pinnedTiers)
+	filename, content, err := s.csvImport.DownloadTemplate(ctx, session.ActiveRole, csvimport.Operation(request.Operation), pinnedTiers)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -105,7 +105,7 @@ func (s *Server) PreflightImport(ctx context.Context, request PreflightImportReq
 	}
 
 	opts := toImportOptions(request.Body.ColumnMapping, request.Body.Defaults, request.Body.SkipAlreadyOnboarded)
-	res, err := s.csvImport.PreflightWithOptions(ctx, session.ActiveRole, csvimport.Operation(request.Body.Operation), request.Body.CsvText, groupIDs, opts)
+	res, err := s.csvImport.Preflight(ctx, session.ActiveRole, csvimport.Operation(request.Body.Operation), request.Body.CsvText, groupIDs, opts)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -141,13 +141,18 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 	}
 
 	opts := toImportOptions(request.Body.ColumnMapping, request.Body.Defaults, request.Body.SkipAlreadyOnboarded)
-	res, err := s.csvImport.ExecuteWithOptions(
+	confirmAutoCreateSubBatches := false
+	if request.Body.ConfirmAutoCreateSubBatches != nil {
+		confirmAutoCreateSubBatches = *request.Body.ConfirmAutoCreateSubBatches
+	}
+	res, err := s.csvImport.Execute(
 		ctx,
 		session.ActiveRole,
 		csvimport.Operation(request.Body.Operation),
 		request.Body.CsvText,
 		groupIDs,
 		request.Body.ConfirmAutoCreateGroups,
+		confirmAutoCreateSubBatches,
 		opts,
 	)
 	if err != nil {
@@ -223,6 +228,30 @@ func toAPIImportPreflightResponse(res csvimport.PreflightResult) ImportPreflight
 		})
 	}
 
+	sbPreviews := make([]AutoCreateSubBatchPreview, 0, len(res.AutoCreateSubBatches))
+	for _, sb := range res.AutoCreateSubBatches {
+		sbPreviews = append(sbPreviews, AutoCreateSubBatchPreview{
+			AcademicGroupId:    sb.AcademicGroupID,
+			CanonicalKey:       sb.CanonicalKey,
+			AcademicGroupLabel: sb.AcademicGroupLabel,
+			SubBatchName:       sb.SubBatchName,
+		})
+	}
+
+	var transitionsPtr *[]CohortTransitionSummary
+	if res.Operation == csvimport.OpProgression {
+		transitions := make([]CohortTransitionSummary, 0, len(res.CohortTransitions))
+		for _, ct := range res.CohortTransitions {
+			transitions = append(transitions, CohortTransitionSummary{
+				TargetGroupId:  ct.TargetGroupID,
+				TargetLabel:    ct.TargetLabel,
+				StudentCount:   ct.StudentCount,
+				IsIntakeChange: ct.IsIntakeChange,
+			})
+		}
+		transitionsPtr = &transitions
+	}
+
 	rows := make([]ImportPreflightRow, 0, len(res.Rows))
 	for _, r := range res.Rows {
 		var vals *map[string]string
@@ -245,16 +274,18 @@ func toAPIImportPreflightResponse(res csvimport.PreflightResult) ImportPreflight
 	}
 
 	return ImportPreflightResponse{
-		Operation:           CsvOperation(res.Operation),
-		Headers:             res.Headers,
-		IgnoredColumns:      ignored,
-		TotalRows:           res.TotalRows,
-		ValidRows:           res.ValidRows,
-		SkippedExistingRows: res.SkippedExistingRows,
-		InvalidRows:         res.InvalidRows,
-		PreviewTruncated:    res.PreviewTruncated,
-		AutoCreateGroups:    previews,
-		Rows:                rows,
+		Operation:            CsvOperation(res.Operation),
+		Headers:              res.Headers,
+		IgnoredColumns:       ignored,
+		TotalRows:            res.TotalRows,
+		ValidRows:            res.ValidRows,
+		SkippedExistingRows:  res.SkippedExistingRows,
+		InvalidRows:          res.InvalidRows,
+		PreviewTruncated:     res.PreviewTruncated,
+		AutoCreateGroups:     previews,
+		AutoCreateSubBatches: &sbPreviews,
+		CohortTransitions:    transitionsPtr,
+		Rows:                 rows,
 	}
 }
 

@@ -96,14 +96,14 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 		}
 	}
 
-	// MANAGEMENT lists all 7 templates and downloads BOM-prefixed CSV template.
+	// MANAGEMENT lists all 9 templates and downloads BOM-prefixed CSV template.
 	listRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates", nil, &mgmtCookies)
 	if listRes.status != http.StatusOK {
 		t.Fatalf("ListImportTemplates expected 200, got %d (%s)", listRes.status, listRes.body)
 	}
 	listBody := decodeJSON[api.ImportTemplateListResponse](t, listRes.body)
-	if len(listBody.Items) != 8 {
-		t.Fatalf("expected 8 import templates, got %d", len(listBody.Items))
+	if len(listBody.Items) != 9 {
+		t.Fatalf("expected 9 import templates, got %d", len(listBody.Items))
 	}
 
 	dlRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download", nil, &mgmtCookies)
@@ -295,6 +295,62 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 	driftExecBody := decodeJSON[api.ImportExecuteResponse](t, driftExec.body)
 	if driftExecBody.SucceededRows != 0 || driftExecBody.FailedRows != 1 {
 		t.Fatalf("expected 0 succeeded / 1 failed after DB drift, got %+v", driftExecBody)
+	}
+
+	// SUB_BATCH_ASSIGNMENT + PROGRESSION cohort_transitions over HTTP API.
+	onbSB := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                       "STUDENT_ONBOARDING",
+		"csv_text":                        "name,email,enrollment_number,college,batch,sub_batch,started_at,effective_from\nMaya,maya@example.edu,ENR-HTTP-SB,ENG,2026,A1,2026-07-01T09:00:00Z," + today + "\n",
+		"confirm_auto_create_groups":      false,
+		"confirm_auto_create_sub_batches": true,
+	}, &mgmtCookies)
+	if onbSB.status != http.StatusOK {
+		t.Fatalf("onboarding with sub_batch expected 200, got %d (%s)", onbSB.status, onbSB.body)
+	}
+
+	sbaCSV := "enrollment_number,email,sub_batch,effective_at\nENR-HTTP-SB,,B1,2026-08-01T09:00:00Z\n"
+	sbaPre := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "SUB_BATCH_ASSIGNMENT",
+		"csv_text":  sbaCSV,
+	}, &mgmtCookies)
+	if sbaPre.status != http.StatusOK {
+		t.Fatalf("SUB_BATCH_ASSIGNMENT preflight expected 200, got %d (%s)", sbaPre.status, sbaPre.body)
+	}
+	sbaPreBody := decodeJSON[api.ImportPreflightResponse](t, sbaPre.body)
+	if sbaPreBody.ValidRows != 1 || sbaPreBody.AutoCreateSubBatches == nil || len(*sbaPreBody.AutoCreateSubBatches) != 1 {
+		t.Fatalf("expected 1 valid and 1 auto_create_sub_batch, got %+v", sbaPreBody)
+	}
+
+	sbaUnconfirmed := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                       "SUB_BATCH_ASSIGNMENT",
+		"csv_text":                        sbaCSV,
+		"confirm_auto_create_groups":      false,
+		"confirm_auto_create_sub_batches": false,
+	}, &mgmtCookies)
+	if sbaUnconfirmed.status != http.StatusConflict {
+		t.Fatalf("expected 409 when confirm_auto_create_sub_batches is false, got %d (%s)", sbaUnconfirmed.status, sbaUnconfirmed.body)
+	}
+
+	sbaConfirmed := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                       "SUB_BATCH_ASSIGNMENT",
+		"csv_text":                        sbaCSV,
+		"confirm_auto_create_groups":      false,
+		"confirm_auto_create_sub_batches": true,
+	}, &mgmtCookies)
+	if sbaConfirmed.status != http.StatusOK {
+		t.Fatalf("SUB_BATCH_ASSIGNMENT confirmed expected 200, got %d (%s)", sbaConfirmed.status, sbaConfirmed.body)
+	}
+
+	progPre := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/preflight", map[string]any{
+		"operation": "PROGRESSION",
+		"csv_text":  "enrollment_number,email,college,batch,effective_at,effective_from\nENR-HTTP-SB,,ENG,2027,2026-09-01T09:00:00Z," + today + "\n",
+	}, &mgmtCookies)
+	if progPre.status != http.StatusOK {
+		t.Fatalf("PROGRESSION preflight expected 200, got %d (%s)", progPre.status, progPre.body)
+	}
+	progPreBody := decodeJSON[api.ImportPreflightResponse](t, progPre.body)
+	if progPreBody.CohortTransitions == nil || len(*progPreBody.CohortTransitions) != 1 || !(*progPreBody.CohortTransitions)[0].IsIntakeChange {
+		t.Fatalf("expected cohort_transitions with is_intake_change=true, got %+v", progPreBody.CohortTransitions)
 	}
 
 	_ = academic.LifecycleOpen

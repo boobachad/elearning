@@ -135,10 +135,34 @@ LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE lower(sa.enrollment_number) = ANY(sqlc.arg(enrollments)::text[]);
 
 -- name: GetActiveStudentMembershipsByStudentIDs :many
-SELECT id, academic_group_id, student_id, started_at, ended_at, created_at
-FROM academic_group_memberships
-WHERE student_id = ANY(sqlc.arg(student_ids)::uuid[])
-  AND ended_at IS NULL;
+SELECT
+    agm.id,
+    agm.academic_group_id,
+    agm.student_id,
+    agm.started_at,
+    agm.ended_at,
+    agm.created_at,
+    sb.id AS sub_batch_id,
+    sb.name AS sub_batch_name,
+    sbm.started_at AS sub_batch_started_at
+FROM academic_group_memberships agm
+LEFT JOIN academic_sub_batch_memberships sbm
+  ON sbm.parent_membership_id = agm.id
+ AND sbm.ended_at IS NULL
+LEFT JOIN academic_sub_batches sb ON sb.id = sbm.sub_batch_id
+WHERE agm.student_id = ANY(sqlc.arg(student_ids)::uuid[])
+  AND agm.ended_at IS NULL;
+
+-- name: ListAcademicSubBatchesByGroupIDs :many
+SELECT id, academic_group_id, anchor_id, name, created_at, updated_at
+FROM academic_sub_batches
+WHERE academic_group_id = ANY(sqlc.arg(academic_group_ids)::uuid[]);
+
+-- name: GetAcademicSubBatchByGroupAndNameLower :one
+SELECT id, academic_group_id, anchor_id, name, created_at, updated_at
+FROM academic_sub_batches
+WHERE academic_group_id = $1
+  AND lower(name) = lower($2);
 
 -- name: GetEmployeeAffiliationsByEmployeeIDsLower :many
 SELECT person_id, employee_id
@@ -221,6 +245,7 @@ WITH input_rows AS MATERIALIZED (
         en.val AS enrollment_number,
         ag.val AS academic_group_id,
         sa.val AS started_at,
+        sb.val AS sub_batch_id,
         n.ord
     FROM unnest(sqlc.arg(names)::text[]) WITH ORDINALITY AS n(val, ord)
     JOIN unnest(sqlc.arg(emails)::text[]) WITH ORDINALITY AS e(val, ord) USING (ord)
@@ -228,6 +253,7 @@ WITH input_rows AS MATERIALIZED (
     JOIN unnest(sqlc.arg(enrollment_numbers)::text[]) WITH ORDINALITY AS en(val, ord) USING (ord)
     JOIN unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS ag(val, ord) USING (ord)
     JOIN unnest(sqlc.arg(started_ats)::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(sub_batch_ids)::uuid[]) WITH ORDINALITY AS sb(val, ord) USING (ord)
 ),
 ins_persons AS (
     INSERT INTO persons (id, name, email, phone, account_status)
@@ -246,11 +272,19 @@ ins_roles AS (
     INSERT INTO person_roles (person_id, role)
     SELECT ip.id, 'STUDENT'
     FROM ins_persons ip
+),
+ins_memberships AS (
+    INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+    SELECT ir.academic_group_id, ir.person_id, ir.started_at, NULL
+    FROM input_rows ir
+    JOIN ins_persons ip ON ip.id = ir.person_id
+    RETURNING id, academic_group_id, student_id, started_at
 )
-INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
-SELECT ir.academic_group_id, ir.person_id, ir.started_at, NULL
-FROM input_rows ir
-JOIN ins_persons ip ON ip.id = ir.person_id;
+INSERT INTO academic_sub_batch_memberships (academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at)
+SELECT im.academic_group_id, ir.sub_batch_id, im.id, im.student_id, im.started_at, NULL
+FROM ins_memberships im
+JOIN input_rows ir ON ir.person_id = im.student_id
+WHERE ir.sub_batch_id IS NOT NULL;
 
 -- name: CreateAcademicGroupsBatch :many
 INSERT INTO academic_groups (anchor_id, canonical_key, search_text, tiers, tiers_lower, effective_from, effective_to)
@@ -310,11 +344,41 @@ WHERE agm.id = u.membership_id
 RETURNING agm.id;
 
 -- name: CreateStudentMembershipsPerRowBatch :exec
-INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
-SELECT ag.val, s.val, sa.val, NULL
-FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS ag(val, ord)
-JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
-JOIN unnest(sqlc.arg(started_ats)::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord);
+WITH input_rows AS MATERIALIZED (
+    SELECT
+        ag.val AS academic_group_id,
+        s.val AS student_id,
+        sa.val AS started_at,
+        sb.val AS sub_batch_id
+    FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS ag(val, ord)
+    JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(started_ats)::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(sub_batch_ids)::uuid[]) WITH ORDINALITY AS sb(val, ord) USING (ord)
+),
+ins_memberships AS (
+    INSERT INTO academic_group_memberships (academic_group_id, student_id, started_at, ended_at)
+    SELECT academic_group_id, student_id, started_at, NULL
+    FROM input_rows
+    RETURNING id, academic_group_id, student_id, started_at
+)
+INSERT INTO academic_sub_batch_memberships (academic_group_id, sub_batch_id, parent_membership_id, student_id, started_at, ended_at)
+SELECT im.academic_group_id, ir.sub_batch_id, im.id, im.student_id, im.started_at, NULL
+FROM ins_memberships im
+JOIN input_rows ir ON ir.student_id = im.student_id
+WHERE ir.sub_batch_id IS NOT NULL;
+
+-- name: CloseSubBatchMembershipsPerRowBatch :exec
+UPDATE academic_sub_batch_memberships sbm
+SET ended_at = u.effective_at
+FROM (
+    SELECT
+        p.val AS parent_membership_id,
+        ea.val AS effective_at
+    FROM unnest(sqlc.arg(parent_membership_ids)::uuid[]) WITH ORDINALITY AS p(val, ord)
+    JOIN unnest(sqlc.arg(effective_ats)::timestamptz[]) WITH ORDINALITY AS ea(val, ord) USING (ord)
+) AS u
+WHERE sbm.parent_membership_id = u.parent_membership_id
+  AND sbm.ended_at IS NULL;
 
 -- name: CloseStudentMembershipsConcludeBatch :many
 UPDATE academic_group_memberships agm
@@ -357,6 +421,149 @@ WHERE agm.id = u.membership_id
   AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
   AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
 RETURNING agm.id;
+
+-- name: LockCorrectionMembershipsBatch :many
+SELECT
+    agm.id,
+    agm.academic_group_id,
+    agm.student_id,
+    agm.started_at
+FROM (
+    SELECT
+        m.val AS membership_id,
+        s.val AS student_id,
+        t.val AS target_group_id
+    FROM unnest(sqlc.arg(membership_ids)::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(target_group_ids)::uuid[]) WITH ORDINALITY AS t(val, ord) USING (ord)
+) AS u
+JOIN academic_group_memberships agm ON agm.id = u.membership_id
+JOIN persons p ON p.id = u.student_id
+JOIN academic_groups ag ON ag.id = u.target_group_id
+WHERE agm.student_id = u.student_id
+  AND agm.ended_at IS NULL
+  AND p.account_status = 'ACTIVE'
+  AND ag.closed_at IS NULL
+  AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
+  AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
+FOR UPDATE OF agm;
+
+-- name: DeleteAllSubBatchMembershipsByParentIDsBatch :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = ANY(sqlc.arg(parent_membership_ids)::uuid[]);
+
+-- name: DeleteActiveSubBatchMembershipsByParentIDsBatch :exec
+DELETE FROM academic_sub_batch_memberships
+WHERE parent_membership_id = ANY(sqlc.arg(parent_membership_ids)::uuid[])
+  AND ended_at IS NULL;
+
+-- name: UpdateActiveSubBatchMembershipsBatch :many
+UPDATE academic_sub_batch_memberships sbm
+SET sub_batch_id = u.sub_batch_id
+FROM (
+    SELECT
+        p.val AS parent_membership_id,
+        sb.val AS sub_batch_id
+    FROM unnest(sqlc.arg(parent_membership_ids)::uuid[]) WITH ORDINALITY AS p(val, ord)
+    JOIN unnest(sqlc.arg(sub_batch_ids)::uuid[]) WITH ORDINALITY AS sb(val, ord) USING (ord)
+) AS u
+WHERE sbm.parent_membership_id = u.parent_membership_id
+  AND sbm.ended_at IS NULL
+RETURNING sbm.parent_membership_id;
+
+-- name: CreateCorrectedSubBatchMembershipsBatch :exec
+INSERT INTO academic_sub_batch_memberships (
+    academic_group_id,
+    sub_batch_id,
+    parent_membership_id,
+    student_id,
+    started_at,
+    ended_at
+)
+SELECT
+    u.academic_group_id,
+    u.sub_batch_id,
+    u.parent_membership_id,
+    u.student_id,
+    GREATEST(
+        COALESCE((
+            SELECT MAX(hist.ended_at)
+            FROM academic_sub_batch_memberships hist
+            WHERE hist.parent_membership_id = u.parent_membership_id
+              AND hist.ended_at IS NOT NULL
+        ), u.fallback_started_at),
+        u.fallback_started_at
+    )::timestamptz,
+    NULL
+FROM (
+    SELECT
+        ag.val AS academic_group_id,
+        sb.val AS sub_batch_id,
+        p.val AS parent_membership_id,
+        s.val AS student_id,
+        fs.val AS fallback_started_at
+    FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS ag(val, ord)
+    JOIN unnest(sqlc.arg(sub_batch_ids)::uuid[]) WITH ORDINALITY AS sb(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(parent_membership_ids)::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+    JOIN unnest(sqlc.arg(fallback_started_ats)::timestamptz[]) WITH ORDINALITY AS fs(val, ord) USING (ord)
+) AS u;
+
+-- name: LockActivePlacementsForSubBatchBatch :many
+SELECT
+    agm.id,
+    agm.academic_group_id,
+    agm.student_id,
+    agm.started_at
+FROM (
+    SELECT
+        m.val AS membership_id,
+        s.val AS student_id
+    FROM unnest(sqlc.arg(membership_ids)::uuid[]) WITH ORDINALITY AS m(val, ord)
+    JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+) AS u
+JOIN academic_group_memberships agm ON agm.id = u.membership_id
+JOIN persons p ON p.id = u.student_id
+WHERE agm.student_id = u.student_id
+  AND agm.ended_at IS NULL
+  AND p.account_status = 'ACTIVE'
+FOR UPDATE OF agm;
+
+-- name: CloseSubBatchMembershipsByIDsBatch :many
+UPDATE academic_sub_batch_memberships sbm
+SET ended_at = u.ended_at
+FROM (
+    SELECT
+        i.val AS id,
+        ea.val AS ended_at
+    FROM unnest(sqlc.arg(ids)::uuid[]) WITH ORDINALITY AS i(val, ord)
+    JOIN unnest(sqlc.arg(ended_ats)::timestamptz[]) WITH ORDINALITY AS ea(val, ord) USING (ord)
+) AS u
+WHERE sbm.id = u.id
+  AND sbm.ended_at IS NULL
+RETURNING sbm.id;
+
+-- name: CreateSubBatchMembershipsBatch :exec
+INSERT INTO academic_sub_batch_memberships (
+    academic_group_id,
+    sub_batch_id,
+    parent_membership_id,
+    student_id,
+    started_at,
+    ended_at
+)
+SELECT
+    ag.val,
+    sb.val,
+    p.val,
+    s.val,
+    sa.val,
+    NULL
+FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) WITH ORDINALITY AS ag(val, ord)
+JOIN unnest(sqlc.arg(sub_batch_ids)::uuid[]) WITH ORDINALITY AS sb(val, ord) USING (ord)
+JOIN unnest(sqlc.arg(parent_membership_ids)::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
+JOIN unnest(sqlc.arg(student_ids)::uuid[]) WITH ORDINALITY AS s(val, ord) USING (ord)
+JOIN unnest(sqlc.arg(started_ats)::timestamptz[]) WITH ORDINALITY AS sa(val, ord) USING (ord);
 
 -- name: UpsertSubjectsBatch :many
 INSERT INTO subjects (subject_code, name)

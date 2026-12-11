@@ -727,7 +727,7 @@ func TestScaleBaseline(t *testing.T) {
 	var preBefore, preAfter runtime.MemStats
 	runtime.ReadMemStats(&preBefore)
 	preStart := time.Now()
-	preflightRes, err := csvSvc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil)
+	preflightRes, err := csvSvc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, csvimport.ImportOptions{})
 	preElapsed := time.Since(preStart)
 	runtime.ReadMemStats(&preAfter)
 	if err != nil {
@@ -755,7 +755,7 @@ func TestScaleBaseline(t *testing.T) {
 	var execBefore, execAfter runtime.MemStats
 	runtime.ReadMemStats(&execBefore)
 	execStart := time.Now()
-	execRes, err := csvSvc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, true)
+	execRes, err := csvSvc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, true, false, csvimport.ImportOptions{})
 	execElapsed := time.Since(execStart)
 	runtime.ReadMemStats(&execAfter)
 	if err != nil {
@@ -878,7 +878,7 @@ func runOnboard3000ThroughputCheck(tb testing.TB, pool *pgxpool.Pool, levels []a
 	var preflightRes csvimport.PreflightResult
 	var preErr error
 	preElapsed, _, _ := measurePeakHeapDelta(func() {
-		preflightRes, preErr = csvSvc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil)
+		preflightRes, preErr = csvSvc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, csvimport.ImportOptions{})
 	})
 	if preErr != nil {
 		tb.Fatalf("Preflight onboard_3000.csv: %v", preErr)
@@ -907,7 +907,7 @@ func runOnboard3000ThroughputCheck(tb testing.TB, pool *pgxpool.Pool, levels []a
 	var execRes csvimport.ExecuteResult
 	var execErr error
 	execElapsed, execPeakHeap, execTotalAlloc := measurePeakHeapDelta(func() {
-		execRes, execErr = csvSvc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, true)
+		execRes, execErr = csvSvc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, csvPayload, nil, true, false, csvimport.ImportOptions{})
 	})
 	if execErr != nil {
 		tb.Fatalf("Execute onboard_3000.csv: %v", execErr)

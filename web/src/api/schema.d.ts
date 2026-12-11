@@ -2049,6 +2049,7 @@ export interface components {
       | "PROGRESSION"
       | "CORRECTION"
       | "STUDENT_CONCLUDE"
+      | "SUB_BATCH_ASSIGNMENT"
       | "SUBJECT_CONTEXT_ASSIGNMENT"
       | "SPECIAL_GROUP_MEMBERSHIP"
       | "EMPLOYEE_ONBOARDING";
@@ -2072,6 +2073,20 @@ export interface components {
       /** Format: date */
       effective_to?: string | null;
     };
+    AutoCreateSubBatchPreview: {
+      /** Format: uuid */
+      academic_group_id?: string | null;
+      canonical_key: string;
+      academic_group_label: string;
+      sub_batch_name: string;
+    };
+    CohortTransitionSummary: {
+      /** Format: uuid */
+      target_group_id?: string | null;
+      target_label: string;
+      student_count: number;
+      is_intake_change: boolean;
+    };
     /** @enum {string} */
     ImportPreflightRowStatus: "VALID" | "SKIPPED_EXISTING" | "INVALID";
     ImportPreflightRow: {
@@ -2093,6 +2108,8 @@ export interface components {
       invalid_rows: number;
       preview_truncated: boolean;
       auto_create_groups: components["schemas"]["AutoCreateGroupPreview"][];
+      auto_create_sub_batches?: components["schemas"]["AutoCreateSubBatchPreview"][];
+      cohort_transitions?: components["schemas"]["CohortTransitionSummary"][];
       rows: components["schemas"]["ImportPreflightRow"][];
     };
     ImportDefaults: {
@@ -2121,6 +2138,7 @@ export interface components {
       csv_text: string;
       academic_group_ids?: string[];
       confirm_auto_create_groups: boolean;
+      confirm_auto_create_sub_batches?: boolean;
       column_mapping?: {
         [key: string]: string;
       };

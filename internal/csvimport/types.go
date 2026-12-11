@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Operation identifies one of the 8 supported CSV bulk import workflows.
+// Operation identifies one of the 9 supported CSV bulk import workflows.
 type Operation string
 
 const (
@@ -18,24 +18,26 @@ const (
 	OpProgression              Operation = "PROGRESSION"
 	OpCorrection               Operation = "CORRECTION"
 	OpStudentConclude          Operation = "STUDENT_CONCLUDE"
+	OpSubBatchAssignment       Operation = "SUB_BATCH_ASSIGNMENT"
 	OpSubjectContextAssignment Operation = "SUBJECT_CONTEXT_ASSIGNMENT"
 	OpSpecialGroupMembership   Operation = "SPECIAL_GROUP_MEMBERSHIP"
 	OpEmployeeOnboarding       Operation = "EMPLOYEE_ONBOARDING"
 )
 
-// AllOperations defines the canonical display order of the 8 CSV templates.
+// AllOperations defines the canonical display order of the 9 CSV templates.
 var AllOperations = []Operation{
 	OpAcademicGroupCreate,
 	OpStudentOnboarding,
 	OpProgression,
 	OpCorrection,
 	OpStudentConclude,
+	OpSubBatchAssignment,
 	OpSubjectContextAssignment,
 	OpSpecialGroupMembership,
 	OpEmployeeOnboarding,
 }
 
-// Valid reports whether op is one of the 8 canonical CSV operations.
+// Valid reports whether op is one of the 9 canonical CSV operations.
 func (op Operation) Valid() bool {
 	switch op {
 	case OpAcademicGroupCreate,
@@ -43,6 +45,7 @@ func (op Operation) Valid() bool {
 		OpProgression,
 		OpCorrection,
 		OpStudentConclude,
+		OpSubBatchAssignment,
 		OpSubjectContextAssignment,
 		OpSpecialGroupMembership,
 		OpEmployeeOnboarding:
@@ -54,41 +57,41 @@ func (op Operation) Valid() bool {
 
 // Domain error codes returned by CSV import preflight and execution.
 const (
-	ErrCodeBadRequest                       = "BAD_REQUEST"
-	ErrCodeForbidden                        = "FORBIDDEN"
-	ErrCodeNotFound                         = "NOT_FOUND"
-	ErrCodeConflict                         = "CONFLICT"
-	ErrCodeInvalidOperation                 = "INVALID_CSV_OPERATION"
-	ErrCodeInvalidCSVHeaders                = "INVALID_CSV_HEADERS"
-	ErrCodeInvalidCSVFormat                 = "INVALID_CSV_FORMAT"
-	ErrCodeAutoCreateConfirmationRequired   = "AUTO_CREATE_CONFIRMATION_REQUIRED"
-	ErrCodeHierarchyNotConfigured           = "HIERARCHY_NOT_CONFIGURED"
-	ErrCodeDuplicateInFile                  = "DUPLICATE_IN_FILE"
-	ErrCodeInvalidColumnCount               = "INVALID_COLUMN_COUNT"
-	ErrCodeInvalidInput                     = "INVALID_INPUT"
-	ErrCodeInvalidDate                      = "INVALID_DATE"
-	ErrCodeInvalidTimestamp                 = "INVALID_TIMESTAMP"
-	ErrCodeInvalidRole                      = "INVALID_ROLE"
-	ErrCodeAffiliationRequired              = "AFFILIATION_REQUIRED"
-	ErrCodeEmailAlreadyExists               = "EMAIL_ALREADY_EXISTS"
-	ErrCodeEnrollmentAlreadyExists          = "ENROLLMENT_NUMBER_ALREADY_EXISTS"
-	ErrCodeEmployeeIDAlreadyExists          = "EMPLOYEE_ID_ALREADY_EXISTS"
-	ErrCodeEmployeeIDMismatch               = "EMPLOYEE_ID_MISMATCH"
-	ErrCodePersonNotFound                   = "PERSON_NOT_FOUND"
-	ErrCodePersonDeactivated                = "PERSON_DEACTIVATED"
-	ErrCodeStudentMismatch                  = "STUDENT_MISMATCH"
-	ErrCodeAcademicGroupNotFound            = "ACADEMIC_GROUP_NOT_FOUND"
-	ErrCodeSpecialGroupNotFound             = "SPECIAL_GROUP_NOT_FOUND"
-	ErrCodeGroupNotOpen                     = "GROUP_NOT_OPEN"
-	ErrCodeSubjectNameMismatch              = "SUBJECT_NAME_MISMATCH"
-	ErrCodeNoActivePlacement                = "NO_ACTIVE_PLACEMENT"
-	ErrCodeAlreadyInTargetGroup             = "ALREADY_IN_TARGET_GROUP"
-	ErrCodeActivePlacementExists            = "ACTIVE_PLACEMENT_EXISTS"
-	ErrCodePlacementOverlap                 = "PLACEMENT_OVERLAP"
-	ErrCodeInvalidPlacementInterval         = "INVALID_PLACEMENT_INTERVAL"
-	ErrCodePrefixValueConflict              = "PREFIX_VALUE_CONFLICT"
-	ErrCodeConflictingAutoCreateDates       = "CONFLICTING_AUTO_CREATE_DATES"
-	ErrCodeCSVLimitExceeded                 = "CSV_LIMIT_EXCEEDED"
+	ErrCodeBadRequest                     = "BAD_REQUEST"
+	ErrCodeForbidden                      = "FORBIDDEN"
+	ErrCodeNotFound                       = "NOT_FOUND"
+	ErrCodeConflict                       = "CONFLICT"
+	ErrCodeInvalidOperation               = "INVALID_CSV_OPERATION"
+	ErrCodeInvalidCSVHeaders              = "INVALID_CSV_HEADERS"
+	ErrCodeInvalidCSVFormat               = "INVALID_CSV_FORMAT"
+	ErrCodeAutoCreateConfirmationRequired = "AUTO_CREATE_CONFIRMATION_REQUIRED"
+	ErrCodeHierarchyNotConfigured         = "HIERARCHY_NOT_CONFIGURED"
+	ErrCodeDuplicateInFile                = "DUPLICATE_IN_FILE"
+	ErrCodeInvalidColumnCount             = "INVALID_COLUMN_COUNT"
+	ErrCodeInvalidInput                   = "INVALID_INPUT"
+	ErrCodeInvalidDate                    = "INVALID_DATE"
+	ErrCodeInvalidTimestamp               = "INVALID_TIMESTAMP"
+	ErrCodeInvalidRole                    = "INVALID_ROLE"
+	ErrCodeAffiliationRequired            = "AFFILIATION_REQUIRED"
+	ErrCodeEmailAlreadyExists             = "EMAIL_ALREADY_EXISTS"
+	ErrCodeEnrollmentAlreadyExists        = "ENROLLMENT_NUMBER_ALREADY_EXISTS"
+	ErrCodeEmployeeIDAlreadyExists        = "EMPLOYEE_ID_ALREADY_EXISTS"
+	ErrCodeEmployeeIDMismatch             = "EMPLOYEE_ID_MISMATCH"
+	ErrCodePersonNotFound                 = "PERSON_NOT_FOUND"
+	ErrCodePersonDeactivated              = "PERSON_DEACTIVATED"
+	ErrCodeStudentMismatch                = "STUDENT_MISMATCH"
+	ErrCodeAcademicGroupNotFound          = "ACADEMIC_GROUP_NOT_FOUND"
+	ErrCodeSpecialGroupNotFound           = "SPECIAL_GROUP_NOT_FOUND"
+	ErrCodeGroupNotOpen                   = "GROUP_NOT_OPEN"
+	ErrCodeSubjectNameMismatch            = "SUBJECT_NAME_MISMATCH"
+	ErrCodeNoActivePlacement              = "NO_ACTIVE_PLACEMENT"
+	ErrCodeAlreadyInTargetGroup           = "ALREADY_IN_TARGET_GROUP"
+	ErrCodeActivePlacementExists          = "ACTIVE_PLACEMENT_EXISTS"
+	ErrCodePlacementOverlap               = "PLACEMENT_OVERLAP"
+	ErrCodeInvalidPlacementInterval       = "INVALID_PLACEMENT_INTERVAL"
+	ErrCodePrefixValueConflict            = "PREFIX_VALUE_CONFLICT"
+	ErrCodeConflictingAutoCreateDates     = "CONFLICTING_AUTO_CREATE_DATES"
+	ErrCodeCSVLimitExceeded               = "CSV_LIMIT_EXCEEDED"
 )
 
 // Error represents a request-level domain failure mapped to an HTTP status.
@@ -154,6 +157,22 @@ type AutoCreateGroupPreview struct {
 	EffectiveTo   *time.Time
 }
 
+// AutoCreateSubBatchPreview represents a missing AcademicSubBatch that will be created upon confirmation.
+type AutoCreateSubBatchPreview struct {
+	AcademicGroupID    *uuid.UUID
+	CanonicalKey       string
+	AcademicGroupLabel string
+	SubBatchName       string
+}
+
+// CohortTransitionSummary aggregates student progression counts per target cohort.
+type CohortTransitionSummary struct {
+	TargetGroupID  *uuid.UUID
+	TargetLabel    string
+	StudentCount   int
+	IsIntakeChange bool
+}
+
 // ImportDefaults supplies batch-level defaults (pinned tiers and dates/timestamps) for CSV imports.
 type ImportDefaults struct {
 	DefaultTiers  map[string]*string
@@ -190,16 +209,18 @@ type PreflightRow struct {
 
 // PreflightResult contains Stage 1-3 outputs prior to confirmed Stage 4 execution.
 type PreflightResult struct {
-	Operation           Operation
-	Headers             []string
-	IgnoredColumns      []string
-	TotalRows           int
-	ValidRows           int
-	SkippedExistingRows int
-	InvalidRows         int
-	PreviewTruncated    bool
-	AutoCreateGroups    []AutoCreateGroupPreview
-	Rows                []PreflightRow
+	Operation            Operation
+	Headers              []string
+	IgnoredColumns       []string
+	TotalRows            int
+	ValidRows            int
+	SkippedExistingRows  int
+	InvalidRows          int
+	PreviewTruncated     bool
+	AutoCreateGroups     []AutoCreateGroupPreview
+	AutoCreateSubBatches []AutoCreateSubBatchPreview
+	CohortTransitions    []CohortTransitionSummary
+	Rows                 []PreflightRow
 }
 
 // ExecuteRowStatus represents Stage 4 execution status for one CSV row.
@@ -245,12 +266,13 @@ type rowFailure struct {
 }
 
 type validatedRow struct {
-	rowNumber        int
-	values           map[string]string
-	skippedExisting  bool
-	failure          *rowFailure
-	autoCreateTarget *AutoCreateGroupPreview
-	parsed           any
+	rowNumber          int
+	values             map[string]string
+	skippedExisting    bool
+	failure            *rowFailure
+	autoCreateTarget   *AutoCreateGroupPreview
+	autoCreateSubBatch *AutoCreateSubBatchPreview
+	parsed             any
 }
 
 type academicGroupCreateData struct {
@@ -267,6 +289,7 @@ type studentOnboardingData struct {
 	enrollmentNumber string
 	canonicalKey     string
 	tiers            map[string]*string
+	subBatchName     *string
 	startedAt        time.Time
 	effectiveFrom    time.Time
 	effectiveTo      *time.Time
@@ -275,8 +298,12 @@ type studentOnboardingData struct {
 type progressionData struct {
 	studentID          uuid.UUID
 	activeMembershipID uuid.UUID
+	sourceGroupID      uuid.UUID
+	targetGroupID      *uuid.UUID
 	canonicalKey       string
+	targetLabel        string
 	tiers              map[string]*string
+	subBatchName       *string
 	effectiveAt        time.Time
 	effectiveFrom      time.Time
 	effectiveTo        *time.Time
@@ -286,11 +313,22 @@ type correctionData struct {
 	studentID          uuid.UUID
 	activeMembershipID uuid.UUID
 	targetGroupID      uuid.UUID
+	subBatchID         *uuid.UUID
+	clearSubBatch      bool
 }
 
 type studentConcludeData struct {
 	studentID          uuid.UUID
 	activeMembershipID uuid.UUID
+	effectiveAt        time.Time
+}
+
+type subBatchAssignmentData struct {
+	studentID          uuid.UUID
+	activeMembershipID uuid.UUID
+	activeGroupID      uuid.UUID
+	subBatchName       *string
+	clearSubBatch      bool
 	effectiveAt        time.Time
 }
 

@@ -125,6 +125,7 @@ const (
 	SPECIALGROUPMEMBERSHIP   CsvOperation = "SPECIAL_GROUP_MEMBERSHIP"
 	STUDENTCONCLUDE          CsvOperation = "STUDENT_CONCLUDE"
 	STUDENTONBOARDING        CsvOperation = "STUDENT_ONBOARDING"
+	SUBBATCHASSIGNMENT       CsvOperation = "SUB_BATCH_ASSIGNMENT"
 	SUBJECTCONTEXTASSIGNMENT CsvOperation = "SUBJECT_CONTEXT_ASSIGNMENT"
 )
 
@@ -144,6 +145,8 @@ func (e CsvOperation) Valid() bool {
 	case STUDENTCONCLUDE:
 		return true
 	case STUDENTONBOARDING:
+		return true
+	case SUBBATCHASSIGNMENT:
 		return true
 	case SUBJECTCONTEXTASSIGNMENT:
 		return true
@@ -605,6 +608,14 @@ type AutoCreateGroupPreview struct {
 	Tiers         TierValueMap        `json:"tiers"`
 }
 
+// AutoCreateSubBatchPreview defines model for AutoCreateSubBatchPreview.
+type AutoCreateSubBatchPreview struct {
+	AcademicGroupId    *openapi_types.UUID `json:"academic_group_id"`
+	AcademicGroupLabel string              `json:"academic_group_label"`
+	CanonicalKey       string              `json:"canonical_key"`
+	SubBatchName       string              `json:"sub_batch_name"`
+}
+
 // BatchCreateAcademicGroupsRequest defines model for BatchCreateAcademicGroupsRequest.
 type BatchCreateAcademicGroupsRequest struct {
 	EffectiveFrom openapi_types.Date  `json:"effective_from"`
@@ -770,6 +781,14 @@ type BulkPromoteTierValueMap struct {
 	TierKey string            `json:"tier_key"`
 }
 
+// CohortTransitionSummary defines model for CohortTransitionSummary.
+type CohortTransitionSummary struct {
+	IsIntakeChange bool                `json:"is_intake_change"`
+	StudentCount   int                 `json:"student_count"`
+	TargetGroupId  *openapi_types.UUID `json:"target_group_id"`
+	TargetLabel    string              `json:"target_label"`
+}
+
 // CompleteUploadRequest defines model for CompleteUploadRequest.
 type CompleteUploadRequest struct {
 	FileId openapi_types.UUID `json:"file_id"`
@@ -872,13 +891,14 @@ type ErrorResponse struct {
 
 // ExecuteImportRequest defines model for ExecuteImportRequest.
 type ExecuteImportRequest struct {
-	AcademicGroupIds        *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
-	ColumnMapping           *map[string]string    `json:"column_mapping,omitempty"`
-	ConfirmAutoCreateGroups bool                  `json:"confirm_auto_create_groups"`
-	CsvText                 string                `json:"csv_text"`
-	Defaults                *ImportDefaults       `json:"defaults,omitempty"`
-	Operation               CsvOperation          `json:"operation"`
-	SkipAlreadyOnboarded    *bool                 `json:"skip_already_onboarded,omitempty"`
+	AcademicGroupIds            *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
+	ColumnMapping               *map[string]string    `json:"column_mapping,omitempty"`
+	ConfirmAutoCreateGroups     bool                  `json:"confirm_auto_create_groups"`
+	ConfirmAutoCreateSubBatches *bool                 `json:"confirm_auto_create_sub_batches,omitempty"`
+	CsvText                     string                `json:"csv_text"`
+	Defaults                    *ImportDefaults       `json:"defaults,omitempty"`
+	Operation                   CsvOperation          `json:"operation"`
+	SkipAlreadyOnboarded        *bool                 `json:"skip_already_onboarded,omitempty"`
 }
 
 // FileObject defines model for FileObject.
@@ -966,16 +986,18 @@ type ImportExecuteRowStatus string
 
 // ImportPreflightResponse defines model for ImportPreflightResponse.
 type ImportPreflightResponse struct {
-	AutoCreateGroups    []AutoCreateGroupPreview `json:"auto_create_groups"`
-	Headers             []string                 `json:"headers"`
-	IgnoredColumns      []string                 `json:"ignored_columns"`
-	InvalidRows         int                      `json:"invalid_rows"`
-	Operation           CsvOperation             `json:"operation"`
-	PreviewTruncated    bool                     `json:"preview_truncated"`
-	Rows                []ImportPreflightRow     `json:"rows"`
-	SkippedExistingRows int                      `json:"skipped_existing_rows"`
-	TotalRows           int                      `json:"total_rows"`
-	ValidRows           int                      `json:"valid_rows"`
+	AutoCreateGroups     []AutoCreateGroupPreview     `json:"auto_create_groups"`
+	AutoCreateSubBatches *[]AutoCreateSubBatchPreview `json:"auto_create_sub_batches,omitempty"`
+	CohortTransitions    *[]CohortTransitionSummary   `json:"cohort_transitions,omitempty"`
+	Headers              []string                     `json:"headers"`
+	IgnoredColumns       []string                     `json:"ignored_columns"`
+	InvalidRows          int                          `json:"invalid_rows"`
+	Operation            CsvOperation                 `json:"operation"`
+	PreviewTruncated     bool                         `json:"preview_truncated"`
+	Rows                 []ImportPreflightRow         `json:"rows"`
+	SkippedExistingRows  int                          `json:"skipped_existing_rows"`
+	TotalRows            int                          `json:"total_rows"`
+	ValidRows            int                          `json:"valid_rows"`
 }
 
 // ImportPreflightRow defines model for ImportPreflightRow.

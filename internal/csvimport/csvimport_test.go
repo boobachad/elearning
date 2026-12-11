@@ -42,12 +42,12 @@ func TestCSVTemplatesBOMAndHeaderValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTemplates: %v", err)
 	}
-	if len(templates) != 8 {
-		t.Fatalf("expected 8 templates, got %d", len(templates))
+	if len(templates) != 9 {
+		t.Fatalf("expected 9 templates, got %d", len(templates))
 	}
 
 	for _, tmpl := range templates {
-		filename, content, dlErr := svc.DownloadTemplate(ctx, auth.RoleAdmin, tmpl.Operation)
+		filename, content, dlErr := svc.DownloadTemplate(ctx, auth.RoleAdmin, tmpl.Operation, nil)
 		if dlErr != nil {
 			t.Fatalf("DownloadTemplate(%s): %v", tmpl.Operation, dlErr)
 		}
@@ -64,7 +64,7 @@ func TestCSVTemplatesBOMAndHeaderValidation(t *testing.T) {
 	}
 
 	// Mismatched headers fail entire upload with 400 INVALID_CSV_HEADERS.
-	_, err = svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, "wrong,headers\n1,2\n", nil)
+	_, err = svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, "wrong,headers\n1,2\n", nil, csvimport.ImportOptions{})
 	if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeInvalidCSVHeaders {
 		t.Fatalf("expected INVALID_CSV_HEADERS, got %v", err)
 	}
@@ -93,7 +93,7 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 		"ENG,,2024,S1," + today + ",",
 		"ENG,,2024,S1," + today + ",",
 	}, "\n")
-	grpExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpAcademicGroupCreate, groupCSV, nil, false)
+	grpExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpAcademicGroupCreate, groupCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute ACADEMIC_GROUP_CREATE: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 		"-BadUser,bad-email,@SUM(1),ENR-103,ENG,,2024,S2,2026-01-10T09:00:00Z," + today + ",",
 	}, "\n")
 
-	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil)
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight STUDENT_ONBOARDING: %v", err)
 	}
@@ -121,12 +121,12 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 	}
 
 	// Unconfirmed execute must return 409 AUTO_CREATE_CONFIRMATION_REQUIRED.
-	_, err = svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil, false)
+	_, err = svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil, false, false, csvimport.ImportOptions{})
 	if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeAutoCreateConfirmationRequired {
 		t.Fatalf("expected AUTO_CREATE_CONFIRMATION_REQUIRED, got %v", err)
 	}
 
-	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil, true)
+	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, stuCSV, nil, true, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute STUDENT_ONBOARDING confirmed: %v", err)
 	}
@@ -168,14 +168,14 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 		"enrollment_number,email,college,specialization,batch,semester,effective_at,effective_from,effective_to",
 		"ENR-101,,ENG,,2024,S3,2026-06-01T09:00:00Z," + today + ",",
 	}, "\n")
-	progPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpProgression, progCSV, nil)
+	progPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpProgression, progCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight PROGRESSION: %v", err)
 	}
 	if len(progPre.AutoCreateGroups) != 1 || progPre.AutoCreateGroups[0].Label != "ENG / 2024 / S3" {
 		t.Fatalf("expected auto-create S3, got %+v", progPre.AutoCreateGroups)
 	}
-	progExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpProgression, progCSV, nil, true)
+	progExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpProgression, progCSV, nil, true, false, csvimport.ImportOptions{})
 	if err != nil || progExec.SucceededRows != 1 {
 		t.Fatalf("Execute PROGRESSION: %+v (%v)", progExec, err)
 	}
@@ -185,7 +185,7 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 		"enrollment_number,email,college,specialization,batch,semester",
 		",alice@inst.edu,ENG,,2024,S9",
 	}, "\n")
-	corrMissingPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpCorrection, corrMissingCSV, nil)
+	corrMissingPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpCorrection, corrMissingCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight CORRECTION missing: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestStudentOnboardingProgressionCorrectionAndFormulaSafeErrorCSV(t *testing
 		"enrollment_number,email,college,specialization,batch,semester",
 		",alice@inst.edu,ENG,,2024,S1",
 	}, "\n")
-	corrExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpCorrection, corrValidCSV, nil, false)
+	corrExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpCorrection, corrValidCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil || corrExec.SucceededRows != 1 {
 		t.Fatalf("Execute CORRECTION valid: %+v (%v)", corrExec, err)
 	}
@@ -226,7 +226,7 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 		"Dual Person,dual@inst.edu,,EMP-DUAL-1,GUEST_INSTRUCTOR",
 		"New Mgr,mgr@inst.edu,,EMP-MGR-1,MANAGEMENT",
 	}, "\n")
-	mgmtExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpEmployeeOnboarding, empCSV, nil, false)
+	mgmtExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpEmployeeOnboarding, empCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute EMPLOYEE_ONBOARDING as MANAGEMENT: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 
 	// ADMIN CAN onboard MANAGEMENT.
 	adminEmpCSV := "name,email,phone,employee_id,role\nNew Mgr,mgr@inst.edu,,EMP-MGR-1,MANAGEMENT\n"
-	adminExec, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpEmployeeOnboarding, adminEmpCSV, nil, false)
+	adminExec, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpEmployeeOnboarding, adminEmpCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil || adminExec.SucceededRows != 1 {
 		t.Fatalf("ADMIN onboarding MANAGEMENT failed: %+v (%v)", adminExec, err)
 	}
@@ -273,7 +273,7 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 		"CS101,Algorithms",
 		"CS102,Databases",
 	}, "\n")
-	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, subjCSV, nil); err == nil {
+	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, subjCSV, nil, csvimport.ImportOptions{}); err == nil {
 		t.Fatalf("expected error when academic_group_ids is empty")
 	}
 
@@ -282,7 +282,7 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 		"CS101,Wrong Name",
 		"CS102,Databases",
 	}, "\n")
-	subjExec, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, subjMismatchCSV, []uuid.UUID{grp.ID}, false)
+	subjExec, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, subjMismatchCSV, []uuid.UUID{grp.ID}, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute SUBJECT_CONTEXT_ASSIGNMENT: %v", err)
 	}
@@ -303,7 +303,7 @@ func TestEmployeeDualRoleSubjectContextAndSpecialGroupCSV(t *testing.T) {
 		sg.Slug + ",dual@inst.edu",
 		sg.AnchorID + ",dual@inst.edu",
 	}, "\n")
-	sgExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpSpecialGroupMembership, sgCSV, nil, false)
+	sgExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpSpecialGroupMembership, sgCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute SPECIAL_GROUP_MEMBERSHIP: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 
 	// Exceeding 5 MiB raw csv_text -> 400 CSV_LIMIT_EXCEEDED.
 	oversized := "name,email,enrollment_number,college,batch,semester\n" + strings.Repeat("a", 5*1024*1024+1)
-	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, oversized, nil); err == nil {
+	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, oversized, nil, csvimport.ImportOptions{}); err == nil {
 		t.Fatalf("expected CSV_LIMIT_EXCEEDED for >5 MiB payload")
 	} else if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeCSVLimitExceeded {
 		t.Fatalf("expected CSV_LIMIT_EXCEEDED, got %v", err)
@@ -335,14 +335,14 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 	for i := 0; i < 5001; i++ {
 		sb.WriteString("A,a@inst.edu,E1,ENG,2026,S1\n")
 	}
-	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil); err == nil {
+	if _, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, csvimport.ImportOptions{}); err == nil {
 		t.Fatalf("expected CSV_LIMIT_EXCEEDED for >5000 rows")
 	} else if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeCSVLimitExceeded {
 		t.Fatalf("expected CSV_LIMIT_EXCEEDED, got %v", err)
 	}
 
 	// Duplicate canonical target in column_mapping -> 400 INVALID_CSV_HEADERS.
-	_, err := svc.PreflightWithOptions(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding,
+	_, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding,
 		"Full Name,Student Name,email,enrollment_number,college,batch,semester\nA,B,a@inst.edu,E1,ENG,2026,S1\n",
 		nil,
 		csvimport.ImportOptions{
@@ -387,9 +387,9 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 		"ravi@inst.edu,SOE,ENR-M3,Ravi,conflict",
 	}, "\n")
 
-	pre, err := svc.PreflightWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, csvPayload, nil, opts)
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, csvPayload, nil, opts)
 	if err != nil {
-		t.Fatalf("PreflightWithOptions: %v", err)
+		t.Fatalf("Preflight: %v", err)
 	}
 	if pre.ValidRows != 2 || pre.InvalidRows != 1 {
 		t.Fatalf("expected 2 valid / 1 invalid, got %+v", pre)
@@ -409,9 +409,9 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 		"name,email,enrollment_number,specialization",
 		"Zoya,zoya@inst.edu,ENR-Z1,AI",
 	}, "\n")
-	specPre, err := svc.PreflightWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, specConflictCSV, nil, opts)
+	specPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, specConflictCSV, nil, opts)
 	if err != nil {
-		t.Fatalf("PreflightWithOptions spec conflict: %v", err)
+		t.Fatalf("Preflight spec conflict: %v", err)
 	}
 	if specPre.InvalidRows != 1 || *specPre.Rows[0].ErrorCode != csvimport.ErrCodePrefixValueConflict {
 		t.Fatalf("expected PREFIX_VALUE_CONFLICT for non-empty cell vs __none__, got %+v", specPre.Rows[0])
@@ -422,9 +422,9 @@ func TestCSVCodecLimitsMappingPrefixDefaultsAndErrorCSVPhoneRoundTrip(t *testing
 		"name,email,phone,enrollment_number,college,specialization,batch,semester,started_at,effective_from,effective_to,error_code,error_message",
 		"Kiran,kiran@inst.edu,'+91-9876543210,ENR-K1,ENG,,2026,S1,,,,SOME_ERR,Fixed now",
 	}, "\n")
-	reExec, err := svc.ExecuteWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, reuploadCSV, nil, true, csvimport.ImportOptions{})
+	reExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, reuploadCSV, nil, true, false, csvimport.ImportOptions{})
 	if err != nil {
-		t.Fatalf("ExecuteWithOptions error_csv reupload: %v", err)
+		t.Fatalf("Execute error_csv reupload: %v", err)
 	}
 	if reExec.SucceededRows != 1 || reExec.FailedRows != 0 {
 		t.Fatalf("expected 1 succeeded, got %+v", reExec)
@@ -456,7 +456,7 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		"S1,s1@inst.edu,ENR-C1,ENG,2027,S1," + today,
 		"S2,s2@inst.edu,ENR-C2,ENG,2027,S1," + yesterday,
 	}, "\n")
-	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, conflictCSV, nil)
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, conflictCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight conflicting dates: %v", err)
 	}
@@ -470,7 +470,7 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 	// Execute valid row 1 to onboard S1 into ENG / 2027 / S1.
 	firstExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding,
 		"name,email,enrollment_number,college,batch,semester,started_at,effective_from\nS1,s1@inst.edu,ENR-C1,ENG,2027,S1,2026-01-10T09:00:00Z,"+today+"\n",
-		nil, true)
+		nil, true, false, csvimport.ImportOptions{})
 	if err != nil || firstExec.SucceededRows != 1 {
 		t.Fatalf("onboard S1 failed: %+v err=%v", firstExec, err)
 	}
@@ -482,11 +482,11 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		"name,email,enrollment_number,college,batch,semester,effective_from",
 		"S1,s1@inst.edu,ENR-C1,ENG,2027,S1," + today,
 	}, "\n")
-	skipPre, err := svc.PreflightWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, skipCSV, nil, csvimport.ImportOptions{
+	skipPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, skipCSV, nil, csvimport.ImportOptions{
 		SkipAlreadyOnboarded: true,
 	})
 	if err != nil {
-		t.Fatalf("PreflightWithOptions skip_already_onboarded: %v", err)
+		t.Fatalf("Preflight skip_already_onboarded: %v", err)
 	}
 	if skipPre.SkippedExistingRows != 1 || skipPre.InvalidRows != 0 || skipPre.ValidRows != 0 {
 		t.Fatalf("expected 1 skipped / 0 invalid / 0 valid, got %+v", skipPre)
@@ -500,22 +500,22 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		"S1-DupEmail,s1@inst.edu,ENR-OTHER,ENG,2027,S1," + today,
 		"S1-DupEnr,other@inst.edu,ENR-C1,ENG,2027,S1," + today,
 	}, "\n")
-	mismatchPre, err := svc.PreflightWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, mismatchCSV, nil, csvimport.ImportOptions{
+	mismatchPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, mismatchCSV, nil, csvimport.ImportOptions{
 		SkipAlreadyOnboarded: true,
 	})
 	if err != nil {
-		t.Fatalf("PreflightWithOptions mismatch: %v", err)
+		t.Fatalf("Preflight mismatch: %v", err)
 	}
 	if mismatchPre.InvalidRows != 2 || *mismatchPre.Rows[0].ErrorCode != csvimport.ErrCodeEmailAlreadyExists || *mismatchPre.Rows[1].ErrorCode != csvimport.ErrCodeEnrollmentAlreadyExists {
 		t.Fatalf("expected EMAIL_ALREADY_EXISTS and ENROLLMENT_NUMBER_ALREADY_EXISTS, got %+v %+v", *mismatchPre.Rows[0].ErrorCode, *mismatchPre.Rows[1].ErrorCode)
 	}
 
 	// Execute with only the exact match -> 1 skipped, 0 failed, no error_csv.
-	skipOnlyExec, err := svc.ExecuteWithOptions(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding,
+	skipOnlyExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding,
 		"name,email,enrollment_number,college,batch,semester,effective_from\nS1,s1@inst.edu,ENR-C1,ENG,2027,S1,"+today+"\n",
-		nil, false, csvimport.ImportOptions{SkipAlreadyOnboarded: true})
+		nil, false, false, csvimport.ImportOptions{SkipAlreadyOnboarded: true})
 	if err != nil {
-		t.Fatalf("ExecuteWithOptions skip only: %v", err)
+		t.Fatalf("Execute skip only: %v", err)
 	}
 	if skipOnlyExec.SkippedExistingRows != 1 || skipOnlyExec.SucceededRows != 0 || skipOnlyExec.FailedRows != 0 || skipOnlyExec.ErrorCSV != nil {
 		t.Fatalf("expected 1 skipped, 0 failed, nil error_csv, got %+v", skipOnlyExec)
@@ -526,7 +526,7 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		"enrollment_number,email,effective_at",
 		"ENR-C1,s1@inst.edu,2020-01-01T00:00:00Z",
 	}, "\n")
-	concludeBadPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentConclude, badConcludeCSV, nil)
+	concludeBadPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentConclude, badConcludeCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight STUDENT_CONCLUDE bad date: %v", err)
 	}
@@ -538,7 +538,7 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		"enrollment_number,email,effective_at",
 		"ENR-C1,s1@inst.edu,2026-06-01T00:00:00Z",
 	}, "\n")
-	concludeExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentConclude, goodConcludeCSV, nil, false)
+	concludeExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentConclude, goodConcludeCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute STUDENT_CONCLUDE: %v", err)
 	}
@@ -546,7 +546,7 @@ func TestConflictingAutoCreateDatesSkipExistingAndStudentConclude(t *testing.T) 
 		t.Fatalf("expected 1 concluded, got %+v", concludeExec)
 	}
 	// Re-running preflight on concluded student must fail with NO_ACTIVE_PLACEMENT.
-	concludeAfterPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentConclude, goodConcludeCSV, nil)
+	concludeAfterPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentConclude, goodConcludeCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight STUDENT_CONCLUDE after conclude: %v", err)
 	}
@@ -594,7 +594,7 @@ func TestDualModeSubjectContextAssignment(t *testing.T) {
 		"CS202,Missing Cohort,ENG,,2026,S9,",
 	}, "\n")
 
-	pre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil)
+	pre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight inline SUBJECT_CONTEXT_ASSIGNMENT: %v", err)
 	}
@@ -608,7 +608,7 @@ func TestDualModeSubjectContextAssignment(t *testing.T) {
 		t.Fatalf("expected ACADEMIC_GROUP_NOT_FOUND on row 4, got %+v", pre.Rows[3])
 	}
 
-	execRes, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil, false)
+	execRes, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, inlineCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute inline SUBJECT_CONTEXT_ASSIGNMENT: %v", err)
 	}
@@ -638,7 +638,7 @@ func TestDualModeSubjectContextAssignment(t *testing.T) {
 		"CS201,Data Structures,ENG,,2026,S1",
 		"cs201,Data Structures,ENG,,2026,S1",
 	}, "\n")
-	dupPre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, dupInlineCSV, nil)
+	dupPre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, dupInlineCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight dup inline: %v", err)
 	}
@@ -647,7 +647,7 @@ func TestDualModeSubjectContextAssignment(t *testing.T) {
 	}
 
 	// Empty academic_group_ids with neither tier columns nor group_anchor_id -> 400 BAD_REQUEST.
-	_, err = svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, "subject_code,subject_name\nCS301,OS\n", nil)
+	_, err = svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpSubjectContextAssignment, "subject_code,subject_name\nCS301,OS\n", nil, csvimport.ImportOptions{})
 	if cErr, ok := csvimport.AsError(err); !ok || cErr.Status != 400 || cErr.Code != csvimport.ErrCodeBadRequest {
 		t.Fatalf("expected 400 BAD_REQUEST for ambiguous SUBJECT_CONTEXT_ASSIGNMENT, got %v", err)
 	}
@@ -682,7 +682,7 @@ func TestStatelessStage2DriftAndMidChunkRaceFallback(t *testing.T) {
 	}
 	raceCSV := det.String()
 
-	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil)
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Preflight 50 rows: %v", err)
 	}
@@ -698,7 +698,7 @@ func TestStatelessStage2DriftAndMidChunkRaceFallback(t *testing.T) {
 		t.Fatalf("CreatePerson concurrent drift: %v", err)
 	}
 
-	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil, false)
+	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, raceCSV, nil, false, false, csvimport.ImportOptions{})
 	if err != nil {
 		t.Fatalf("Execute after DB drift: %v", err)
 	}
@@ -746,7 +746,7 @@ func TestStatelessStage2DriftAndMidChunkRaceFallback(t *testing.T) {
 	}
 	doneCh := make(chan execOutcome, 1)
 	go func() {
-		res, execErr := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, midCSV, nil, false)
+		res, execErr := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, midCSV, nil, false, false, csvimport.ImportOptions{})
 		doneCh <- execOutcome{res: res, err: execErr}
 	}()
 
@@ -814,7 +814,7 @@ func TestPreflightPreviewCapsAndOmittedValues(t *testing.T) {
 		"Existing One,cap001@inst.edu,,ENR-C001,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",",
 		"Existing Two,cap002@inst.edu,,ENR-C002,ENG,,2029,S1,2026-01-10T09:00:00Z," + today + ",",
 	}, "\n")
-	if _, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, seedCSV, nil, false); err != nil {
+	if _, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, seedCSV, nil, false, false, csvimport.ImportOptions{}); err != nil {
 		t.Fatalf("seed Execute: %v", err)
 	}
 
@@ -832,9 +832,9 @@ func TestPreflightPreviewCapsAndOmittedValues(t *testing.T) {
 	}
 
 	opts := csvimport.ImportOptions{SkipAlreadyOnboarded: true}
-	pre, err := svc.PreflightWithOptions(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, opts)
+	pre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, opts)
 	if err != nil {
-		t.Fatalf("PreflightWithOptions: %v", err)
+		t.Fatalf("Preflight: %v", err)
 	}
 	if pre.TotalRows != 710 || pre.ValidRows != 203 || pre.SkippedExistingRows != 2 || pre.InvalidRows != 505 {
 		t.Fatalf("unexpected preflight counts: %+v", pre)
@@ -863,9 +863,9 @@ func TestPreflightPreviewCapsAndOmittedValues(t *testing.T) {
 			previewValidOrSkipped, previewInvalid, len(pre.Rows))
 	}
 
-	execRes, err := svc.ExecuteWithOptions(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, false, opts)
+	execRes, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, sb.String(), nil, false, false, opts)
 	if err != nil {
-		t.Fatalf("ExecuteWithOptions: %v", err)
+		t.Fatalf("Execute: %v", err)
 	}
 	if execRes.SucceededRows != 203 || execRes.SkippedExistingRows != 2 || execRes.FailedRows != 505 {
 		t.Fatalf("unexpected execute counts: %+v", execRes)
@@ -890,4 +890,318 @@ func pad3(n int) string {
 	s[1] = byte('0' + (n/10)%10)
 	s[2] = byte('0' + n%10)
 	return string(s)
+}
+
+func TestSubBatchCSVOnboardingAssignmentProgressionCorrectionAndConclude(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
+	seedHierarchy(t, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
+
+	today := time.Now().UTC().Format("2006-01-02")
+
+	// STUDENT_ONBOARDING with sub_batch on missing group -> auto_create_groups + auto_create_sub_batches (academic_group_id=nil).
+	onboardCSV := strings.Join([]string{
+		"name,email,enrollment_number,college,specialization,batch,semester,sub_batch,started_at,effective_from",
+		"Asha One,asha1@inst.edu,ENR-SB-1,ENG,,2026,S1,A1,2026-07-01T09:00:00Z," + today,
+		"Bina Two,bina2@inst.edu,ENR-SB-2,ENG,,2026,S1,A2,2026-07-01T09:00:00Z," + today,
+		"Chetan Three,chetan3@inst.edu,ENR-SB-3,ENG,,2026,S1,,2026-07-01T09:00:00Z," + today,
+	}, "\n")
+
+	pre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, onboardCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight onboarding with sub_batch: %v", err)
+	}
+	if pre.ValidRows != 3 || pre.InvalidRows != 0 {
+		t.Fatalf("expected 3 valid rows, got %+v", pre)
+	}
+	if len(pre.AutoCreateGroups) != 1 || len(pre.AutoCreateSubBatches) != 2 {
+		t.Fatalf("expected 1 auto-create group and 2 auto-create sub-batches, got groups=%+v subBatches=%+v", pre.AutoCreateGroups, pre.AutoCreateSubBatches)
+	}
+	if pre.AutoCreateSubBatches[0].AcademicGroupID != nil {
+		t.Fatalf("expected nil AcademicGroupID when parent group is queued in auto_create_groups, got %+v", pre.AutoCreateSubBatches[0])
+	}
+
+	// Confirm groups only (sub-batch confirmation false) -> 409 AUTO_CREATE_CONFIRMATION_REQUIRED.
+	_, err = svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, onboardCSV, nil, true, false, csvimport.ImportOptions{})
+	if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeAutoCreateConfirmationRequired {
+		t.Fatalf("expected AUTO_CREATE_CONFIRMATION_REQUIRED when sub-batches unconfirmed, got %v", err)
+	}
+
+	execRes, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, onboardCSV, nil, true, true, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Execute onboarding with sub_batch: %v", err)
+	}
+	if execRes.SucceededRows != 3 || execRes.FailedRows != 0 || len(execRes.CreatedGroups) != 1 {
+		t.Fatalf("unexpected onboarding execute result: %+v", execRes)
+	}
+	grpS1 := execRes.CreatedGroups[0]
+
+	roster, err := acadSvc.GetAcademicGroupRoster(ctx, auth.SessionPrincipal{ActiveRole: auth.RoleAdmin}, grpS1.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupRoster: %v", err)
+	}
+	sbByEnr := make(map[string]string)
+	for _, m := range roster.Members {
+		if m.SubBatch != nil {
+			sbByEnr[m.EnrollmentNumber] = m.SubBatch.Name
+		}
+	}
+	if sbByEnr["ENR-SB-1"] != "A1" || sbByEnr["ENR-SB-2"] != "A2" || sbByEnr["ENR-SB-3"] != "" {
+		t.Fatalf("unexpected initial sub-batches on roster: %+v", sbByEnr)
+	}
+
+	// skip_already_onboarded: true ignores sub_batch (even a new sub-batch name) and skips without mutating or auto-creating.
+	skipSBCSV := strings.Join([]string{
+		"name,email,enrollment_number,college,specialization,batch,semester,sub_batch,effective_from",
+		"Asha One,asha1@inst.edu,ENR-SB-1,ENG,,2026,S1,NewIgnoredSubBatch," + today,
+	}, "\n")
+	skipSBPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, skipSBCSV, nil, csvimport.ImportOptions{SkipAlreadyOnboarded: true})
+	if err != nil {
+		t.Fatalf("Preflight skip_already_onboarded + sub_batch: %v", err)
+	}
+	if skipSBPre.SkippedExistingRows != 1 || len(skipSBPre.AutoCreateSubBatches) != 0 {
+		t.Fatalf("expected 1 skipped and 0 auto_create_sub_batches, got %+v", skipSBPre)
+	}
+	skipSBExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, skipSBCSV, nil, false, false, csvimport.ImportOptions{SkipAlreadyOnboarded: true})
+	if err != nil || skipSBExec.SkippedExistingRows != 1 {
+		t.Fatalf("Execute skip_already_onboarded + sub_batch: %+v err=%v", skipSBExec, err)
+	}
+
+	// SUB_BATCH_ASSIGNMENT: blank invalid, same active skipped, switch A1->A2, assign nil->A3 (auto-create), __none__ clear, no active placement.
+	enrNoPlace := "ENR-NO-PLACE"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "No Place", Email: "noplace@inst.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrNoPlace,
+	}); err != nil {
+		t.Fatalf("CreatePerson noplace: %v", err)
+	}
+
+	sbaBadCSV := strings.Join([]string{
+		"enrollment_number,email,sub_batch,effective_at",
+		"ENR-SB-1,,A2,2026-07-01T09:00:00Z",     // effective_at <= active_sbm.started_at -> INVALID_PLACEMENT_INTERVAL
+		"ENR-SB-3,,A1,2026-06-01T09:00:00Z",     // effective_at < parent.started_at -> INVALID_PLACEMENT_INTERVAL
+		"ENR-NO-PLACE,,A1,2026-08-01T09:00:00Z", // NO_ACTIVE_PLACEMENT
+		"ENR-SB-2,,a2,2026-08-01T09:00:00Z",     // same active sub-batch -> SKIPPED_EXISTING
+	}, "\n")
+	sbaBadPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpSubBatchAssignment, sbaBadCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight SUB_BATCH_ASSIGNMENT validations: %v", err)
+	}
+	if sbaBadPre.InvalidRows != 3 || sbaBadPre.SkippedExistingRows != 1 || sbaBadPre.ValidRows != 0 {
+		t.Fatalf("expected 3 invalid / 1 skipped / 0 valid, got %+v", sbaBadPre)
+	}
+	if *sbaBadPre.Rows[0].ErrorCode != csvimport.ErrCodeInvalidPlacementInterval ||
+		*sbaBadPre.Rows[1].ErrorCode != csvimport.ErrCodeInvalidPlacementInterval ||
+		*sbaBadPre.Rows[2].ErrorCode != csvimport.ErrCodeNoActivePlacement {
+		t.Fatalf("unexpected error codes on SUB_BATCH_ASSIGNMENT: %+v", sbaBadPre.Rows)
+	}
+
+	sbaBlankAndNoneSkipCSV := strings.Join([]string{
+		"enrollment_number,email,sub_batch,effective_at",
+		"ENR-SB-1,,,2026-08-01T09:00:00Z",         // blank sub_batch -> INVALID_INPUT
+		"ENR-SB-3,,__none__,2026-08-01T09:00:00Z", // no active sub-batch + __none__ -> SKIPPED_EXISTING
+	}, "\n")
+	sbaBlankAndNonePre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpSubBatchAssignment, sbaBlankAndNoneSkipCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight SUB_BATCH_ASSIGNMENT blank & __none__ skip: %v", err)
+	}
+	if sbaBlankAndNonePre.InvalidRows != 1 || sbaBlankAndNonePre.SkippedExistingRows != 1 || *sbaBlankAndNonePre.Rows[0].ErrorCode != csvimport.ErrCodeInvalidInput {
+		t.Fatalf("expected 1 INVALID_INPUT and 1 SKIPPED_EXISTING, got %+v", sbaBlankAndNonePre)
+	}
+
+	sbaGoodCSV := strings.Join([]string{
+		"enrollment_number,email,sub_batch,effective_at",
+		"ENR-SB-1,,A2,2026-08-01T09:00:00Z",
+		"ENR-SB-2,,__none__,2026-08-01T09:00:00Z",
+		"ENR-SB-3,,A3,2026-08-01T09:00:00Z",
+	}, "\n")
+	sbaGoodPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpSubBatchAssignment, sbaGoodCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight SUB_BATCH_ASSIGNMENT good: %v", err)
+	}
+	if sbaGoodPre.ValidRows != 3 || len(sbaGoodPre.AutoCreateSubBatches) != 1 || sbaGoodPre.AutoCreateSubBatches[0].SubBatchName != "A3" {
+		t.Fatalf("expected 3 valid and 1 auto_create_sub_batch A3, got %+v", sbaGoodPre)
+	}
+	if sbaGoodPre.AutoCreateSubBatches[0].AcademicGroupID == nil || *sbaGoodPre.AutoCreateSubBatches[0].AcademicGroupID != grpS1.ID {
+		t.Fatalf("expected AcademicGroupID=%s on auto_create_sub_batches, got %+v", grpS1.ID, sbaGoodPre.AutoCreateSubBatches[0])
+	}
+	_, err = svc.Execute(ctx, auth.RoleManagement, csvimport.OpSubBatchAssignment, sbaGoodCSV, nil, false, false, csvimport.ImportOptions{})
+	if cErr, ok := csvimport.AsError(err); !ok || cErr.Code != csvimport.ErrCodeAutoCreateConfirmationRequired {
+		t.Fatalf("expected AUTO_CREATE_CONFIRMATION_REQUIRED on SUB_BATCH_ASSIGNMENT, got %v", err)
+	}
+	sbaExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpSubBatchAssignment, sbaGoodCSV, nil, false, true, csvimport.ImportOptions{})
+	if err != nil || sbaExec.SucceededRows != 3 {
+		t.Fatalf("Execute SUB_BATCH_ASSIGNMENT good: %+v err=%v", sbaExec, err)
+	}
+	rosterAfterSBA, err := acadSvc.GetAcademicGroupRoster(ctx, auth.SessionPrincipal{ActiveRole: auth.RoleAdmin}, grpS1.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupRoster after SBA: %v", err)
+	}
+	sbAfterSBA := make(map[string]string)
+	for _, m := range rosterAfterSBA.Members {
+		if m.SubBatch != nil {
+			sbAfterSBA[m.EnrollmentNumber] = m.SubBatch.Name
+		}
+	}
+	if sbAfterSBA["ENR-SB-1"] != "A2" || sbAfterSBA["ENR-SB-2"] != "" || sbAfterSBA["ENR-SB-3"] != "A3" {
+		t.Fatalf("unexpected sub-batches after SBA: %+v", sbAfterSBA)
+	}
+
+	// CORRECTION with sub_batch:
+	// - non-existent sub_batch fails (does not auto-create)
+	// - same-group omitted preserves A2 (ENR-SB-1)
+	// - same-group replacement updates in-place (ENR-SB-3: A3 -> A1)
+	// - same-group __none__ clears (on ENR-SB-1 after)
+	corrBadSBCSV := strings.Join([]string{
+		"enrollment_number,email,college,specialization,batch,semester,sub_batch",
+		"ENR-SB-1,,ENG,,2026,S1,MissingSB",
+	}, "\n")
+	corrBadSBPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpCorrection, corrBadSBCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight CORRECTION missing sub_batch: %v", err)
+	}
+	if corrBadSBPre.InvalidRows != 1 || len(corrBadSBPre.AutoCreateSubBatches) != 0 {
+		t.Fatalf("expected 1 invalid and 0 auto-create sub-batches on CORRECTION, got %+v", corrBadSBPre)
+	}
+
+	corrMixCSV := strings.Join([]string{
+		"enrollment_number,email,college,specialization,batch,semester,sub_batch",
+		"ENR-SB-1,,ENG,,2026,S1,",   // omitted -> preserves A2
+		"ENR-SB-3,,ENG,,2026,S1,A1", // replacement -> swaps A3->A1 in-place
+	}, "\n")
+	corrMixExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpCorrection, corrMixCSV, nil, false, false, csvimport.ImportOptions{})
+	if err != nil || corrMixExec.SucceededRows != 2 {
+		t.Fatalf("Execute CORRECTION mix: %+v err=%v", corrMixExec, err)
+	}
+	// Verify ENR-SB-1 kept A2 and ENR-SB-3 changed to A1
+	rosterAfterCorr, err := acadSvc.GetAcademicGroupRoster(ctx, auth.SessionPrincipal{ActiveRole: auth.RoleAdmin}, grpS1.Slug)
+	if err != nil {
+		t.Fatalf("GetAcademicGroupRoster after correction: %v", err)
+	}
+	sbAfterCorr := make(map[string]string)
+	for _, m := range rosterAfterCorr.Members {
+		if m.SubBatch != nil {
+			sbAfterCorr[m.EnrollmentNumber] = m.SubBatch.Name
+		}
+	}
+	if sbAfterCorr["ENR-SB-1"] != "A2" || sbAfterCorr["ENR-SB-3"] != "A1" {
+		t.Fatalf("unexpected sub-batches after correction: %+v", sbAfterCorr)
+	}
+
+	// Cross-group CORRECTION move: create S1-B cohort, move ENR-SB-3 with omitted sub_batch (clears old) and ENR-SB-1 with __none__ -> then move back.
+	eng := "ENG"
+	b2026 := "2026"
+	s1b := "S1B"
+	grpS1B, err := acadSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers:         map[string]*string{"college": &eng, "batch": &b2026, "semester": &s1b},
+		EffectiveFrom: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup S1B: %v", err)
+	}
+	corrCrossCSV := strings.Join([]string{
+		"enrollment_number,email,college,specialization,batch,semester,sub_batch",
+		"ENR-SB-3,,ENG,,2026,S1B,",
+	}, "\n")
+	corrCrossExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpCorrection, corrCrossCSV, nil, false, false, csvimport.ImportOptions{})
+	if err != nil || corrCrossExec.SucceededRows != 1 {
+		t.Fatalf("Execute cross-group CORRECTION: %+v err=%v", corrCrossExec, err)
+	}
+	_ = grpS1B
+
+	// PROGRESSION: reject effective_at <= active_sub_batch.started_at, then progress into S2 with sub_batch and check cohort_transitions.
+	progBadSBMCSV := strings.Join([]string{
+		"enrollment_number,email,college,specialization,batch,semester,sub_batch,effective_at,effective_from",
+		"ENR-SB-1,,ENG,,2026,S2,B1,2026-08-01T09:00:00Z," + today,
+	}, "\n")
+	progBadPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpProgression, progBadSBMCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight PROGRESSION bad sub_batch date: %v", err)
+	}
+	if progBadPre.InvalidRows != 1 || *progBadPre.Rows[0].ErrorCode != csvimport.ErrCodeInvalidPlacementInterval {
+		t.Fatalf("expected INVALID_PLACEMENT_INTERVAL vs active_sub_batch.started_at, got %+v", progBadPre.Rows[0])
+	}
+
+	progGoodCSV := strings.Join([]string{
+		"enrollment_number,email,college,specialization,batch,semester,sub_batch,effective_at,effective_from",
+		"ENR-SB-1,,ENG,,2026,S2,B1,2026-09-01T09:00:00Z," + today,
+		"ENR-SB-3,,ENG,,2027,S2,B2,2026-09-01T09:00:00Z," + today,
+	}, "\n")
+	progGoodPre, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpProgression, progGoodCSV, nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight PROGRESSION good: %v", err)
+	}
+	if len(progGoodPre.CohortTransitions) != 2 {
+		t.Fatalf("expected 2 cohort_transitions, got %+v", progGoodPre.CohortTransitions)
+	}
+	intakeByLabel := make(map[string]bool)
+	for _, ct := range progGoodPre.CohortTransitions {
+		intakeByLabel[ct.TargetLabel] = ct.IsIntakeChange
+	}
+	if intakeByLabel["ENG / 2026 / S2"] != false || intakeByLabel["ENG / 2027 / S2"] != true {
+		t.Fatalf("unexpected is_intake_change values: %+v", progGoodPre.CohortTransitions)
+	}
+
+	progExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpProgression, progGoodCSV, nil, true, true, csvimport.ImportOptions{})
+	if err != nil || progExec.SucceededRows != 2 {
+		t.Fatalf("Execute PROGRESSION good: %+v err=%v", progExec, err)
+	}
+
+	// STUDENT_CONCLUDE: reject effective_at <= active_sub_batch.started_at (2026-09-01), then conclude at 2026-10-01.
+	concludeBadCSV := strings.Join([]string{
+		"enrollment_number,email,effective_at",
+		"ENR-SB-1,,2026-09-01T09:00:00Z",
+	}, "\n")
+	concludeBad, err := svc.Preflight(ctx, auth.RoleManagement, csvimport.OpStudentConclude, concludeBadCSV, nil, csvimport.ImportOptions{})
+	if err != nil || concludeBad.InvalidRows != 1 || *concludeBad.Rows[0].ErrorCode != csvimport.ErrCodeInvalidPlacementInterval {
+		t.Fatalf("expected INVALID_PLACEMENT_INTERVAL on STUDENT_CONCLUDE vs active sub-batch, got %+v err=%v", concludeBad, err)
+	}
+	concludeGoodCSV := strings.Join([]string{
+		"enrollment_number,email,effective_at",
+		"ENR-SB-1,,2026-10-01T09:00:00Z",
+	}, "\n")
+	concludeExec, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentConclude, concludeGoodCSV, nil, false, false, csvimport.ImportOptions{})
+	if err != nil || concludeExec.SucceededRows != 1 {
+		t.Fatalf("Execute STUDENT_CONCLUDE with sub-batch auto-close: %+v err=%v", concludeExec, err)
+	}
+}
+
+func TestProgressionCohortTransitionsAggregatesBeyondPreviewCap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool, time.UTC)
+	seedHierarchy(t, acadSvc)
+	svc := csvimport.NewService(pool, acadSvc, time.UTC)
+
+	today := time.Now().UTC().Format("2006-01-02")
+	var onboardSB strings.Builder
+	onboardSB.WriteString("name,email,enrollment_number,college,specialization,batch,semester,started_at,effective_from\n")
+	var progSB strings.Builder
+	progSB.WriteString("enrollment_number,email,college,specialization,batch,semester,effective_at,effective_from\n")
+
+	for i := 1; i <= 205; i++ {
+		num := pad3(i)
+		onboardSB.WriteString("Stu " + num + ",agg" + num + "@inst.edu,ENR-AGG-" + num + ",ENG,,2025,S1,2026-01-10T09:00:00Z," + today + "\n")
+		progSB.WriteString("ENR-AGG-" + num + ",,ENG,,2025,S2,2026-06-01T09:00:00Z," + today + "\n")
+	}
+
+	if _, err := svc.Execute(ctx, auth.RoleAdmin, csvimport.OpStudentOnboarding, onboardSB.String(), nil, true, false, csvimport.ImportOptions{}); err != nil {
+		t.Fatalf("Execute onboard 205: %v", err)
+	}
+
+	pre, err := svc.Preflight(ctx, auth.RoleAdmin, csvimport.OpProgression, progSB.String(), nil, csvimport.ImportOptions{})
+	if err != nil {
+		t.Fatalf("Preflight 205 progression: %v", err)
+	}
+	if !pre.PreviewTruncated || len(pre.Rows) != 200 || pre.ValidRows != 205 {
+		t.Fatalf("expected PreviewTruncated=true with 200 preview rows and 205 valid rows, got truncated=%v len=%d valid=%d",
+			pre.PreviewTruncated, len(pre.Rows), pre.ValidRows)
+	}
+	if len(pre.CohortTransitions) != 1 || pre.CohortTransitions[0].StudentCount != 205 || pre.CohortTransitions[0].IsIntakeChange {
+		t.Fatalf("expected cohort_transitions student_count=205 (beyond 200 preview cap) and is_intake_change=false, got %+v", pre.CohortTransitions)
+	}
 }

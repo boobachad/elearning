@@ -46,6 +46,7 @@ const VALID_OPERATIONS: ReadonlySet<CsvOperation> = new Set([
   "PROGRESSION",
   "CORRECTION",
   "STUDENT_CONCLUDE",
+  "SUB_BATCH_ASSIGNMENT",
   "SUBJECT_CONTEXT_ASSIGNMENT",
   "SPECIAL_GROUP_MEMBERSHIP",
   "EMPLOYEE_ONBOARDING",
@@ -74,6 +75,7 @@ const IMPORT_TABS: readonly ImportTabDef[] = [
     label: "Term Operations",
     operations: [
       "PROGRESSION",
+      "SUB_BATCH_ASSIGNMENT",
       "SUBJECT_CONTEXT_ASSIGNMENT",
       "SPECIAL_GROUP_MEMBERSHIP",
     ],
@@ -114,6 +116,7 @@ const KNOWN_NON_TIER_HEADERS: ReadonlySet<string> = new Set([
   "effective_at",
   "effective_from",
   "effective_to",
+  "sub_batch",
   "subject_code",
   "subject_name",
   "group_anchor_id",
@@ -168,6 +171,7 @@ const HEADER_ALIASES: Record<string, string> = {
   coursename: "subject_name",
   subject: "subject_name",
   title: "subject_name",
+  subbatch: "sub_batch",
 };
 
 function tabForOperation(op: CsvOperation): ImportTabKey {
@@ -319,7 +323,9 @@ function buildImportDefaultsPayload(
   const startedAt =
     op === "STUDENT_ONBOARDING" ? toIsoTimestamp(batch.startedAt) : undefined;
   const effectiveAt =
-    op === "PROGRESSION" || op === "STUDENT_CONCLUDE"
+    op === "PROGRESSION" ||
+    op === "STUDENT_CONCLUDE" ||
+    op === "SUB_BATCH_ASSIGNMENT"
       ? toIsoTimestamp(batch.effectiveAt)
       : undefined;
   const effectiveFrom =
@@ -406,6 +412,7 @@ function getOperationFieldSpec(
       required.push("name", "email", "enrollment_number", ...reqTiers);
       optional.push(
         "phone",
+        "sub_batch",
         "started_at",
         "effective_from",
         "effective_to",
@@ -417,6 +424,7 @@ function getOperationFieldSpec(
       optional.push(
         "enrollment_number",
         "email",
+        "sub_batch",
         "effective_from",
         "effective_to",
         ...optTiers,
@@ -430,10 +438,20 @@ function getOperationFieldSpec(
       break;
     case "CORRECTION":
       required.push(...reqTiers);
-      optional.push("enrollment_number", "email", ...optTiers);
+      optional.push("enrollment_number", "email", "sub_batch", ...optTiers);
       requireOneOf = ["enrollment_number", "email"];
       break;
     case "STUDENT_CONCLUDE":
+      optional.push("enrollment_number", "email");
+      if (batch.effectiveAt.trim()) {
+        optional.push("effective_at");
+      } else {
+        required.push("effective_at");
+      }
+      requireOneOf = ["enrollment_number", "email"];
+      break;
+    case "SUB_BATCH_ASSIGNMENT":
+      required.push("sub_batch");
       optional.push("enrollment_number", "email");
       if (batch.effectiveAt.trim()) {
         optional.push("effective_at");
@@ -657,6 +675,8 @@ export function ImportsPage() {
   const [executeFilter, setExecuteFilter] = useState<ExecuteFilter>("ALL");
   const [executePage, setExecutePage] = useState(1);
   const [confirmAutoCreate, setConfirmAutoCreate] = useState(false);
+  const [confirmAutoCreateSubBatches, setConfirmAutoCreateSubBatches] =
+    useState(false);
   const [preflighting, setPreflighting] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [downloadingOp, setDownloadingOp] = useState<CsvOperation | null>(null);
@@ -862,7 +882,10 @@ export function ImportsPage() {
       return 4;
     }
     if (preflightResult) {
-      return preflightResult.auto_create_groups.length > 0 ? 3 : 2;
+      return preflightResult.auto_create_groups.length > 0 ||
+        (preflightResult.auto_create_sub_batches?.length ?? 0) > 0
+        ? 3
+        : 2;
     }
     return 1;
   }, [executeResult, executing, preflightResult]);
@@ -883,6 +906,7 @@ export function ImportsPage() {
     setPreflightResult(null);
     setExecuteResult(null);
     setConfirmAutoCreate(false);
+    setConfirmAutoCreateSubBatches(false);
     setActionError(null);
     setPreflightFilter("ALL");
     setPreflightPage(1);
@@ -1026,6 +1050,7 @@ export function ImportsPage() {
     setActionError(null);
     setExecuteResult(null);
     setConfirmAutoCreate(false);
+    setConfirmAutoCreateSubBatches(false);
     if (!csvText.trim()) {
       setActionError("Upload a CSV file or paste CSV content first.");
       return;
@@ -1092,6 +1117,7 @@ export function ImportsPage() {
             ? stagedGroups.map((g) => g.id)
             : undefined,
           confirm_auto_create_groups: confirmAutoCreate,
+          confirm_auto_create_sub_batches: confirmAutoCreateSubBatches,
           column_mapping: columnMapping,
           defaults,
           skip_already_onboarded: skipFlag,
@@ -1249,17 +1275,21 @@ export function ImportsPage() {
   }, [filteredExecuteRows, safeExecutePage]);
 
   const autoCreateCount = preflightResult?.auto_create_groups.length ?? 0;
+  const autoCreateSubBatchCount =
+    preflightResult?.auto_create_sub_batches?.length ?? 0;
   const runImportDisabled =
     executing ||
     !preflightResult ||
     preflightResult.valid_rows === 0 ||
-    (autoCreateCount > 0 && !confirmAutoCreate);
+    (autoCreateCount > 0 && !confirmAutoCreate) ||
+    (autoCreateSubBatchCount > 0 && !confirmAutoCreateSubBatches);
 
   const showBatchDefaults =
     selectedOp === "ACADEMIC_GROUP_CREATE" ||
     selectedOp === "STUDENT_ONBOARDING" ||
     selectedOp === "PROGRESSION" ||
-    selectedOp === "STUDENT_CONCLUDE";
+    selectedOp === "STUDENT_CONCLUDE" ||
+    selectedOp === "SUB_BATCH_ASSIGNMENT";
 
   const showPrefixDefaults =
     hierarchyLevels.length > 0 || pinnedTierEntries.length > 0;
@@ -1791,6 +1821,29 @@ export function ImportsPage() {
               }
               className="w-full rounded-sm border border-border-control bg-surface p-3 font-mono text-xs text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             />
+            {selectedOp === "SUB_BATCH_ASSIGNMENT" ? (
+              <p className="text-xs text-ink-muted">
+                Use <code className="font-mono">__none__</code> in{" "}
+                <code className="font-mono">sub_batch</code> to clear an active
+                sub-batch at <code className="font-mono">effective_at</code>.
+                Blank <code className="font-mono">sub_batch</code> cells fail
+                validation.
+              </p>
+            ) : selectedOp === "STUDENT_ONBOARDING" ||
+              selectedOp === "PROGRESSION" ? (
+              <p className="text-xs text-ink-muted">
+                Optional <code className="font-mono">sub_batch</code> column
+                assigns students to an intra-cohort sub-batch (missing
+                sub-batches are previewed before creation).
+              </p>
+            ) : selectedOp === "CORRECTION" ? (
+              <p className="text-xs text-ink-muted">
+                Optional <code className="font-mono">sub_batch</code> column
+                assigns an existing sub-batch, preserves the current sub-batch
+                when blank on same-group fixes, or clears it with{" "}
+                <code className="font-mono">__none__</code>.
+              </p>
+            ) : null}
           </div>
 
           {csvHeaders.length > 0 ? (
@@ -1885,7 +1938,8 @@ export function ImportsPage() {
                 ) : null}
 
                 {selectedOp === "PROGRESSION" ||
-                selectedOp === "STUDENT_CONCLUDE" ? (
+                selectedOp === "STUDENT_CONCLUDE" ||
+                selectedOp === "SUB_BATCH_ASSIGNMENT" ? (
                   <div className="space-y-1">
                     <label
                       htmlFor="batch-default-effective-at"
@@ -2099,6 +2153,87 @@ export function ImportsPage() {
                     : "groups"}
                 </span>
               </label>
+            </div>
+          ) : null}
+
+          {(preflightResult.auto_create_sub_batches?.length ?? 0) > 0 ? (
+            <div className="space-y-3 rounded-sm border border-status-amber-border bg-status-amber-soft p-4">
+              <AlertBanner
+                variant="warning"
+                title="Missing sub-batches will be created"
+                message={`${preflightResult.auto_create_sub_batches?.length ?? 0} missing ${(preflightResult.auto_create_sub_batches?.length ?? 0) === 1 ? "sub-batch" : "sub-batches"} will be created before assigning students.`}
+              />
+
+              <ul className="divide-y divide-border-hairline rounded-sm border border-border-hairline bg-surface">
+                {(preflightResult.auto_create_sub_batches ?? []).map((sb) => (
+                  <li
+                    key={`${sb.canonical_key}:${sb.sub_batch_name.toLowerCase()}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-medium text-ink-strong">
+                        {sb.sub_batch_name}
+                      </p>
+                      <p className="text-xs text-ink-muted">
+                        {sb.academic_group_label}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs text-ink-muted">
+                      {sb.canonical_key}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <label className="flex items-center gap-2 text-sm font-medium text-ink-strong">
+                <input
+                  type="checkbox"
+                  checked={confirmAutoCreateSubBatches}
+                  onChange={(event) =>
+                    setConfirmAutoCreateSubBatches(event.target.checked)
+                  }
+                  className="h-4 w-4 rounded-xs border border-border-control"
+                />
+                <span>
+                  Confirm creation of{" "}
+                  {preflightResult.auto_create_sub_batches?.length ?? 0} missing{" "}
+                  {(preflightResult.auto_create_sub_batches?.length ?? 0) === 1
+                    ? "sub-batch"
+                    : "sub-batches"}
+                </span>
+              </label>
+            </div>
+          ) : null}
+
+          {preflightResult.operation === "PROGRESSION" &&
+          (preflightResult.cohort_transitions?.length ?? 0) > 0 ? (
+            <div className="space-y-2 rounded-sm border border-border-hairline bg-canvas p-4">
+              <h3 className="text-sm font-semibold text-ink-strong">
+                Target cohort transitions
+              </h3>
+              <ul className="divide-y divide-border-hairline rounded-sm border border-border-hairline bg-surface">
+                {(preflightResult.cohort_transitions ?? []).map((ct) => (
+                  <li
+                    key={ct.target_group_id ?? ct.target_label}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-ink-strong">
+                        {ct.target_label}
+                      </span>
+                      {ct.is_intake_change ? (
+                        <span className="inline-flex items-center rounded-pill border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-body">
+                          Intake change
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="text-xs font-medium tabular-nums text-ink-muted">
+                      {ct.student_count}{" "}
+                      {ct.student_count === 1 ? "student" : "students"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
 

@@ -5852,6 +5852,7 @@ components:
         - PROGRESSION
         - CORRECTION
         - STUDENT_CONCLUDE
+        - SUB_BATCH_ASSIGNMENT
         - SUBJECT_CONTEXT_ASSIGNMENT
         - SPECIAL_GROUP_MEMBERSHIP
         - EMPLOYEE_ONBOARDING
@@ -5915,6 +5916,44 @@ components:
           type: string
           format: date
           nullable: true
+
+    AutoCreateSubBatchPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - canonical_key
+        - academic_group_label
+        - sub_batch_name
+      properties:
+        academic_group_id:
+          type: string
+          format: uuid
+          nullable: true
+        canonical_key:
+          type: string
+        academic_group_label:
+          type: string
+        sub_batch_name:
+          type: string
+
+    CohortTransitionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - target_label
+        - student_count
+        - is_intake_change
+      properties:
+        target_group_id:
+          type: string
+          format: uuid
+          nullable: true
+        target_label:
+          type: string
+        student_count:
+          type: integer
+        is_intake_change:
+          type: boolean
 
     ImportPreflightRowStatus:
       type: string
@@ -5984,6 +6023,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AutoCreateGroupPreview"
+        auto_create_sub_batches:
+          type: array
+          items:
+            $ref: "#/components/schemas/AutoCreateSubBatchPreview"
+        cohort_transitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/CohortTransitionSummary"
         rows:
           type: array
           items:
@@ -6055,6 +6102,8 @@ components:
             type: string
             format: uuid
         confirm_auto_create_groups:
+          type: boolean
+        confirm_auto_create_sub_batches:
           type: boolean
         column_mapping:
           type: object

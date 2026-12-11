@@ -152,6 +152,10 @@ export type ImportTemplateListResponse =
   components["schemas"]["ImportTemplateListResponse"];
 export type AutoCreateGroupPreview =
   components["schemas"]["AutoCreateGroupPreview"];
+export type AutoCreateSubBatchPreview =
+  components["schemas"]["AutoCreateSubBatchPreview"];
+export type CohortTransitionSummary =
+  components["schemas"]["CohortTransitionSummary"];
 export type ImportPreflightRowStatus =
   components["schemas"]["ImportPreflightRowStatus"];
 export type ImportPreflightRow = components["schemas"]["ImportPreflightRow"];
