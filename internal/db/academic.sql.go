@@ -2643,6 +2643,38 @@ func (q *Queries) ListSpecialGroupMembers(ctx context.Context, specialGroupID pg
 	return items, nil
 }
 
+const listSpecialGroupMembersByGroupIDs = `-- name: ListSpecialGroupMembersByGroupIDs :many
+SELECT special_group_id, person_id
+FROM special_group_memberships
+WHERE special_group_id = ANY($1::uuid[])
+ORDER BY special_group_id ASC, person_id ASC
+`
+
+type ListSpecialGroupMembersByGroupIDsRow struct {
+	SpecialGroupID pgtype.UUID `json:"special_group_id"`
+	PersonID       pgtype.UUID `json:"person_id"`
+}
+
+func (q *Queries) ListSpecialGroupMembersByGroupIDs(ctx context.Context, specialGroupIds []pgtype.UUID) ([]ListSpecialGroupMembersByGroupIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSpecialGroupMembersByGroupIDs, specialGroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpecialGroupMembersByGroupIDsRow{}
+	for rows.Next() {
+		var i ListSpecialGroupMembersByGroupIDsRow
+		if err := rows.Scan(&i.SpecialGroupID, &i.PersonID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSpecialGroups = `-- name: ListSpecialGroups :many
 SELECT
     sg.id,
@@ -3243,6 +3275,27 @@ type RemoveSpecialGroupMemberParams struct {
 
 func (q *Queries) RemoveSpecialGroupMember(ctx context.Context, arg RemoveSpecialGroupMemberParams) error {
 	_, err := q.db.Exec(ctx, removeSpecialGroupMember, arg.SpecialGroupID, arg.PersonID)
+	return err
+}
+
+const removeSpecialGroupMembersBatch = `-- name: RemoveSpecialGroupMembersBatch :exec
+DELETE FROM special_group_memberships sgm
+USING (
+    SELECT sg.val AS special_group_id, p.val AS person_id
+    FROM unnest($1::uuid[]) WITH ORDINALITY AS sg(val, ord)
+    JOIN unnest($2::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
+) pairs
+WHERE sgm.special_group_id = pairs.special_group_id
+  AND sgm.person_id = pairs.person_id
+`
+
+type RemoveSpecialGroupMembersBatchParams struct {
+	SpecialGroupIds []pgtype.UUID `json:"special_group_ids"`
+	PersonIds       []pgtype.UUID `json:"person_ids"`
+}
+
+func (q *Queries) RemoveSpecialGroupMembersBatch(ctx context.Context, arg RemoveSpecialGroupMembersBatchParams) error {
+	_, err := q.db.Exec(ctx, removeSpecialGroupMembersBatch, arg.SpecialGroupIds, arg.PersonIds)
 	return err
 }
 

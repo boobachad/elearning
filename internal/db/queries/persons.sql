@@ -236,3 +236,24 @@ WHERE (sqlc.narg(status)::text IS NULL OR p.account_status = sqlc.narg(status)::
       OR COALESCE(ea.employee_id, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
   )
 ORDER BY lower(p.name) ASC, p.created_at ASC;
+
+-- name: GetPersonsStatusByIDs :many
+SELECT id, account_status
+FROM persons
+WHERE id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY id ASC;
+
+-- name: ResolvePersonsByIdentifiersLower :many
+SELECT
+    p.id,
+    p.email,
+    p.account_status,
+    sa.enrollment_number,
+    ea.employee_id
+FROM persons p
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE lower(p.email) = ANY(sqlc.arg(identifiers)::text[])
+   OR lower(sa.enrollment_number) = ANY(sqlc.arg(identifiers)::text[])
+   OR lower(ea.employee_id) = ANY(sqlc.arg(identifiers)::text[])
+ORDER BY p.id ASC;

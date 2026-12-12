@@ -443,4 +443,338 @@ describe("SpecialGroupsPage", () => {
       screen.getByRole("link", { name: "View all in Sessions" }),
     ).toHaveAttribute("href", "/sessions");
   });
+
+  it("hides Bulk roster overhaul for FACULTY and supports target-roster Preview -> row_errors block -> Apply with 409 refresh", async () => {
+    const sg1 = makeSpecialGroup({
+      id: "11111111-1111-1111-1111-111111111111",
+      anchor_id: "sg000001",
+      slug: "robotics-lab-sg000001",
+      name: "Robotics Lab",
+    });
+    const sg2 = makeSpecialGroup({
+      id: "22222222-2222-2222-2222-222222222222",
+      anchor_id: "sg000002",
+      slug: "ai-guild-sg000002",
+      name: "AI Guild",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeViewer("FACULTY"));
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/special-groups") {
+        return jsonResponse({ items: [sg1, sg2] });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    const { unmount } = renderSpecialGroups("/special-groups");
+    await waitFor(() => {
+      expect(screen.getByText("Robotics Lab")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("button", { name: /Bulk roster overhaul/i }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    vi.restoreAllMocks();
+    const previewBodies: unknown[] = [];
+    const applyBodies: unknown[] = [];
+    let previewCount = 0;
+    let applyCount = 0;
+    let summaryFetchCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeViewer("ADMIN"));
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        summaryFetchCount += 1;
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/special-groups") {
+        return jsonResponse({ items: [sg1, sg2] });
+      }
+      if (url.pathname === "/api/v1/people") {
+        return jsonResponse({ items: [] });
+      }
+      if (
+        url.pathname === "/api/v1/special-groups/roster-overhaul/preview" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text());
+        previewBodies.push(body);
+        previewCount += 1;
+        if (previewCount === 1) {
+          return jsonResponse({
+            revision: "rev-1",
+            groups: [
+              {
+                special_group_id: sg1.id,
+                name: sg1.name,
+                anchor_id: sg1.anchor_id,
+                added: 1,
+                removed: 0,
+                moved_in: 0,
+                moved_out: 0,
+                unchanged: 0,
+                final_count: 1,
+              },
+            ],
+            row_errors: [
+              {
+                special_group_id: sg1.id,
+                identifier: "missing@inst.edu",
+                row_index: 1,
+                error_code: "NOT_FOUND",
+                error_message: "Person not found",
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          revision: previewCount === 2 ? "rev-1" : "rev-2",
+          groups: [
+            {
+              special_group_id: sg1.id,
+              name: sg1.name,
+              anchor_id: sg1.anchor_id,
+              added: 1,
+              removed: 0,
+              moved_in: 0,
+              moved_out: 1,
+              unchanged: 0,
+              final_count: 1,
+            },
+          ],
+          row_errors: [],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/special-groups/roster-overhaul/apply" &&
+        req.method === "POST"
+      ) {
+        const body = JSON.parse(await req.clone().text());
+        applyBodies.push(body);
+        applyCount += 1;
+        if (applyCount === 1) {
+          return jsonResponse(
+            {
+              code: "REVISION_CONFLICT",
+              message: "Special group roster changed concurrently.",
+            },
+            409,
+          );
+        }
+        return jsonResponse({
+          revision: "rev-3",
+          applied_adds: 1,
+          applied_removes: 0,
+          applied_moves: 1,
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderSpecialGroups("/special-groups");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Bulk roster overhaul/i }),
+      ).toBeInTheDocument();
+    });
+    const initialSummaryFetches = summaryFetchCount;
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Bulk roster overhaul/i }),
+    );
+
+    const groupSelect = screen.getByLabelText(/Target special group/i);
+    fireEvent.change(groupSelect, { target: { value: sg1.id } });
+
+    const identifiersInput = screen.getByLabelText(/Identifiers/i);
+    fireEvent.change(identifiersInput, {
+      target: { value: "alice@inst.edu\nmissing@inst.edu" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview overhaul/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("missing@inst.edu")).toBeInTheDocument();
+      expect(screen.getByText("NOT_FOUND")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: /Apply overhaul/i }),
+    ).toBeDisabled();
+
+    fireEvent.change(identifiersInput, {
+      target: { value: "alice@inst.edu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Preview overhaul/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Apply overhaul/i }),
+      ).not.toBeDisabled();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Apply overhaul/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Special group roster changed concurrently/i),
+      ).toBeInTheDocument();
+    });
+    expect(applyBodies[0]).toMatchObject({ expected_revision: "rev-1" });
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh preview/i }));
+    await waitFor(() => {
+      expect(previewCount).toBe(3);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Apply overhaul/i }));
+    await waitFor(() => {
+      expect(applyBodies).toHaveLength(2);
+    });
+    expect(applyBodies[1]).toMatchObject({ expected_revision: "rev-2" });
+    expect(summaryFetchCount).toBeGreaterThan(initialSummaryFetches);
+  });
+
+  it("supports delta operations (Add/Remove/Move) in Bulk roster overhaul", async () => {
+    const sg1 = makeSpecialGroup({
+      id: "11111111-1111-1111-1111-111111111111",
+      anchor_id: "sg000001",
+      slug: "robotics-lab-sg000001",
+      name: "Robotics Lab",
+    });
+    const sg2 = makeSpecialGroup({
+      id: "22222222-2222-2222-2222-222222222222",
+      anchor_id: "sg000002",
+      slug: "ai-guild-sg000002",
+      name: "AI Guild",
+    });
+    const previewBodies: unknown[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeViewer("MANAGEMENT"));
+      }
+      if (url.pathname === "/api/v1/workspace-summary") {
+        return jsonResponse(WORKSPACE_SUMMARY);
+      }
+      if (url.pathname === "/api/v1/special-groups") {
+        return jsonResponse({ items: [sg1, sg2] });
+      }
+      if (url.pathname === "/api/v1/people") {
+        return jsonResponse({
+          items: [
+            {
+              id: "33333333-3333-3333-3333-333333333333",
+              name: "Alice Student",
+              email: "alice@inst.edu",
+              phone: null,
+              account_status: "ACTIVE",
+              roles: ["STUDENT"],
+              google_linked: false,
+              enrollment_number: "ENR-01",
+              employee_id: null,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/special-groups/roster-overhaul/preview" &&
+        req.method === "POST"
+      ) {
+        previewBodies.push(JSON.parse(await req.clone().text()));
+        return jsonResponse({
+          revision: "rev-delta-1",
+          groups: [
+            {
+              special_group_id: sg1.id,
+              name: sg1.name,
+              anchor_id: sg1.anchor_id,
+              added: 0,
+              removed: 0,
+              moved_in: 0,
+              moved_out: 1,
+              unchanged: 0,
+              final_count: 0,
+            },
+            {
+              special_group_id: sg2.id,
+              name: sg2.name,
+              anchor_id: sg2.anchor_id,
+              added: 0,
+              removed: 0,
+              moved_in: 1,
+              moved_out: 0,
+              unchanged: 0,
+              final_count: 1,
+            },
+          ],
+          row_errors: [],
+        });
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    renderSpecialGroups("/special-groups");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Bulk roster overhaul/i }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Bulk roster overhaul/i }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Delta operations/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Operation type/i)).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Operation type/i), {
+      target: { value: "MOVE" },
+    });
+
+    const personInput = screen.getByRole("combobox", { name: "Person" });
+    fireEvent.focus(personInput);
+    fireEvent.change(personInput, { target: { value: "Alice" } });
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Alice Student/i }),
+    );
+
+    fireEvent.change(screen.getByLabelText(/From special group/i), {
+      target: { value: sg1.id },
+    });
+    fireEvent.change(screen.getByLabelText(/To special group/i), {
+      target: { value: sg2.id },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Queue operation/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Preview overhaul/i }));
+
+    await waitFor(() => {
+      expect(previewBodies).toHaveLength(1);
+    });
+    expect(previewBodies[0]).toEqual({
+      moves: [
+        {
+          person_id: "33333333-3333-3333-3333-333333333333",
+          from_special_group_id: sg1.id,
+          to_special_group_id: sg2.id,
+        },
+      ],
+    });
+  });
 });

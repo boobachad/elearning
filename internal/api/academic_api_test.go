@@ -1544,3 +1544,177 @@ func TestSubBatchesPlacementsAndWorkspaceSummaryHTTP(t *testing.T) {
 		t.Fatalf("expected workspace-summary session_count=1 (excluding pre-switch A2), got %d", ws.SessionCount)
 	}
 }
+
+func TestSpecialGroupRosterOverhaulHTTP(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool, time.UTC)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt SG", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	empFac := "FAC-SGO-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Fac SG", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	}); err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	enrStu1 := "ENR-SGO-1"
+	stu1, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Stu One", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu1,
+	})
+	if err != nil {
+		t.Fatalf("create stu1: %v", err)
+	}
+	enrStu2 := "ENR-SGO-2"
+	stu2, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Stu Two", Email: "stu2@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu2,
+	})
+	if err != nil {
+		t.Fatalf("create stu2: %v", err)
+	}
+	enrDeact := "ENR-SGO-DEACT"
+	deactStu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Stu Deact", Email: "deact@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrDeact,
+	})
+	if err != nil {
+		t.Fatalf("create deactStu: %v", err)
+	}
+	if _, err := pSvc.DeactivatePerson(ctx, uuid.New(), auth.RoleAdmin, deactStu.ID); err != nil {
+		t.Fatalf("deactivate deactStu: %v", err)
+	}
+
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	facCookies := signInRole(t, srv.URL, "faculty-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	acSvc := academic.NewService(pool, time.UTC)
+	today := time.Now().UTC()
+	sg1, err := acSvc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name: "HTTP Robotics", EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sg1: %v", err)
+	}
+	sg2, err := acSvc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name: "HTTP Debate", EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sg2: %v", err)
+	}
+
+	// Non-ADMIN/MANAGEMENT receives 403 FORBIDDEN on both endpoints.
+	for _, cookies := range []authCookies{facCookies, stuCookies} {
+		for _, path := range []string{
+			"/api/v1/special-groups/roster-overhaul/preview",
+			"/api/v1/special-groups/roster-overhaul/apply",
+		} {
+			res := doJSONRequest(t, http.MethodPost, srv.URL+path, map[string]any{
+				"expected_revision": "dummy",
+				"adds":              []map[string]any{{"special_group_id": sg1.ID.String(), "person_id": stu1.ID.String()}},
+			}, &cookies)
+			if res.status != http.StatusForbidden {
+				t.Fatalf("expected 403 for %s, got %d (%s)", path, res.status, res.body)
+			}
+		}
+	}
+
+	// Apply with row_errors returns 400 BAD_REQUEST with details.row_errors.
+	badPrevRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/preview", map[string]any{
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{enrDeact}},
+		},
+	}, &mgmtCookies)
+	if badPrevRes.status != http.StatusOK {
+		t.Fatalf("preview with row error: %d (%s)", badPrevRes.status, badPrevRes.body)
+	}
+	badPrev := decodeJSON[api.PreviewSpecialGroupRosterOverhaulResponse](t, badPrevRes.body)
+	if len(badPrev.RowErrors) != 1 || badPrev.RowErrors[0].ErrorCode != academic.ErrCodePersonDeactivated {
+		t.Fatalf("expected PERSON_DEACTIVATED row error, got %+v", badPrev.RowErrors)
+	}
+	badApplyRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/apply", map[string]any{
+		"expected_revision": badPrev.Revision,
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{enrDeact}},
+		},
+	}, &mgmtCookies)
+	if badApplyRes.status != http.StatusBadRequest {
+		t.Fatalf("expected 400 on apply with row_errors, got %d (%s)", badApplyRes.status, badApplyRes.body)
+	}
+	badApplyErr := decodeJSON[api.ErrorResponse](t, badApplyRes.body)
+	if badApplyErr.Details == nil || (*badApplyErr.Details)["row_errors"] == nil {
+		t.Fatalf("expected ErrorResponse.details.row_errors, got %+v", badApplyErr)
+	}
+
+	// Preview -> concurrent single-group add -> Apply gets 409 REVISION_CONFLICT.
+	prevRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/preview", map[string]any{
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{stu1.Email}},
+			{"special_group_id": sg2.ID.String(), "identifiers": []string{enrStu2}},
+		},
+	}, &mgmtCookies)
+	if prevRes.status != http.StatusOK {
+		t.Fatalf("preview: %d (%s)", prevRes.status, prevRes.body)
+	}
+	prev := decodeJSON[api.PreviewSpecialGroupRosterOverhaulResponse](t, prevRes.body)
+
+	// Concurrent single-group mutation via POST /special-groups/{slug}/members.
+	concRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/"+sg1.Slug+"/members", map[string]any{
+		"person_ids": []string{stu2.ID.String()},
+	}, &mgmtCookies)
+	if concRes.status != http.StatusOK {
+		t.Fatalf("concurrent add member: %d (%s)", concRes.status, concRes.body)
+	}
+
+	conflictRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/apply", map[string]any{
+		"expected_revision": prev.Revision,
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{stu1.Email}},
+			{"special_group_id": sg2.ID.String(), "identifiers": []string{enrStu2}},
+		},
+	}, &mgmtCookies)
+	if conflictRes.status != http.StatusConflict {
+		t.Fatalf("expected 409 REVISION_CONFLICT, got %d (%s)", conflictRes.status, conflictRes.body)
+	}
+	if errResp := decodeJSON[api.ErrorResponse](t, conflictRes.body); errResp.Code != academic.ErrCodeRevisionConflict {
+		t.Fatalf("expected REVISION_CONFLICT code, got %s", errResp.Code)
+	}
+
+	// Re-preview and apply (moves stu2 from sg1 -> sg2 and adds stu1 to sg1).
+	prevRes2 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/preview", map[string]any{
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{stu1.Email}},
+			{"special_group_id": sg2.ID.String(), "identifiers": []string{enrStu2}},
+		},
+	}, &mgmtCookies)
+	if prevRes2.status != http.StatusOK {
+		t.Fatalf("re-preview: %d (%s)", prevRes2.status, prevRes2.body)
+	}
+	prev2 := decodeJSON[api.PreviewSpecialGroupRosterOverhaulResponse](t, prevRes2.body)
+
+	applyRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/special-groups/roster-overhaul/apply", map[string]any{
+		"expected_revision": prev2.Revision,
+		"target_rosters": []map[string]any{
+			{"special_group_id": sg1.ID.String(), "identifiers": []string{stu1.Email}},
+			{"special_group_id": sg2.ID.String(), "identifiers": []string{enrStu2}},
+		},
+	}, &mgmtCookies)
+	if applyRes.status != http.StatusOK {
+		t.Fatalf("apply: %d (%s)", applyRes.status, applyRes.body)
+	}
+	applied := decodeJSON[api.ApplySpecialGroupRosterOverhaulResponse](t, applyRes.body)
+	if applied.AppliedMoves != 1 || applied.AppliedAdds != 1 || applied.AppliedRemoves != 0 {
+		t.Fatalf("unexpected apply response: %+v", applied)
+	}
+
+	var auditCnt int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE operation = 'special_group.roster_overhaul' AND target_type = 'special_group' AND target_id = 'bulk' AND outcome = 'SUCCESS'`).Scan(&auditCnt); err != nil || auditCnt != 1 {
+		t.Fatalf("expected 1 special_group.roster_overhaul audit log, got cnt=%d err=%v", auditCnt, err)
+	}
+}

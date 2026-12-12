@@ -844,6 +844,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/special-groups/roster-overhaul/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview bulk special group roster overhaul across delta ops or target rosters */
+    post: operations["previewSpecialGroupRosterOverhaul"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/special-groups/roster-overhaul/apply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Atomically apply bulk special group roster overhaul with revision guard */
+    post: operations["applySpecialGroupRosterOverhaul"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/subjects": {
     parameters: {
       query?: never;
@@ -1800,6 +1834,69 @@ export interface components {
     };
     AddSpecialGroupInstructorsRequest: {
       instructor_ids: string[];
+    };
+    SpecialGroupRosterMemberOp: {
+      /** Format: uuid */
+      special_group_id: string;
+      /** Format: uuid */
+      person_id: string;
+    };
+    SpecialGroupRosterMoveOp: {
+      /** Format: uuid */
+      person_id: string;
+      /** Format: uuid */
+      from_special_group_id: string;
+      /** Format: uuid */
+      to_special_group_id: string;
+    };
+    SpecialGroupTargetRosterInput: {
+      /** Format: uuid */
+      special_group_id: string;
+      identifiers: string[];
+    };
+    PreviewSpecialGroupRosterOverhaulRequest: {
+      adds?: components["schemas"]["SpecialGroupRosterMemberOp"][];
+      removes?: components["schemas"]["SpecialGroupRosterMemberOp"][];
+      moves?: components["schemas"]["SpecialGroupRosterMoveOp"][];
+      target_rosters?: components["schemas"]["SpecialGroupTargetRosterInput"][];
+    };
+    ApplySpecialGroupRosterOverhaulRequest: {
+      expected_revision: string;
+      adds?: components["schemas"]["SpecialGroupRosterMemberOp"][];
+      removes?: components["schemas"]["SpecialGroupRosterMemberOp"][];
+      moves?: components["schemas"]["SpecialGroupRosterMoveOp"][];
+      target_rosters?: components["schemas"]["SpecialGroupTargetRosterInput"][];
+    };
+    SpecialGroupRosterGroupDiff: {
+      /** Format: uuid */
+      special_group_id: string;
+      name: string;
+      anchor_id: string;
+      added: number;
+      removed: number;
+      moved_in: number;
+      moved_out: number;
+      unchanged: number;
+      final_count: number;
+    };
+    SpecialGroupRosterRowError: {
+      /** Format: uuid */
+      special_group_id?: string | null;
+      identifier?: string | null;
+      row_index?: number | null;
+      error_code: string;
+      error_message: string;
+    };
+    PreviewSpecialGroupRosterOverhaulResponse: {
+      revision: string;
+      groups: components["schemas"]["SpecialGroupRosterGroupDiff"][];
+      row_errors: components["schemas"]["SpecialGroupRosterRowError"][];
+    };
+    ApplySpecialGroupRosterOverhaulResponse: {
+      revision: string;
+      applied_adds: number;
+      applied_removes: number;
+      applied_moves: number;
     };
     Subject: {
       /** Format: uuid */
@@ -5290,6 +5387,135 @@ export interface operations {
       };
       /** @description Special group not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  previewSpecialGroupRosterOverhaul: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PreviewSpecialGroupRosterOverhaulRequest"];
+      };
+    };
+    responses: {
+      /** @description Deterministic diff preview and accumulated row errors */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreviewSpecialGroupRosterOverhaulResponse"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Special group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  applySpecialGroupRosterOverhaul: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApplySpecialGroupRosterOverhaulRequest"];
+      };
+    };
+    responses: {
+      /** @description Roster overhaul applied */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApplySpecialGroupRosterOverhaulResponse"];
+        };
+      };
+      /** @description Validation error or accumulated row errors */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Special group not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Concurrent roster or metadata revision conflict */
+      409: {
         headers: {
           [name: string]: unknown;
         };

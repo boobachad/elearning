@@ -2,8 +2,11 @@ package academic
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -148,6 +151,20 @@ func (s *Service) UpdateSpecialGroup(ctx context.Context, slug string, input Upd
 		if len(locked) != 1 {
 			return notFoundError("Special group not found")
 		}
+		refRow, refErr := qtx.GetSpecialGroupByID(ctx, db.GetSpecialGroupByIDParams{
+			ID:            pgUUID(existing.ID),
+			InstitutionTz: s.institutionTZ(),
+		})
+		if refErr != nil {
+			if errors.Is(refErr, pgx.ErrNoRows) {
+				return notFoundError("Special group not found")
+			}
+			return fmt.Errorf("reload special group: %w", refErr)
+		}
+		existing, err = toSpecialGroup(refRow.ID, refRow.AnchorID, refRow.Name, refRow.Description, refRow.EffectiveFrom, refRow.EffectiveTo, refRow.ClosedAt, refRow.LifecycleState, refRow.CreatedAt, refRow.UpdatedAt)
+		if err != nil {
+			return err
+		}
 
 		name := existing.Name
 		if input.Name != nil {
@@ -230,11 +247,32 @@ func (s *Service) AddSpecialGroupMembers(ctx context.Context, slug string, perso
 		if err != nil {
 			return err
 		}
-		if _, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+		locked, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
 			InstitutionTz: s.institutionTZ(),
 			Ids:           []pgtype.UUID{pgUUID(group.ID)},
-		}); lockErr != nil {
+		})
+		if lockErr != nil {
 			return fmt.Errorf("lock special group: %w", lockErr)
+		}
+		if len(locked) != 1 {
+			return notFoundError("Special group not found")
+		}
+		if locked[0].LifecycleState == LifecycleClosed {
+			return badRequestError(ErrCodeGroupNotOpen, "Cannot add members to a closed special group")
+		}
+		refRow, refErr := qtx.GetSpecialGroupByID(ctx, db.GetSpecialGroupByIDParams{
+			ID:            pgUUID(group.ID),
+			InstitutionTz: s.institutionTZ(),
+		})
+		if refErr != nil {
+			if errors.Is(refErr, pgx.ErrNoRows) {
+				return notFoundError("Special group not found")
+			}
+			return fmt.Errorf("reload special group: %w", refErr)
+		}
+		group, err = toSpecialGroup(refRow.ID, refRow.AnchorID, refRow.Name, refRow.Description, refRow.EffectiveFrom, refRow.EffectiveTo, refRow.ClosedAt, refRow.LifecycleState, refRow.CreatedAt, refRow.UpdatedAt)
+		if err != nil {
+			return err
 		}
 		for _, pid := range uniqueIDs {
 			if valErr := validateActivePerson(ctx, qtx, pid); valErr != nil {
@@ -271,11 +309,15 @@ func (s *Service) RemoveSpecialGroupMember(ctx context.Context, slug string, per
 		if err != nil {
 			return err
 		}
-		if _, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+		locked, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
 			InstitutionTz: s.institutionTZ(),
 			Ids:           []pgtype.UUID{pgUUID(group.ID)},
-		}); lockErr != nil {
+		})
+		if lockErr != nil {
 			return fmt.Errorf("lock special group: %w", lockErr)
+		}
+		if len(locked) != 1 {
+			return notFoundError("Special group not found")
 		}
 		if err := qtx.RemoveSpecialGroupMember(ctx, db.RemoveSpecialGroupMemberParams{
 			SpecialGroupID: pgUUID(group.ID),
@@ -480,4 +522,785 @@ func toSpecialGroup(
 		CreatedAt:      createdAt.Time.UTC(),
 		UpdatedAt:      updatedAt.Time.UTC(),
 	}, nil
+}
+
+const maxSpecialGroupOverhaulOps = 5000
+
+type specialGroupPersonPair struct {
+	groupID  uuid.UUID
+	personID uuid.UUID
+}
+
+type specialGroupOverhaulPlan struct {
+	preview        SpecialGroupRosterOverhaulPreview
+	groupsSorted   []SpecialGroup
+	currentMembers map[uuid.UUID]map[uuid.UUID]struct{}
+	addPairs       []SpecialGroupRosterMemberOp
+	removePairs    []SpecialGroupRosterMemberOp
+	appliedAdds    int
+	appliedRemoves int
+	appliedMoves   int
+}
+
+// PreviewSpecialGroupRosterOverhaul computes a deterministic diff preview and accumulated row errors
+// across multi-group delta operations or declarative target-roster snapshots without mutating state.
+func (s *Service) PreviewSpecialGroupRosterOverhaul(ctx context.Context, input SpecialGroupRosterOverhaulInput) (SpecialGroupRosterOverhaulPreview, error) {
+	touchedGroupIDs, isTargetMode, err := validateSpecialGroupOverhaulInput(input)
+	if err != nil {
+		return SpecialGroupRosterOverhaulPreview{}, err
+	}
+
+	var plan specialGroupOverhaulPlan
+	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		built, buildErr := s.buildSpecialGroupOverhaulPlan(ctx, qtx, touchedGroupIDs, input, isTargetMode, false)
+		if buildErr != nil {
+			return buildErr
+		}
+		plan = built
+		return nil
+	})
+	if err != nil {
+		return SpecialGroupRosterOverhaulPreview{}, err
+	}
+	return plan.preview, nil
+}
+
+// ApplySpecialGroupRosterOverhaul atomically applies a SpecialGroup roster overhaul under sorted FOR UPDATE locks,
+// enforcing expected_revision and rejecting batches with accumulated row_errors.
+func (s *Service) ApplySpecialGroupRosterOverhaul(ctx context.Context, input SpecialGroupRosterOverhaulInput) (SpecialGroupRosterOverhaulApplyResult, error) {
+	if strings.TrimSpace(input.ExpectedRevision) == "" {
+		return SpecialGroupRosterOverhaulApplyResult{}, badRequestError(ErrCodeBadRequest, "expected_revision is required")
+	}
+	touchedGroupIDs, isTargetMode, err := validateSpecialGroupOverhaulInput(input)
+	if err != nil {
+		return SpecialGroupRosterOverhaulApplyResult{}, err
+	}
+
+	var result SpecialGroupRosterOverhaulApplyResult
+	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		plan, buildErr := s.buildSpecialGroupOverhaulPlan(ctx, qtx, touchedGroupIDs, input, isTargetMode, true)
+		if buildErr != nil {
+			return buildErr
+		}
+		if len(plan.preview.RowErrors) > 0 {
+			errVal := badRequestError(ErrCodeBadRequest, "Roster overhaul validation failed")
+			errVal.RowErrors = plan.preview.RowErrors
+			return errVal
+		}
+
+		addPersonSet := make(map[uuid.UUID]struct{}, len(plan.addPairs))
+		for _, pair := range plan.addPairs {
+			addPersonSet[pair.PersonID] = struct{}{}
+		}
+		if len(addPersonSet) > 0 {
+			targetPersonIDs := sortedUUIDKeys(addPersonSet)
+			lockedPersons, lockErr := qtx.LockActivePersonsByIDs(ctx, pgUUIDSlice(targetPersonIDs))
+			if lockErr != nil {
+				return fmt.Errorf("lock active target persons: %w", lockErr)
+			}
+			if len(lockedPersons) != len(targetPersonIDs) {
+				return badRequestError(ErrCodePersonDeactivated, "One or more target persons are deactivated or missing")
+			}
+		}
+
+		if len(plan.removePairs) > 0 {
+			rmSGIDs := make([]pgtype.UUID, len(plan.removePairs))
+			rmPIDs := make([]pgtype.UUID, len(plan.removePairs))
+			for i, pair := range plan.removePairs {
+				rmSGIDs[i] = pgUUID(pair.SpecialGroupID)
+				rmPIDs[i] = pgUUID(pair.PersonID)
+			}
+			if rmErr := qtx.RemoveSpecialGroupMembersBatch(ctx, db.RemoveSpecialGroupMembersBatchParams{
+				SpecialGroupIds: rmSGIDs,
+				PersonIds:       rmPIDs,
+			}); rmErr != nil {
+				return fmt.Errorf("remove special group members batch: %w", rmErr)
+			}
+		}
+
+		if len(plan.addPairs) > 0 {
+			addSGIDs := make([]pgtype.UUID, len(plan.addPairs))
+			addPIDs := make([]pgtype.UUID, len(plan.addPairs))
+			for i, pair := range plan.addPairs {
+				addSGIDs[i] = pgUUID(pair.SpecialGroupID)
+				addPIDs[i] = pgUUID(pair.PersonID)
+			}
+			if addErr := qtx.AddSpecialGroupMembersBatch(ctx, db.AddSpecialGroupMembersBatchParams{
+				SpecialGroupIds: addSGIDs,
+				PersonIds:       addPIDs,
+			}); addErr != nil {
+				return fmt.Errorf("add special group members batch: %w", addErr)
+			}
+		}
+
+		for _, pair := range plan.removePairs {
+			delete(plan.currentMembers[pair.SpecialGroupID], pair.PersonID)
+		}
+		for _, pair := range plan.addPairs {
+			if plan.currentMembers[pair.SpecialGroupID] == nil {
+				plan.currentMembers[pair.SpecialGroupID] = make(map[uuid.UUID]struct{})
+			}
+			plan.currentMembers[pair.SpecialGroupID][pair.PersonID] = struct{}{}
+		}
+		newMembersSorted := make(map[uuid.UUID][]uuid.UUID, len(plan.groupsSorted))
+		for _, g := range plan.groupsSorted {
+			newMembersSorted[g.ID] = sortedUUIDKeys(plan.currentMembers[g.ID])
+		}
+
+		result = SpecialGroupRosterOverhaulApplyResult{
+			Revision:       computeSpecialGroupRevision(plan.groupsSorted, newMembersSorted),
+			AppliedAdds:    plan.appliedAdds,
+			AppliedRemoves: plan.appliedRemoves,
+			AppliedMoves:   plan.appliedMoves,
+		}
+		return nil
+	})
+	if err != nil {
+		return SpecialGroupRosterOverhaulApplyResult{}, err
+	}
+	return result, nil
+}
+
+func validateSpecialGroupOverhaulInput(input SpecialGroupRosterOverhaulInput) ([]uuid.UUID, bool, error) {
+	hasDelta := len(input.Adds) > 0 || len(input.Removes) > 0 || len(input.Moves) > 0
+	hasTargets := len(input.TargetRosters) > 0
+	if !hasDelta && !hasTargets {
+		return nil, false, badRequestError(ErrCodeBadRequest, "At least one operation or target roster is required")
+	}
+	if hasDelta && hasTargets {
+		return nil, false, badRequestError(ErrCodeBadRequest, "Cannot mix target_rosters with adds, removes, or moves")
+	}
+
+	groupSet := make(map[uuid.UUID]struct{})
+	if hasTargets {
+		if len(input.TargetRosters) > maxSpecialGroupOverhaulOps {
+			return nil, true, badRequestError(ErrCodeBadRequest, "Overhaul request exceeds maximum of 5000 target rosters")
+		}
+		totalEntries := 0
+		for _, tr := range input.TargetRosters {
+			if tr.SpecialGroupID == uuid.Nil {
+				return nil, true, badRequestError(ErrCodeBadRequest, "Invalid special_group_id in target_rosters")
+			}
+			if _, dup := groupSet[tr.SpecialGroupID]; dup {
+				return nil, true, badRequestError(ErrCodeBadRequest, "Duplicate special_group_id in target_rosters")
+			}
+			groupSet[tr.SpecialGroupID] = struct{}{}
+			totalEntries += len(tr.Identifiers)
+			if totalEntries > maxSpecialGroupOverhaulOps {
+				return nil, true, badRequestError(ErrCodeBadRequest, "Overhaul request exceeds maximum of 5000 entries")
+			}
+		}
+		return sortedUUIDKeys(groupSet), true, nil
+	}
+
+	totalOps := len(input.Adds) + len(input.Removes) + len(input.Moves)
+	if totalOps > maxSpecialGroupOverhaulOps {
+		return nil, false, badRequestError(ErrCodeBadRequest, "Overhaul request exceeds maximum of 5000 operations")
+	}
+
+	seenPairs := make(map[specialGroupPersonPair]struct{}, totalOps*2)
+	registerPair := func(gid, pid uuid.UUID) error {
+		if gid == uuid.Nil || pid == uuid.Nil {
+			return badRequestError(ErrCodeBadRequest, "Invalid UUID in roster overhaul operation")
+		}
+		key := specialGroupPersonPair{groupID: gid, personID: pid}
+		if _, dup := seenPairs[key]; dup {
+			return badRequestError(ErrCodeBadRequest, "Duplicate or contradictory operation for person and special group")
+		}
+		seenPairs[key] = struct{}{}
+		groupSet[gid] = struct{}{}
+		return nil
+	}
+
+	for _, op := range input.Adds {
+		if err := registerPair(op.SpecialGroupID, op.PersonID); err != nil {
+			return nil, false, err
+		}
+	}
+	for _, op := range input.Removes {
+		if err := registerPair(op.SpecialGroupID, op.PersonID); err != nil {
+			return nil, false, err
+		}
+	}
+	for _, op := range input.Moves {
+		if op.FromSpecialGroupID == op.ToSpecialGroupID {
+			return nil, false, badRequestError(ErrCodeBadRequest, "Move source and target special group cannot be the same")
+		}
+		if err := registerPair(op.FromSpecialGroupID, op.PersonID); err != nil {
+			return nil, false, err
+		}
+		if err := registerPair(op.ToSpecialGroupID, op.PersonID); err != nil {
+			return nil, false, err
+		}
+	}
+
+	return sortedUUIDKeys(groupSet), false, nil
+}
+
+func (s *Service) buildSpecialGroupOverhaulPlan(
+	ctx context.Context,
+	qtx *db.Queries,
+	touchedGroupIDs []uuid.UUID,
+	input SpecialGroupRosterOverhaulInput,
+	isTargetMode bool,
+	lockGroups bool,
+) (specialGroupOverhaulPlan, error) {
+	pgGroupIDs := pgUUIDSlice(touchedGroupIDs)
+	if lockGroups {
+		locked, lockErr := qtx.LockSpecialGroupsByIDs(ctx, db.LockSpecialGroupsByIDsParams{
+			InstitutionTz: s.institutionTZ(),
+			Ids:           pgGroupIDs,
+		})
+		if lockErr != nil {
+			return specialGroupOverhaulPlan{}, fmt.Errorf("lock special groups: %w", lockErr)
+		}
+		if len(locked) != len(touchedGroupIDs) {
+			return specialGroupOverhaulPlan{}, notFoundError("Special group not found")
+		}
+	}
+
+	groupRows, err := qtx.GetSpecialGroupsByIDs(ctx, db.GetSpecialGroupsByIDsParams{
+		InstitutionTz: s.institutionTZ(),
+		Ids:           pgGroupIDs,
+	})
+	if err != nil {
+		return specialGroupOverhaulPlan{}, fmt.Errorf("load special groups: %w", err)
+	}
+	if len(groupRows) != len(touchedGroupIDs) {
+		return specialGroupOverhaulPlan{}, notFoundError("Special group not found")
+	}
+
+	groupByID := make(map[uuid.UUID]SpecialGroup, len(groupRows))
+	groupsSortedByID := make([]SpecialGroup, 0, len(groupRows))
+	for _, r := range groupRows {
+		g, mapErr := toSpecialGroup(r.ID, r.AnchorID, r.Name, r.Description, r.EffectiveFrom, r.EffectiveTo, r.ClosedAt, r.LifecycleState, r.CreatedAt, r.UpdatedAt)
+		if mapErr != nil {
+			return specialGroupOverhaulPlan{}, mapErr
+		}
+		groupByID[g.ID] = g
+		groupsSortedByID = append(groupsSortedByID, g)
+	}
+	sort.Slice(groupsSortedByID, func(i, j int) bool {
+		return groupsSortedByID[i].ID.String() < groupsSortedByID[j].ID.String()
+	})
+
+	memberRows, err := qtx.ListSpecialGroupMembersByGroupIDs(ctx, pgGroupIDs)
+	if err != nil {
+		return specialGroupOverhaulPlan{}, fmt.Errorf("list special group members: %w", err)
+	}
+	currentMembers := make(map[uuid.UUID]map[uuid.UUID]struct{}, len(touchedGroupIDs))
+	sortedMembers := make(map[uuid.UUID][]uuid.UUID, len(touchedGroupIDs))
+	for _, gid := range touchedGroupIDs {
+		currentMembers[gid] = make(map[uuid.UUID]struct{})
+	}
+	for _, mr := range memberRows {
+		gid, gErr := uuidFromPG(mr.SpecialGroupID)
+		if gErr != nil {
+			return specialGroupOverhaulPlan{}, fmt.Errorf("decode special group id: %w", gErr)
+		}
+		pid, pErr := uuidFromPG(mr.PersonID)
+		if pErr != nil {
+			return specialGroupOverhaulPlan{}, fmt.Errorf("decode member person id: %w", pErr)
+		}
+		currentMembers[gid][pid] = struct{}{}
+		sortedMembers[gid] = append(sortedMembers[gid], pid)
+	}
+	for _, gid := range touchedGroupIDs {
+		sort.Slice(sortedMembers[gid], func(i, j int) bool {
+			return sortedMembers[gid][i].String() < sortedMembers[gid][j].String()
+		})
+	}
+
+	revision := computeSpecialGroupRevision(groupsSortedByID, sortedMembers)
+	if lockGroups && input.ExpectedRevision != revision {
+		return specialGroupOverhaulPlan{}, conflictError(ErrCodeRevisionConflict, "Special group roster changed concurrently; refresh preview and retry")
+	}
+
+	diffByGroup := make(map[uuid.UUID]*SpecialGroupRosterGroupDiff, len(touchedGroupIDs))
+	for _, g := range groupsSortedByID {
+		diffByGroup[g.ID] = &SpecialGroupRosterGroupDiff{
+			SpecialGroupID: g.ID,
+			Name:           g.Name,
+			AnchorID:       g.AnchorID,
+		}
+	}
+
+	var (
+		rowErrors      []SpecialGroupRosterRowError
+		addPairs       []SpecialGroupRosterMemberOp
+		removePairs    []SpecialGroupRosterMemberOp
+		appliedAdds    int
+		appliedRemoves int
+		appliedMoves   int
+	)
+
+	if isTargetMode {
+		var targetErr error
+		rowErrors, addPairs, removePairs, appliedAdds, appliedRemoves, appliedMoves, targetErr = s.planTargetRosters(
+			ctx, qtx, touchedGroupIDs, groupByID, currentMembers, input.TargetRosters, diffByGroup,
+		)
+		if targetErr != nil {
+			return specialGroupOverhaulPlan{}, targetErr
+		}
+	} else {
+		var deltaErr error
+		rowErrors, addPairs, removePairs, appliedAdds, appliedRemoves, appliedMoves, deltaErr = s.planDeltaOperations(
+			ctx, qtx, touchedGroupIDs, groupByID, currentMembers, input, diffByGroup,
+		)
+		if deltaErr != nil {
+			return specialGroupOverhaulPlan{}, deltaErr
+		}
+	}
+
+	diffs := make([]SpecialGroupRosterGroupDiff, 0, len(diffByGroup))
+	for _, d := range diffByGroup {
+		d.FinalCount = d.Unchanged + d.Added + d.MovedIn
+		diffs = append(diffs, *d)
+	}
+	sort.Slice(diffs, func(i, j int) bool {
+		li, lj := strings.ToLower(diffs[i].Name), strings.ToLower(diffs[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return diffs[i].SpecialGroupID.String() < diffs[j].SpecialGroupID.String()
+	})
+
+	return specialGroupOverhaulPlan{
+		preview: SpecialGroupRosterOverhaulPreview{
+			Revision:  revision,
+			Groups:    diffs,
+			RowErrors: rowErrors,
+		},
+		groupsSorted:   groupsSortedByID,
+		currentMembers: currentMembers,
+		addPairs:       addPairs,
+		removePairs:    removePairs,
+		appliedAdds:    appliedAdds,
+		appliedRemoves: appliedRemoves,
+		appliedMoves:   appliedMoves,
+	}, nil
+}
+
+func (s *Service) planDeltaOperations(
+	ctx context.Context,
+	qtx *db.Queries,
+	touchedGroupIDs []uuid.UUID,
+	groupByID map[uuid.UUID]SpecialGroup,
+	currentMembers map[uuid.UUID]map[uuid.UUID]struct{},
+	input SpecialGroupRosterOverhaulInput,
+	diffByGroup map[uuid.UUID]*SpecialGroupRosterGroupDiff,
+) ([]SpecialGroupRosterRowError, []SpecialGroupRosterMemberOp, []SpecialGroupRosterMemberOp, int, int, int, error) {
+	for _, gid := range touchedGroupIDs {
+		diffByGroup[gid].Unchanged = len(currentMembers[gid])
+	}
+
+	personSet := make(map[uuid.UUID]struct{})
+	for _, op := range input.Adds {
+		personSet[op.PersonID] = struct{}{}
+	}
+	for _, op := range input.Removes {
+		personSet[op.PersonID] = struct{}{}
+	}
+	for _, op := range input.Moves {
+		personSet[op.PersonID] = struct{}{}
+	}
+
+	personStatus := make(map[uuid.UUID]string, len(personSet))
+	if len(personSet) > 0 {
+		rows, err := qtx.GetPersonsStatusByIDs(ctx, pgUUIDSlice(sortedUUIDKeys(personSet)))
+		if err != nil {
+			return nil, nil, nil, 0, 0, 0, fmt.Errorf("load person statuses: %w", err)
+		}
+		for _, r := range rows {
+			pid, idErr := uuidFromPG(r.ID)
+			if idErr != nil {
+				return nil, nil, nil, 0, 0, 0, fmt.Errorf("decode person id: %w", idErr)
+			}
+			personStatus[pid] = r.AccountStatus
+		}
+	}
+
+	rowErrors := make([]SpecialGroupRosterRowError, 0)
+	addPairs := make([]SpecialGroupRosterMemberOp, 0, len(input.Adds)+len(input.Moves))
+	removePairs := make([]SpecialGroupRosterMemberOp, 0, len(input.Removes)+len(input.Moves))
+	appliedAdds, appliedRemoves, appliedMoves := 0, 0, 0
+
+	for i, op := range input.Adds {
+		rowIdx := i
+		gid := op.SpecialGroupID
+		ident := op.PersonID.String()
+		status, exists := personStatus[op.PersonID]
+		if !exists {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &gid,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodeNotFound,
+				ErrorMessage:   "Person not found",
+			})
+			continue
+		}
+		hadErr := false
+		if status != "ACTIVE" {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &gid,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodePersonDeactivated,
+				ErrorMessage:   "Person account is deactivated",
+			})
+			hadErr = true
+		}
+		if groupByID[gid].LifecycleState == LifecycleClosed {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &gid,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodeGroupNotOpen,
+				ErrorMessage:   "Cannot add members to a closed special group",
+			})
+			hadErr = true
+		}
+		if hadErr {
+			continue
+		}
+		if _, already := currentMembers[gid][op.PersonID]; already {
+			continue
+		}
+		diffByGroup[gid].Added++
+		addPairs = append(addPairs, op)
+		appliedAdds++
+	}
+
+	for i, op := range input.Removes {
+		rowIdx := i
+		gid := op.SpecialGroupID
+		ident := op.PersonID.String()
+		if _, exists := personStatus[op.PersonID]; !exists {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &gid,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodeNotFound,
+				ErrorMessage:   "Person not found",
+			})
+			continue
+		}
+		if _, present := currentMembers[gid][op.PersonID]; !present {
+			continue
+		}
+		diffByGroup[gid].Removed++
+		diffByGroup[gid].Unchanged--
+		removePairs = append(removePairs, op)
+		appliedRemoves++
+	}
+
+	for i, op := range input.Moves {
+		rowIdx := i
+		toGID := op.ToSpecialGroupID
+		ident := op.PersonID.String()
+		status, exists := personStatus[op.PersonID]
+		if !exists {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &toGID,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodeNotFound,
+				ErrorMessage:   "Person not found",
+			})
+			continue
+		}
+		if _, inFrom := currentMembers[op.FromSpecialGroupID][op.PersonID]; !inFrom {
+			return nil, nil, nil, 0, 0, 0, badRequestError(ErrCodeBadRequest, "Person is not a member of source special group")
+		}
+		if _, inTo := currentMembers[toGID][op.PersonID]; inTo {
+			return nil, nil, nil, 0, 0, 0, badRequestError(ErrCodeBadRequest, "Person is already a member of target special group")
+		}
+		hadErr := false
+		if status != "ACTIVE" {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &toGID,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodePersonDeactivated,
+				ErrorMessage:   "Person account is deactivated",
+			})
+			hadErr = true
+		}
+		if groupByID[toGID].LifecycleState == LifecycleClosed {
+			rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+				SpecialGroupID: &toGID,
+				Identifier:     &ident,
+				RowIndex:       &rowIdx,
+				ErrorCode:      ErrCodeGroupNotOpen,
+				ErrorMessage:   "Cannot move members into a closed special group",
+			})
+			hadErr = true
+		}
+		if hadErr {
+			continue
+		}
+		diffByGroup[op.FromSpecialGroupID].MovedOut++
+		diffByGroup[op.FromSpecialGroupID].Unchanged--
+		diffByGroup[toGID].MovedIn++
+		removePairs = append(removePairs, SpecialGroupRosterMemberOp{SpecialGroupID: op.FromSpecialGroupID, PersonID: op.PersonID})
+		addPairs = append(addPairs, SpecialGroupRosterMemberOp{SpecialGroupID: toGID, PersonID: op.PersonID})
+		appliedMoves++
+	}
+
+	return rowErrors, addPairs, removePairs, appliedAdds, appliedRemoves, appliedMoves, nil
+}
+
+type resolvedSpecialGroupPerson struct {
+	id     uuid.UUID
+	status string
+}
+
+func (s *Service) planTargetRosters(
+	ctx context.Context,
+	qtx *db.Queries,
+	touchedGroupIDs []uuid.UUID,
+	groupByID map[uuid.UUID]SpecialGroup,
+	currentMembers map[uuid.UUID]map[uuid.UUID]struct{},
+	targetRosters []SpecialGroupTargetRosterInput,
+	diffByGroup map[uuid.UUID]*SpecialGroupRosterGroupDiff,
+) ([]SpecialGroupRosterRowError, []SpecialGroupRosterMemberOp, []SpecialGroupRosterMemberOp, int, int, int, error) {
+	identSet := make(map[string]struct{})
+	for _, tr := range targetRosters {
+		for _, raw := range tr.Identifiers {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				identSet[strings.ToLower(trimmed)] = struct{}{}
+			}
+		}
+	}
+
+	byEmail := make(map[string]resolvedSpecialGroupPerson)
+	byEnrollment := make(map[string]resolvedSpecialGroupPerson)
+	byEmployeeID := make(map[string]resolvedSpecialGroupPerson)
+	if len(identSet) > 0 {
+		identList := make([]string, 0, len(identSet))
+		for k := range identSet {
+			identList = append(identList, k)
+		}
+		sort.Strings(identList)
+		rows, err := qtx.ResolvePersonsByIdentifiersLower(ctx, identList)
+		if err != nil {
+			return nil, nil, nil, 0, 0, 0, fmt.Errorf("resolve target roster identifiers: %w", err)
+		}
+		for _, r := range rows {
+			pid, idErr := uuidFromPG(r.ID)
+			if idErr != nil {
+				return nil, nil, nil, 0, 0, 0, fmt.Errorf("decode resolved person id: %w", idErr)
+			}
+			rp := resolvedSpecialGroupPerson{id: pid, status: r.AccountStatus}
+			byEmail[strings.ToLower(strings.TrimSpace(r.Email))] = rp
+			if r.EnrollmentNumber != nil && strings.TrimSpace(*r.EnrollmentNumber) != "" {
+				byEnrollment[strings.ToLower(strings.TrimSpace(*r.EnrollmentNumber))] = rp
+			}
+			if r.EmployeeID != nil && strings.TrimSpace(*r.EmployeeID) != "" {
+				byEmployeeID[strings.ToLower(strings.TrimSpace(*r.EmployeeID))] = rp
+			}
+		}
+	}
+
+	rowErrors := make([]SpecialGroupRosterRowError, 0)
+	validTarget := make(map[uuid.UUID]map[uuid.UUID]struct{}, len(touchedGroupIDs))
+	allPersonSet := make(map[uuid.UUID]struct{})
+	for _, gid := range touchedGroupIDs {
+		validTarget[gid] = make(map[uuid.UUID]struct{})
+		for pid := range currentMembers[gid] {
+			allPersonSet[pid] = struct{}{}
+		}
+	}
+
+	for _, tr := range targetRosters {
+		gid := tr.SpecialGroupID
+		group := groupByID[gid]
+		seenInGroup := make(map[uuid.UUID]struct{}, len(tr.Identifiers))
+
+		for idx, raw := range tr.Identifiers {
+			rowIdx := idx
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				empty := raw
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &empty,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodeBadRequest,
+					ErrorMessage:   "Identifier cannot be blank",
+				})
+				continue
+			}
+
+			lower := strings.ToLower(trimmed)
+			matches := make(map[uuid.UUID]resolvedSpecialGroupPerson, 3)
+			if rp, ok := byEmail[lower]; ok {
+				matches[rp.id] = rp
+			}
+			if rp, ok := byEnrollment[lower]; ok {
+				matches[rp.id] = rp
+			}
+			if rp, ok := byEmployeeID[lower]; ok {
+				matches[rp.id] = rp
+			}
+			if len(matches) == 0 {
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &trimmed,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodeNotFound,
+					ErrorMessage:   "Person not found for identifier",
+				})
+				continue
+			}
+			if len(matches) > 1 {
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &trimmed,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodeBadRequest,
+					ErrorMessage:   "Identifier matches multiple persons",
+				})
+				continue
+			}
+
+			var rp resolvedSpecialGroupPerson
+			for _, candidate := range matches {
+				rp = candidate
+			}
+			if _, dup := seenInGroup[rp.id]; dup {
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &trimmed,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodeBadRequest,
+					ErrorMessage:   "Duplicate person in target roster",
+				})
+				continue
+			}
+			seenInGroup[rp.id] = struct{}{}
+
+			if _, alreadyMember := currentMembers[gid][rp.id]; alreadyMember {
+				validTarget[gid][rp.id] = struct{}{}
+				allPersonSet[rp.id] = struct{}{}
+				continue
+			}
+
+			hadErr := false
+			if rp.status != "ACTIVE" {
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &trimmed,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodePersonDeactivated,
+					ErrorMessage:   "Person account is deactivated",
+				})
+				hadErr = true
+			}
+			if group.LifecycleState == LifecycleClosed {
+				rowErrors = append(rowErrors, SpecialGroupRosterRowError{
+					SpecialGroupID: &gid,
+					Identifier:     &trimmed,
+					RowIndex:       &rowIdx,
+					ErrorCode:      ErrCodeGroupNotOpen,
+					ErrorMessage:   "Cannot add members to a closed special group",
+				})
+				hadErr = true
+			}
+			if !hadErr {
+				validTarget[gid][rp.id] = struct{}{}
+				allPersonSet[rp.id] = struct{}{}
+			}
+		}
+	}
+
+	addPairs := make([]SpecialGroupRosterMemberOp, 0)
+	removePairs := make([]SpecialGroupRosterMemberOp, 0)
+	appliedAdds, appliedRemoves, appliedMoves := 0, 0, 0
+
+	for _, pid := range sortedUUIDKeys(allPersonSet) {
+		var removedFrom []uuid.UUID
+		var addedTo []uuid.UUID
+		for _, gid := range touchedGroupIDs {
+			_, inCurrent := currentMembers[gid][pid]
+			_, inTarget := validTarget[gid][pid]
+			switch {
+			case inCurrent && inTarget:
+				diffByGroup[gid].Unchanged++
+			case inCurrent && !inTarget:
+				removedFrom = append(removedFrom, gid)
+			case !inCurrent && inTarget:
+				addedTo = append(addedTo, gid)
+			}
+		}
+
+		moveCount := min(len(removedFrom), len(addedTo))
+		for i := 0; i < moveCount; i++ {
+			fromG := removedFrom[i]
+			toG := addedTo[i]
+			diffByGroup[fromG].MovedOut++
+			diffByGroup[toG].MovedIn++
+			removePairs = append(removePairs, SpecialGroupRosterMemberOp{SpecialGroupID: fromG, PersonID: pid})
+			addPairs = append(addPairs, SpecialGroupRosterMemberOp{SpecialGroupID: toG, PersonID: pid})
+			appliedMoves++
+		}
+		for i := moveCount; i < len(removedFrom); i++ {
+			fromG := removedFrom[i]
+			diffByGroup[fromG].Removed++
+			removePairs = append(removePairs, SpecialGroupRosterMemberOp{SpecialGroupID: fromG, PersonID: pid})
+			appliedRemoves++
+		}
+		for i := moveCount; i < len(addedTo); i++ {
+			toG := addedTo[i]
+			diffByGroup[toG].Added++
+			addPairs = append(addPairs, SpecialGroupRosterMemberOp{SpecialGroupID: toG, PersonID: pid})
+			appliedAdds++
+		}
+	}
+
+	return rowErrors, addPairs, removePairs, appliedAdds, appliedRemoves, appliedMoves, nil
+}
+
+func computeSpecialGroupRevision(groupsSortedByID []SpecialGroup, membersByGroup map[uuid.UUID][]uuid.UUID) string {
+	var sb strings.Builder
+	for _, g := range groupsSortedByID {
+		effTo := ""
+		if g.EffectiveTo != nil {
+			effTo = g.EffectiveTo.Format("2006-01-02")
+		}
+		closedAt := ""
+		if g.ClosedAt != nil {
+			closedAt = g.ClosedAt.UTC().Format(time.RFC3339Nano)
+		}
+		sb.WriteString("G:")
+		sb.WriteString(g.ID.String())
+		sb.WriteByte('|')
+		sb.WriteString(g.EffectiveFrom.Format("2006-01-02"))
+		sb.WriteByte('|')
+		sb.WriteString(effTo)
+		sb.WriteByte('|')
+		sb.WriteString(closedAt)
+		sb.WriteByte('\n')
+		for _, pid := range membersByGroup[g.ID] {
+			sb.WriteString("M:")
+			sb.WriteString(pid.String())
+			sb.WriteByte('\n')
+		}
+	}
+	sum := sha256.Sum256([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func sortedUUIDKeys(m map[uuid.UUID]struct{}) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(m))
+	for id := range m {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].String() < out[j].String()
+	})
+	return out
 }

@@ -89,6 +89,24 @@ export type AddSpecialGroupMembersRequest =
   components["schemas"]["AddSpecialGroupMembersRequest"];
 export type AddSpecialGroupInstructorsRequest =
   components["schemas"]["AddSpecialGroupInstructorsRequest"];
+export type SpecialGroupRosterMemberOp =
+  components["schemas"]["SpecialGroupRosterMemberOp"];
+export type SpecialGroupRosterMoveOp =
+  components["schemas"]["SpecialGroupRosterMoveOp"];
+export type SpecialGroupTargetRosterInput =
+  components["schemas"]["SpecialGroupTargetRosterInput"];
+export type PreviewSpecialGroupRosterOverhaulRequest =
+  components["schemas"]["PreviewSpecialGroupRosterOverhaulRequest"];
+export type ApplySpecialGroupRosterOverhaulRequest =
+  components["schemas"]["ApplySpecialGroupRosterOverhaulRequest"];
+export type SpecialGroupRosterGroupDiff =
+  components["schemas"]["SpecialGroupRosterGroupDiff"];
+export type SpecialGroupRosterRowError =
+  components["schemas"]["SpecialGroupRosterRowError"];
+export type PreviewSpecialGroupRosterOverhaulResponse =
+  components["schemas"]["PreviewSpecialGroupRosterOverhaulResponse"];
+export type ApplySpecialGroupRosterOverhaulResponse =
+  components["schemas"]["ApplySpecialGroupRosterOverhaulResponse"];
 export type Subject = components["schemas"]["Subject"];
 export type SubjectListResponse = components["schemas"]["SubjectListResponse"];
 export type CreateSubjectRequest =
@@ -208,12 +226,19 @@ export function readCookie(name: string): string | null {
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details: Record<string, unknown> | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: Record<string, unknown> | null = null,
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -227,6 +252,7 @@ export function toApiRequestError(
     status,
     error?.code ?? "REQUEST_FAILED",
     error?.message ?? fallbackMessage,
+    error?.details ?? null,
   );
 }
 

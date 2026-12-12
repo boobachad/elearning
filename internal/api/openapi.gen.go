@@ -554,6 +554,23 @@ type AllocatedInstructor struct {
 	Name        string              `json:"name"`
 }
 
+// ApplySpecialGroupRosterOverhaulRequest defines model for ApplySpecialGroupRosterOverhaulRequest.
+type ApplySpecialGroupRosterOverhaulRequest struct {
+	Adds             *[]SpecialGroupRosterMemberOp    `json:"adds,omitempty"`
+	ExpectedRevision string                           `json:"expected_revision"`
+	Moves            *[]SpecialGroupRosterMoveOp      `json:"moves,omitempty"`
+	Removes          *[]SpecialGroupRosterMemberOp    `json:"removes,omitempty"`
+	TargetRosters    *[]SpecialGroupTargetRosterInput `json:"target_rosters,omitempty"`
+}
+
+// ApplySpecialGroupRosterOverhaulResponse defines model for ApplySpecialGroupRosterOverhaulResponse.
+type ApplySpecialGroupRosterOverhaulResponse struct {
+	AppliedAdds    int    `json:"applied_adds"`
+	AppliedMoves   int    `json:"applied_moves"`
+	AppliedRemoves int    `json:"applied_removes"`
+	Revision       string `json:"revision"`
+}
+
 // AssignSubBatchMembershipsRequest defines model for AssignSubBatchMembershipsRequest.
 type AssignSubBatchMembershipsRequest struct {
 	Assignments []SubBatchMembershipAssignmentItem `json:"assignments"`
@@ -1162,6 +1179,21 @@ type PresignUploadResponse struct {
 	UploadUrl         string             `json:"upload_url"`
 }
 
+// PreviewSpecialGroupRosterOverhaulRequest defines model for PreviewSpecialGroupRosterOverhaulRequest.
+type PreviewSpecialGroupRosterOverhaulRequest struct {
+	Adds          *[]SpecialGroupRosterMemberOp    `json:"adds,omitempty"`
+	Moves         *[]SpecialGroupRosterMoveOp      `json:"moves,omitempty"`
+	Removes       *[]SpecialGroupRosterMemberOp    `json:"removes,omitempty"`
+	TargetRosters *[]SpecialGroupTargetRosterInput `json:"target_rosters,omitempty"`
+}
+
+// PreviewSpecialGroupRosterOverhaulResponse defines model for PreviewSpecialGroupRosterOverhaulResponse.
+type PreviewSpecialGroupRosterOverhaulResponse struct {
+	Groups    []SpecialGroupRosterGroupDiff `json:"groups"`
+	Revision  string                        `json:"revision"`
+	RowErrors []SpecialGroupRosterRowError  `json:"row_errors"`
+}
+
 // ReadinessResponse defines model for ReadinessResponse.
 type ReadinessResponse struct {
 	Database  ReadinessResponseDatabase `json:"database"`
@@ -1316,12 +1348,53 @@ type SpecialGroupMember struct {
 	PersonId         openapi_types.UUID  `json:"person_id"`
 }
 
+// SpecialGroupRosterGroupDiff defines model for SpecialGroupRosterGroupDiff.
+type SpecialGroupRosterGroupDiff struct {
+	Added          int                `json:"added"`
+	AnchorId       string             `json:"anchor_id"`
+	FinalCount     int                `json:"final_count"`
+	MovedIn        int                `json:"moved_in"`
+	MovedOut       int                `json:"moved_out"`
+	Name           string             `json:"name"`
+	Removed        int                `json:"removed"`
+	SpecialGroupId openapi_types.UUID `json:"special_group_id"`
+	Unchanged      int                `json:"unchanged"`
+}
+
+// SpecialGroupRosterMemberOp defines model for SpecialGroupRosterMemberOp.
+type SpecialGroupRosterMemberOp struct {
+	PersonId       openapi_types.UUID `json:"person_id"`
+	SpecialGroupId openapi_types.UUID `json:"special_group_id"`
+}
+
+// SpecialGroupRosterMoveOp defines model for SpecialGroupRosterMoveOp.
+type SpecialGroupRosterMoveOp struct {
+	FromSpecialGroupId openapi_types.UUID `json:"from_special_group_id"`
+	PersonId           openapi_types.UUID `json:"person_id"`
+	ToSpecialGroupId   openapi_types.UUID `json:"to_special_group_id"`
+}
+
+// SpecialGroupRosterRowError defines model for SpecialGroupRosterRowError.
+type SpecialGroupRosterRowError struct {
+	ErrorCode      string              `json:"error_code"`
+	ErrorMessage   string              `json:"error_message"`
+	Identifier     *string             `json:"identifier"`
+	RowIndex       *int                `json:"row_index"`
+	SpecialGroupId *openapi_types.UUID `json:"special_group_id"`
+}
+
 // SpecialGroupSummary defines model for SpecialGroupSummary.
 type SpecialGroupSummary struct {
 	AnchorId       string             `json:"anchor_id"`
 	Id             openapi_types.UUID `json:"id"`
 	LifecycleState string             `json:"lifecycle_state"`
 	Name           string             `json:"name"`
+}
+
+// SpecialGroupTargetRosterInput defines model for SpecialGroupTargetRosterInput.
+type SpecialGroupTargetRosterInput struct {
+	Identifiers    []string           `json:"identifiers"`
+	SpecialGroupId openapi_types.UUID `json:"special_group_id"`
 }
 
 // StatusResponse defines model for StatusResponse.
@@ -1729,6 +1802,12 @@ type RenameMaterialSectionJSONRequestBody = UpdateMaterialSectionRequest
 // CreateSpecialGroupJSONRequestBody defines body for CreateSpecialGroup for application/json ContentType.
 type CreateSpecialGroupJSONRequestBody = CreateSpecialGroupRequest
 
+// ApplySpecialGroupRosterOverhaulJSONRequestBody defines body for ApplySpecialGroupRosterOverhaul for application/json ContentType.
+type ApplySpecialGroupRosterOverhaulJSONRequestBody = ApplySpecialGroupRosterOverhaulRequest
+
+// PreviewSpecialGroupRosterOverhaulJSONRequestBody defines body for PreviewSpecialGroupRosterOverhaul for application/json ContentType.
+type PreviewSpecialGroupRosterOverhaulJSONRequestBody = PreviewSpecialGroupRosterOverhaulRequest
+
 // UpdateSpecialGroupJSONRequestBody defines body for UpdateSpecialGroup for application/json ContentType.
 type UpdateSpecialGroupJSONRequestBody = UpdateSpecialGroupRequest
 
@@ -1965,6 +2044,12 @@ type ServerInterface interface {
 	// CreateSpecialGroup Create a non-academic special group
 	// (POST /api/v1/special-groups)
 	CreateSpecialGroup(w http.ResponseWriter, r *http.Request)
+	// ApplySpecialGroupRosterOverhaul Atomically apply bulk special group roster overhaul with revision guard
+	// (POST /api/v1/special-groups/roster-overhaul/apply)
+	ApplySpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request)
+	// PreviewSpecialGroupRosterOverhaul Preview bulk special group roster overhaul across delta ops or target rosters
+	// (POST /api/v1/special-groups/roster-overhaul/preview)
+	PreviewSpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request)
 	// GetSpecialGroupBySlug Get special group detail with members and allocated instructors
 	// (GET /api/v1/special-groups/{slug})
 	GetSpecialGroupBySlug(w http.ResponseWriter, r *http.Request, slug string)
@@ -2441,6 +2526,18 @@ func (_ Unimplemented) ListSpecialGroups(w http.ResponseWriter, r *http.Request,
 // CreateSpecialGroup Create a non-academic special group
 // (POST /api/v1/special-groups)
 func (_ Unimplemented) CreateSpecialGroup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ApplySpecialGroupRosterOverhaul Atomically apply bulk special group roster overhaul with revision guard
+// (POST /api/v1/special-groups/roster-overhaul/apply)
+func (_ Unimplemented) ApplySpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewSpecialGroupRosterOverhaul Preview bulk special group roster overhaul across delta ops or target rosters
+// (POST /api/v1/special-groups/roster-overhaul/preview)
+func (_ Unimplemented) PreviewSpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4592,6 +4689,34 @@ func (siw *ServerInterfaceWrapper) CreateSpecialGroup(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ApplySpecialGroupRosterOverhaul operation middleware
+func (siw *ServerInterfaceWrapper) ApplySpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplySpecialGroupRosterOverhaul(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSpecialGroupRosterOverhaul operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSpecialGroupRosterOverhaul(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSpecialGroupBySlug operation middleware
 func (siw *ServerInterfaceWrapper) GetSpecialGroupBySlug(w http.ResponseWriter, r *http.Request) {
 
@@ -5241,6 +5366,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/special-groups/{slug}/instructors/{instructorId}", wrapper.RevokeSpecialGroupInstructor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/special-groups/roster-overhaul/preview", wrapper.PreviewSpecialGroupRosterOverhaul)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/special-groups/roster-overhaul/apply", wrapper.ApplySpecialGroupRosterOverhaul)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/subjects", wrapper.ListSubjects)
@@ -10623,6 +10754,176 @@ func (response CreateSpecialGroup409JSONResponse) VisitCreateSpecialGroupRespons
 	return err
 }
 
+type ApplySpecialGroupRosterOverhaulRequestObject struct {
+	Body *ApplySpecialGroupRosterOverhaulJSONRequestBody
+}
+
+type ApplySpecialGroupRosterOverhaulResponseObject interface {
+	VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error
+}
+
+type ApplySpecialGroupRosterOverhaul200JSONResponse ApplySpecialGroupRosterOverhaulResponse
+
+func (response ApplySpecialGroupRosterOverhaul200JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplySpecialGroupRosterOverhaul400JSONResponse ErrorResponse
+
+func (response ApplySpecialGroupRosterOverhaul400JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplySpecialGroupRosterOverhaul401JSONResponse ErrorResponse
+
+func (response ApplySpecialGroupRosterOverhaul401JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplySpecialGroupRosterOverhaul403JSONResponse ErrorResponse
+
+func (response ApplySpecialGroupRosterOverhaul403JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplySpecialGroupRosterOverhaul404JSONResponse ErrorResponse
+
+func (response ApplySpecialGroupRosterOverhaul404JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplySpecialGroupRosterOverhaul409JSONResponse ErrorResponse
+
+func (response ApplySpecialGroupRosterOverhaul409JSONResponse) VisitApplySpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSpecialGroupRosterOverhaulRequestObject struct {
+	Body *PreviewSpecialGroupRosterOverhaulJSONRequestBody
+}
+
+type PreviewSpecialGroupRosterOverhaulResponseObject interface {
+	VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error
+}
+
+type PreviewSpecialGroupRosterOverhaul200JSONResponse PreviewSpecialGroupRosterOverhaulResponse
+
+func (response PreviewSpecialGroupRosterOverhaul200JSONResponse) VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSpecialGroupRosterOverhaul400JSONResponse ErrorResponse
+
+func (response PreviewSpecialGroupRosterOverhaul400JSONResponse) VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSpecialGroupRosterOverhaul401JSONResponse ErrorResponse
+
+func (response PreviewSpecialGroupRosterOverhaul401JSONResponse) VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSpecialGroupRosterOverhaul403JSONResponse ErrorResponse
+
+func (response PreviewSpecialGroupRosterOverhaul403JSONResponse) VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSpecialGroupRosterOverhaul404JSONResponse ErrorResponse
+
+func (response PreviewSpecialGroupRosterOverhaul404JSONResponse) VisitPreviewSpecialGroupRosterOverhaulResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSpecialGroupBySlugRequestObject struct {
 	Slug string `json:"slug"`
 }
@@ -11712,6 +12013,12 @@ type StrictServerInterface interface {
 	// CreateSpecialGroup Create a non-academic special group
 	// (POST /api/v1/special-groups)
 	CreateSpecialGroup(ctx context.Context, request CreateSpecialGroupRequestObject) (CreateSpecialGroupResponseObject, error)
+	// ApplySpecialGroupRosterOverhaul Atomically apply bulk special group roster overhaul with revision guard
+	// (POST /api/v1/special-groups/roster-overhaul/apply)
+	ApplySpecialGroupRosterOverhaul(ctx context.Context, request ApplySpecialGroupRosterOverhaulRequestObject) (ApplySpecialGroupRosterOverhaulResponseObject, error)
+	// PreviewSpecialGroupRosterOverhaul Preview bulk special group roster overhaul across delta ops or target rosters
+	// (POST /api/v1/special-groups/roster-overhaul/preview)
+	PreviewSpecialGroupRosterOverhaul(ctx context.Context, request PreviewSpecialGroupRosterOverhaulRequestObject) (PreviewSpecialGroupRosterOverhaulResponseObject, error)
 	// GetSpecialGroupBySlug Get special group detail with members and allocated instructors
 	// (GET /api/v1/special-groups/{slug})
 	GetSpecialGroupBySlug(ctx context.Context, request GetSpecialGroupBySlugRequestObject) (GetSpecialGroupBySlugResponseObject, error)
@@ -13893,6 +14200,68 @@ func (sh *strictHandler) CreateSpecialGroup(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateSpecialGroupResponseObject); ok {
 		if err := validResponse.VisitCreateSpecialGroupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApplySpecialGroupRosterOverhaul operation middleware
+func (sh *strictHandler) ApplySpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
+	var request ApplySpecialGroupRosterOverhaulRequestObject
+
+	var body ApplySpecialGroupRosterOverhaulJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ApplySpecialGroupRosterOverhaul(ctx, request.(ApplySpecialGroupRosterOverhaulRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApplySpecialGroupRosterOverhaul")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApplySpecialGroupRosterOverhaulResponseObject); ok {
+		if err := validResponse.VisitApplySpecialGroupRosterOverhaulResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSpecialGroupRosterOverhaul operation middleware
+func (sh *strictHandler) PreviewSpecialGroupRosterOverhaul(w http.ResponseWriter, r *http.Request) {
+	var request PreviewSpecialGroupRosterOverhaulRequestObject
+
+	var body PreviewSpecialGroupRosterOverhaulJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSpecialGroupRosterOverhaul(ctx, request.(PreviewSpecialGroupRosterOverhaulRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSpecialGroupRosterOverhaul")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSpecialGroupRosterOverhaulResponseObject); ok {
+		if err := validResponse.VisitPreviewSpecialGroupRosterOverhaulResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

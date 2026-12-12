@@ -37,6 +37,7 @@ const (
 	ErrCodeInvalidDateRange           = "INVALID_DATE_RANGE"
 	ErrCodeInvalidRole                = "INVALID_ROLE"
 	ErrCodePersonDeactivated          = "PERSON_DEACTIVATED"
+	ErrCodeRevisionConflict           = "REVISION_CONFLICT"
 )
 
 // Lifecycle states for AcademicGroup and SpecialGroup.
@@ -59,10 +60,11 @@ const NoneTierSentinel = "__none__"
 
 // Error represents a domain error in academic operations mapped to an HTTP status.
 type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
+	Status    int
+	Code      string
+	Message   string
+	Err       error
+	RowErrors []SpecialGroupRosterRowError
 }
 
 func (e *Error) Error() string {
@@ -502,6 +504,71 @@ type BulkConcludeInput struct {
 	ExcludedStudentIDs []uuid.UUID
 	CloseSourceGroups  bool
 	SourceCloseDate    *time.Time
+}
+
+// SpecialGroupRosterMemberOp represents a single add or remove operation on a SpecialGroup.
+type SpecialGroupRosterMemberOp struct {
+	SpecialGroupID uuid.UUID
+	PersonID       uuid.UUID
+}
+
+// SpecialGroupRosterMoveOp represents moving a person from one SpecialGroup to another.
+type SpecialGroupRosterMoveOp struct {
+	PersonID           uuid.UUID
+	FromSpecialGroupID uuid.UUID
+	ToSpecialGroupID   uuid.UUID
+}
+
+// SpecialGroupTargetRosterInput represents a declarative target roster snapshot for a SpecialGroup.
+type SpecialGroupTargetRosterInput struct {
+	SpecialGroupID uuid.UUID
+	Identifiers    []string
+}
+
+// SpecialGroupRosterOverhaulInput holds inputs for PreviewSpecialGroupRosterOverhaul and ApplySpecialGroupRosterOverhaul.
+type SpecialGroupRosterOverhaulInput struct {
+	Adds             []SpecialGroupRosterMemberOp
+	Removes          []SpecialGroupRosterMemberOp
+	Moves            []SpecialGroupRosterMoveOp
+	TargetRosters    []SpecialGroupTargetRosterInput
+	ExpectedRevision string
+}
+
+// SpecialGroupRosterGroupDiff summarizes the membership diff for one SpecialGroup.
+type SpecialGroupRosterGroupDiff struct {
+	SpecialGroupID uuid.UUID
+	Name           string
+	AnchorID       string
+	Added          int
+	Removed        int
+	MovedIn        int
+	MovedOut       int
+	Unchanged      int
+	FinalCount     int
+}
+
+// SpecialGroupRosterRowError describes a single accumulated validation failure in a roster overhaul batch.
+type SpecialGroupRosterRowError struct {
+	SpecialGroupID *uuid.UUID
+	Identifier     *string
+	RowIndex       *int
+	ErrorCode      string
+	ErrorMessage   string
+}
+
+// SpecialGroupRosterOverhaulPreview contains the deterministic revision, per-group diff, and accumulated row errors.
+type SpecialGroupRosterOverhaulPreview struct {
+	Revision  string
+	Groups    []SpecialGroupRosterGroupDiff
+	RowErrors []SpecialGroupRosterRowError
+}
+
+// SpecialGroupRosterOverhaulApplyResult summarizes an applied SpecialGroup roster overhaul.
+type SpecialGroupRosterOverhaulApplyResult struct {
+	Revision       string
+	AppliedAdds    int
+	AppliedRemoves int
+	AppliedMoves   int
 }
 
 // BulkConcludeCohortPreview summarizes one source cohort in a bulk-conclude preview.

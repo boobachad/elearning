@@ -128,6 +128,8 @@ var routeCapabilities = map[string]auth.Capability{
 	"DELETE /api/v1/special-groups/{slug}/members/{personId}":            auth.CapSpecialGroupUpdate,
 	"POST /api/v1/special-groups/{slug}/instructors":                     auth.CapInstructorGroupAssign,
 	"DELETE /api/v1/special-groups/{slug}/instructors/{instructorId}":    auth.CapInstructorGroupRevoke,
+	"POST /api/v1/special-groups/roster-overhaul/preview":                auth.CapSpecialGroupUpdate,
+	"POST /api/v1/special-groups/roster-overhaul/apply":                  auth.CapSpecialGroupUpdate,
 	"POST /api/v1/subjects":                                              auth.CapSubjectCreate,
 	"PATCH /api/v1/subjects/{id}":                                        auth.CapSubjectUpdate,
 	"POST /api/v1/subjects/{id}/map-groups":                              auth.CapSubjectContextAssignmentAdd,

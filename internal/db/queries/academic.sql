@@ -827,6 +827,22 @@ DELETE FROM special_group_memberships
 WHERE special_group_id = $1
   AND person_id = $2;
 
+-- name: ListSpecialGroupMembersByGroupIDs :many
+SELECT special_group_id, person_id
+FROM special_group_memberships
+WHERE special_group_id = ANY(sqlc.arg(special_group_ids)::uuid[])
+ORDER BY special_group_id ASC, person_id ASC;
+
+-- name: RemoveSpecialGroupMembersBatch :exec
+DELETE FROM special_group_memberships sgm
+USING (
+    SELECT sg.val AS special_group_id, p.val AS person_id
+    FROM unnest(sqlc.arg(special_group_ids)::uuid[]) WITH ORDINALITY AS sg(val, ord)
+    JOIN unnest(sqlc.arg(person_ids)::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
+) pairs
+WHERE sgm.special_group_id = pairs.special_group_id
+  AND sgm.person_id = pairs.person_id;
+
 -- name: ListSpecialGroupInstructors :many
 SELECT
     p.id,

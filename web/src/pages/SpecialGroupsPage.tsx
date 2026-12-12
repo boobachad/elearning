@@ -1,6 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Plus, Search, UserPlus, X } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRightLeft,
+  Plus,
+  RefreshCw,
+  Search,
+  Upload,
+  UserPlus,
+  X,
+} from "lucide-react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -9,8 +24,11 @@ import {
   type GroupLifecycleFilter,
   type GroupLifecycleState,
   type PersonSummary,
+  type PreviewSpecialGroupRosterOverhaulRequest,
+  type PreviewSpecialGroupRosterOverhaulResponse,
   type SpecialGroup,
   type SpecialGroupDetail,
+  type SpecialGroupRosterRowError,
   type TeachingSessionSummary,
   toApiRequestError,
   type UpdateSpecialGroupRequest,
@@ -945,6 +963,995 @@ function SpecialGroupAssignDialog({
   );
 }
 
+type OverhaulMode = "target_rosters" | "delta";
+type DeltaOpType = "ADD" | "REMOVE" | "MOVE";
+
+interface TargetRosterDraft {
+  key: string;
+  specialGroupId: string;
+  rawIdentifiers: string;
+}
+
+interface QueuedDeltaOp {
+  key: string;
+  opType: DeltaOpType;
+  personId: string;
+  personLabel: string;
+  specialGroupId?: string;
+  fromSpecialGroupId?: string;
+  toSpecialGroupId?: string;
+}
+
+function parseIdentifiersText(raw: string): string[] {
+  return raw
+    .split(/[\r\n,]+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+}
+
+function parseCsvRosterText(csvText: string): string[] {
+  const lines = csvText
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) {
+    return [];
+  }
+
+  const splitRow = (line: string): string[] => {
+    const cells: string[] = [];
+    let current = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === "," && !inQuotes) {
+        cells.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  };
+
+  const firstCells = splitRow(lines[0]).map((cell) => cell.toLowerCase());
+  const headerIdx = firstCells.findIndex((cell) =>
+    ["identifier", "email", "enrollment_number", "employee_id"].includes(cell),
+  );
+  const colIndex = Math.max(headerIdx, 0);
+  const startRow = headerIdx >= 0 ? 1 : 0;
+
+  const out: string[] = [];
+  for (let i = startRow; i < lines.length; i += 1) {
+    const cells = splitRow(lines[i]);
+    const val = (cells[colIndex] ?? "").trim();
+    if (val) {
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function extractRowErrorsFromDetails(
+  details: Record<string, unknown> | null,
+): SpecialGroupRosterRowError[] {
+  if (!details || !Array.isArray(details.row_errors)) {
+    return [];
+  }
+  const out: SpecialGroupRosterRowError[] = [];
+  for (const item of details.row_errors) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const errorCode =
+      typeof rec.error_code === "string" ? rec.error_code : "BAD_REQUEST";
+    const errorMessage =
+      typeof rec.error_message === "string"
+        ? rec.error_message
+        : "Validation error";
+    out.push({
+      special_group_id:
+        typeof rec.special_group_id === "string" ? rec.special_group_id : null,
+      identifier: typeof rec.identifier === "string" ? rec.identifier : null,
+      row_index: typeof rec.row_index === "number" ? rec.row_index : null,
+      error_code: errorCode,
+      error_message: errorMessage,
+    });
+  }
+  return out;
+}
+
+function SpecialGroupRosterOverhaulPanel({
+  groups,
+  initialGroupId,
+  onClose,
+  onApplied,
+}: {
+  groups: SpecialGroup[];
+  initialGroupId?: string;
+  onClose: () => void;
+  onApplied: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<OverhaulMode>("target_rosters");
+  const [snapshots, setSnapshots] = useState<TargetRosterDraft[]>(() => [
+    {
+      key: "snap-1",
+      specialGroupId: initialGroupId ?? groups[0]?.id ?? "",
+      rawIdentifiers: "",
+    },
+  ]);
+
+  const [deltaOpType, setDeltaOpType] = useState<DeltaOpType>("ADD");
+  const [deltaPersonId, setDeltaPersonId] = useState("");
+  const [deltaGroupId, setDeltaGroupId] = useState(
+    initialGroupId ?? groups[0]?.id ?? "",
+  );
+  const [deltaFromGroupId, setDeltaFromGroupId] = useState(
+    initialGroupId ?? groups[0]?.id ?? "",
+  );
+  const [deltaToGroupId, setDeltaToGroupId] = useState(groups[1]?.id ?? "");
+  const [queuedOps, setQueuedOps] = useState<QueuedDeltaOp[]>([]);
+
+  const [preview, setPreview] =
+    useState<PreviewSpecialGroupRosterOverhaulResponse | null>(null);
+  const [lastPreviewBody, setLastPreviewBody] =
+    useState<PreviewSpecialGroupRosterOverhaulRequest | null>(null);
+  const [serverRowErrors, setServerRowErrors] = useState<
+    SpecialGroupRosterRowError[]
+  >([]);
+  const [revisionConflict, setRevisionConflict] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [applyLoading, setApplyLoading] = useState(false);
+
+  const groupNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of groups) {
+      map.set(g.id, g.name);
+    }
+    return map;
+  }, [groups]);
+
+  const peopleQuery = useQuery({
+    queryKey: ["people", "special-group-overhaul"],
+    enabled: mode === "delta",
+    queryFn: async (): Promise<PersonSummary[]> => {
+      const res = await apiClient.GET("/api/v1/people");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load people directory.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
+
+  const personOptions = useMemo<ComboboxOption[]>(() => {
+    return (peopleQuery.data ?? [])
+      .filter((p) => deltaOpType === "REMOVE" || p.account_status === "ACTIVE")
+      .map((p) => ({
+        value: p.id,
+        label: `${p.name} (${p.email})`,
+        hint:
+          p.account_status === "DEACTIVATED"
+            ? `${p.enrollment_number ?? p.employee_id ?? "ID"} · DEACTIVATED`
+            : (p.enrollment_number ?? p.employee_id ?? undefined),
+      }));
+  }, [peopleQuery.data, deltaOpType]);
+
+  const invalidatePreviewState = () => {
+    setPreview(null);
+    setLastPreviewBody(null);
+    setServerRowErrors([]);
+    setRevisionConflict(null);
+  };
+
+  const handleCsvUpload = async (
+    snapKey: string,
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = parseCsvRosterText(text);
+      setSnapshots((prev) =>
+        prev.map((s) =>
+          s.key === snapKey ? { ...s, rawIdentifiers: parsed.join("\n") } : s,
+        ),
+      );
+      invalidatePreviewState();
+    } catch {
+      setErrorMessage("Unable to read uploaded CSV file.");
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const handleQueueDeltaOp = () => {
+    setErrorMessage(null);
+    if (!deltaPersonId) {
+      setErrorMessage("Select a person to queue an operation.");
+      return;
+    }
+    const personLabel =
+      personOptions.find((opt) => opt.value === deltaPersonId)?.label ??
+      deltaPersonId;
+
+    if (deltaOpType === "MOVE") {
+      if (!deltaFromGroupId || !deltaToGroupId) {
+        setErrorMessage("Select both source and target special groups.");
+        return;
+      }
+      if (deltaFromGroupId === deltaToGroupId) {
+        setErrorMessage("Source and target special groups must differ.");
+        return;
+      }
+      setQueuedOps((prev) => [
+        ...prev,
+        {
+          key: `op-${Date.now()}-${prev.length}`,
+          opType: "MOVE",
+          personId: deltaPersonId,
+          personLabel,
+          fromSpecialGroupId: deltaFromGroupId,
+          toSpecialGroupId: deltaToGroupId,
+        },
+      ]);
+    } else {
+      if (!deltaGroupId) {
+        setErrorMessage("Select a target special group.");
+        return;
+      }
+      setQueuedOps((prev) => [
+        ...prev,
+        {
+          key: `op-${Date.now()}-${prev.length}`,
+          opType: deltaOpType,
+          personId: deltaPersonId,
+          personLabel,
+          specialGroupId: deltaGroupId,
+        },
+      ]);
+    }
+    setDeltaPersonId("");
+    invalidatePreviewState();
+  };
+
+  const buildPreviewRequest =
+    (): PreviewSpecialGroupRosterOverhaulRequest | null => {
+      if (mode === "target_rosters") {
+        const validSnapshots = snapshots.filter((s) => s.specialGroupId);
+        if (validSnapshots.length === 0) {
+          setErrorMessage("Select at least one target special group.");
+          return null;
+        }
+        return {
+          target_rosters: validSnapshots.map((s) => ({
+            special_group_id: s.specialGroupId,
+            identifiers: parseIdentifiersText(s.rawIdentifiers),
+          })),
+        };
+      }
+
+      if (queuedOps.length === 0) {
+        setErrorMessage("Queue at least one operation before previewing.");
+        return null;
+      }
+      const adds = queuedOps
+        .filter((op) => op.opType === "ADD" && op.specialGroupId)
+        .map((op) => ({
+          special_group_id: op.specialGroupId as string,
+          person_id: op.personId,
+        }));
+      const removes = queuedOps
+        .filter((op) => op.opType === "REMOVE" && op.specialGroupId)
+        .map((op) => ({
+          special_group_id: op.specialGroupId as string,
+          person_id: op.personId,
+        }));
+      const moves = queuedOps
+        .filter(
+          (op) =>
+            op.opType === "MOVE" &&
+            op.fromSpecialGroupId &&
+            op.toSpecialGroupId,
+        )
+        .map((op) => ({
+          person_id: op.personId,
+          from_special_group_id: op.fromSpecialGroupId as string,
+          to_special_group_id: op.toSpecialGroupId as string,
+        }));
+
+      const req: PreviewSpecialGroupRosterOverhaulRequest = {};
+      if (adds.length > 0) {
+        req.adds = adds;
+      }
+      if (removes.length > 0) {
+        req.removes = removes;
+      }
+      if (moves.length > 0) {
+        req.moves = moves;
+      }
+      return req;
+    };
+
+  const runPreview = async (
+    explicitBody?: PreviewSpecialGroupRosterOverhaulRequest,
+  ) => {
+    setErrorMessage(null);
+    setServerRowErrors([]);
+    setRevisionConflict(null);
+
+    const body = explicitBody ?? buildPreviewRequest();
+    if (!body) {
+      return;
+    }
+
+    setPreviewLoading(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/special-groups/roster-overhaul/preview",
+        { body },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to preview special group roster overhaul.",
+        );
+      }
+      setLastPreviewBody(body);
+      setPreview(res.data);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to preview special group roster overhaul.",
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleApply = async () => {
+    if (!preview || !lastPreviewBody) {
+      return;
+    }
+    setErrorMessage(null);
+    setServerRowErrors([]);
+    setRevisionConflict(null);
+    setApplyLoading(true);
+    try {
+      const res = await apiClient.POST(
+        "/api/v1/special-groups/roster-overhaul/apply",
+        {
+          body: {
+            ...lastPreviewBody,
+            expected_revision: preview.revision,
+          },
+        },
+      );
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to apply special group roster overhaul.",
+        );
+      }
+      toast.success(
+        `Applied overhaul: +${res.data.applied_adds} added, -${res.data.applied_removes} removed, ${res.data.applied_moves} moved.`,
+      );
+      setQueuedOps([]);
+      invalidatePreviewState();
+      await onApplied();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        if (err.status === 409 || err.code === "REVISION_CONFLICT") {
+          setRevisionConflict(err.message);
+        } else {
+          const detailsErrors = extractRowErrorsFromDetails(err.details);
+          if (detailsErrors.length > 0) {
+            setServerRowErrors(detailsErrors);
+          }
+          setErrorMessage(err.message);
+        }
+      } else {
+        setErrorMessage("Unable to apply special group roster overhaul.");
+      }
+    } finally {
+      setApplyLoading(false);
+    }
+  };
+
+  const activeRowErrors =
+    serverRowErrors.length > 0 ? serverRowErrors : (preview?.row_errors ?? []);
+
+  return (
+    <section
+      aria-label="Bulk roster overhaul"
+      className="space-y-4 rounded-md border border-border-hairline bg-surface p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-hairline pb-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-ink-strong">
+            Bulk roster overhaul
+          </h2>
+          <p className="text-xs text-ink-muted">
+            Preview multi-group roster snapshots or explicit add, remove, and
+            move operations before applying atomically.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-sm border border-border-hairline bg-surface-muted p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("target_rosters");
+                setErrorMessage(null);
+                invalidatePreviewState();
+              }}
+              className={`rounded-xs px-3 py-1.5 text-xs font-medium ${
+                mode === "target_rosters"
+                  ? "bg-surface text-ink-strong shadow-control"
+                  : "text-ink-muted hover:text-ink-strong"
+              }`}
+            >
+              Target rosters
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("delta");
+                setErrorMessage(null);
+                invalidatePreviewState();
+              }}
+              className={`rounded-xs px-3 py-1.5 text-xs font-medium ${
+                mode === "delta"
+                  ? "bg-surface text-ink-strong shadow-control"
+                  : "text-ink-muted hover:text-ink-strong"
+              }`}
+            >
+              Delta operations
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close bulk roster overhaul"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {errorMessage ? (
+        <AlertBanner variant="error" message={errorMessage} />
+      ) : null}
+
+      {revisionConflict ? (
+        <AlertBanner
+          variant="warning"
+          title="Revision conflict detected"
+          message={revisionConflict}
+          action={
+            <button
+              type="button"
+              disabled={previewLoading}
+              onClick={() => {
+                void runPreview(lastPreviewBody ?? undefined);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Refresh preview</span>
+            </button>
+          }
+        />
+      ) : null}
+
+      {mode === "target_rosters" ? (
+        <div className="space-y-4">
+          {snapshots.map((snap, idx) => (
+            <div
+              key={snap.key}
+              className="space-y-3 rounded-sm border border-border-hairline bg-canvas-well p-4"
+            >
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-56 flex-1 space-y-1.5">
+                  <label
+                    htmlFor={`overhaul-target-group-${snap.key}`}
+                    className="block text-sm font-medium text-ink-strong"
+                  >
+                    {idx === 0
+                      ? "Target special group"
+                      : `Target special group ${idx + 1}`}
+                  </label>
+                  <select
+                    id={`overhaul-target-group-${snap.key}`}
+                    value={snap.specialGroupId}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setSnapshots((prev) =>
+                        prev.map((item) =>
+                          item.key === snap.key
+                            ? { ...item, specialGroupId: nextId }
+                            : item,
+                        ),
+                      );
+                      invalidatePreviewState();
+                    }}
+                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                  >
+                    <option value="">Select special group...</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.lifecycle_state})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor={`overhaul-csv-${snap.key}`}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Upload CSV</span>
+                    <input
+                      id={`overhaul-csv-${snap.key}`}
+                      type="file"
+                      accept=".csv,text/csv,text/plain"
+                      onChange={(event) => {
+                        void handleCsvUpload(snap.key, event);
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  {snapshots.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSnapshots((prev) =>
+                          prev.filter((item) => item.key !== snap.key),
+                        );
+                        invalidatePreviewState();
+                      }}
+                      className="inline-flex h-9 items-center rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft"
+                    >
+                      Remove group
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={`overhaul-identifiers-${snap.key}`}
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  {idx === 0
+                    ? "Identifiers (email, enrollment number, or employee ID)"
+                    : `Identifiers ${idx + 1}`}
+                </label>
+                <textarea
+                  id={`overhaul-identifiers-${snap.key}`}
+                  rows={4}
+                  value={snap.rawIdentifiers}
+                  onChange={(event) => {
+                    const nextRaw = event.target.value;
+                    setSnapshots((prev) =>
+                      prev.map((item) =>
+                        item.key === snap.key
+                          ? { ...item, rawIdentifiers: nextRaw }
+                          : item,
+                      ),
+                    );
+                    invalidatePreviewState();
+                  }}
+                  placeholder="One identifier per line or comma-separated"
+                  className="w-full rounded-sm border border-border-control bg-surface px-3 py-2 font-mono text-xs text-ink-strong placeholder:text-ink-muted"
+                />
+              </div>
+            </div>
+          ))}
+
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                setSnapshots((prev) => [
+                  ...prev,
+                  {
+                    key: `snap-${Date.now()}-${prev.length}`,
+                    specialGroupId: "",
+                    rawIdentifiers: "",
+                  },
+                ]);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add target group</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 rounded-sm border border-border-hairline bg-canvas-well p-4 md:grid-cols-12 md:items-end">
+            <div className="space-y-1.5 md:col-span-2">
+              <label
+                htmlFor="overhaul-delta-op-type"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Operation type
+              </label>
+              <select
+                id="overhaul-delta-op-type"
+                value={deltaOpType}
+                onChange={(event) => {
+                  setDeltaOpType(event.target.value as DeltaOpType);
+                  setDeltaPersonId("");
+                }}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+              >
+                <option value="ADD">Add</option>
+                <option value="REMOVE">Remove</option>
+                <option value="MOVE">Move</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-4">
+              <Combobox
+                id="overhaul-delta-person"
+                label="Person"
+                value={deltaPersonId}
+                options={personOptions}
+                onChange={setDeltaPersonId}
+                placeholder="Search person by name or email"
+              />
+            </div>
+
+            {deltaOpType === "MOVE" ? (
+              <>
+                <div className="space-y-1.5 md:col-span-2">
+                  <label
+                    htmlFor="overhaul-delta-from"
+                    className="block text-sm font-medium text-ink-strong"
+                  >
+                    From special group
+                  </label>
+                  <select
+                    id="overhaul-delta-from"
+                    value={deltaFromGroupId}
+                    onChange={(event) =>
+                      setDeltaFromGroupId(event.target.value)
+                    }
+                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                  >
+                    <option value="">Select source...</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5 md:col-span-2">
+                  <label
+                    htmlFor="overhaul-delta-to"
+                    className="block text-sm font-medium text-ink-strong"
+                  >
+                    To special group
+                  </label>
+                  <select
+                    id="overhaul-delta-to"
+                    value={deltaToGroupId}
+                    onChange={(event) => setDeltaToGroupId(event.target.value)}
+                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                  >
+                    <option value="">Select target...</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1.5 md:col-span-4">
+                <label
+                  htmlFor="overhaul-delta-group"
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  Target special group
+                </label>
+                <select
+                  id="overhaul-delta-group"
+                  value={deltaGroupId}
+                  onChange={(event) => setDeltaGroupId(event.target.value)}
+                  className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+                >
+                  <option value="">Select group...</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                onClick={handleQueueDeltaOp}
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Queue operation</span>
+              </button>
+            </div>
+          </div>
+
+          {queuedOps.length > 0 ? (
+            <div className="overflow-x-auto rounded-sm border border-border-hairline">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-surface-muted font-semibold uppercase tracking-wide text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-3 py-2">
+                      Operation
+                    </th>
+                    <th scope="col" className="px-3 py-2">
+                      Person
+                    </th>
+                    <th scope="col" className="px-3 py-2">
+                      Groups
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {queuedOps.map((op) => (
+                    <tr key={op.key}>
+                      <td className="px-3 py-2 font-mono font-medium text-ink-strong">
+                        {op.opType}
+                      </td>
+                      <td className="px-3 py-2 text-ink-body">
+                        {op.personLabel}
+                      </td>
+                      <td className="px-3 py-2 text-ink-body">
+                        {op.opType === "MOVE" ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>
+                              {groupNameById.get(op.fromSpecialGroupId ?? "") ??
+                                op.fromSpecialGroupId}
+                            </span>
+                            <ArrowRightLeft
+                              className="h-3 w-3 text-ink-muted"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {groupNameById.get(op.toSpecialGroupId ?? "") ??
+                                op.toSpecialGroupId}
+                            </span>
+                          </span>
+                        ) : (
+                          (groupNameById.get(op.specialGroupId ?? "") ??
+                          op.specialGroupId)
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQueuedOps((prev) =>
+                              prev.filter((item) => item.key !== op.key),
+                            );
+                            invalidatePreviewState();
+                          }}
+                          className="font-medium text-status-red-text hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={previewLoading || applyLoading}
+          onClick={() => {
+            void runPreview();
+          }}
+          className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+        >
+          {previewLoading ? "Previewing..." : "Preview overhaul"}
+        </button>
+
+        {preview ? (
+          <button
+            type="button"
+            disabled={
+              applyLoading || previewLoading || preview.row_errors.length > 0
+            }
+            onClick={() => {
+              void handleApply();
+            }}
+            className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+          >
+            {applyLoading ? "Applying..." : "Apply overhaul"}
+          </button>
+        ) : null}
+      </div>
+
+      {preview ? (
+        <div className="space-y-4 border-t border-border-hairline pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-ink-strong">
+              Preview diff summary
+            </h3>
+            <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 font-mono text-xs text-ink-muted">
+              revision: {preview.revision.slice(0, 12)}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-sm border border-border-hairline">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                <tr className="border-b border-border-hairline">
+                  <th scope="col" className="px-3 py-2.5">
+                    Special group
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Added
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Removed
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Moved in
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Moved out
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Unchanged
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right">
+                    Final count
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-hairline tabular-nums">
+                {preview.groups.map((diff) => (
+                  <tr key={diff.special_group_id}>
+                    <td className="px-3 py-2.5">
+                      <span className="font-medium text-ink-strong">
+                        {diff.name}
+                      </span>{" "}
+                      <span className="font-mono text-xs text-ink-muted">
+                        {diff.anchor_id}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-status-green-text">
+                      +{diff.added}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-status-red-text">
+                      -{diff.removed}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-status-green-text">
+                      +{diff.moved_in}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-status-amber-text">
+                      -{diff.moved_out}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-ink-muted">
+                      {diff.unchanged}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold text-ink-strong">
+                      {diff.final_count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {activeRowErrors.length > 0 ? (
+        <div className="space-y-2 rounded-sm border border-status-red-border bg-status-red-soft p-4">
+          <p className="text-sm font-semibold text-status-red-text">
+            Validation errors ({activeRowErrors.length}) — resolve before
+            applying
+          </p>
+          <div className="overflow-x-auto rounded-sm border border-status-red-border bg-surface">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="bg-surface-muted font-semibold uppercase tracking-wide text-ink-muted">
+                <tr className="border-b border-border-hairline">
+                  <th scope="col" className="px-3 py-2">
+                    Row
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Group
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Identifier
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Code
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Message
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-hairline">
+                {activeRowErrors.map((re) => (
+                  <tr
+                    key={`${re.special_group_id ?? "none"}-${re.row_index ?? "none"}-${re.error_code}-${re.identifier ?? "none"}`}
+                  >
+                    <td className="px-3 py-2 tabular-nums text-ink-muted">
+                      {typeof re.row_index === "number"
+                        ? re.row_index + 1
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-ink-body">
+                      {re.special_group_id
+                        ? (groupNameById.get(re.special_group_id) ??
+                          re.special_group_id)
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-ink-strong">
+                      {re.identifier ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 font-mono font-medium text-status-red-text">
+                      {re.error_code}
+                    </td>
+                    <td className="px-3 py-2 text-ink-body">
+                      {re.error_message}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function SpecialGroupDetailView({
   slug,
   canManage,
@@ -961,8 +1968,26 @@ function SpecialGroupDetailView({
   const [assignMode, setAssignMode] = useState<
     "members" | "instructors" | null
   >(null);
+  const [overhaulOpen, setOverhaulOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const overhaulGroupsQuery = useQuery({
+    queryKey: ["special-groups", "overhaul-options"],
+    enabled: canManage && overhaulOpen,
+    queryFn: async (): Promise<SpecialGroup[]> => {
+      const res = await apiClient.GET("/api/v1/special-groups");
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load special groups.",
+        );
+      }
+      return res.data.items;
+    },
+    retry: false,
+  });
 
   const detailQuery = useQuery({
     queryKey: ["special-group", slug],
@@ -1253,16 +2278,41 @@ function SpecialGroupDetailView({
           </h2>
 
           {canManage ? (
-            <button
-              type="button"
-              onClick={() => setAssignMode("members")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add members</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOverhaulOpen((prev) => !prev)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Bulk roster overhaul</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssignMode("members")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Add members</span>
+              </button>
+            </div>
           ) : null}
         </div>
+
+        {canManage && overhaulOpen ? (
+          <div className="border-b border-border-hairline p-4">
+            <SpecialGroupRosterOverhaulPanel
+              groups={
+                overhaulGroupsQuery.data && overhaulGroupsQuery.data.length > 0
+                  ? overhaulGroupsQuery.data
+                  : [group]
+              }
+              initialGroupId={group.id}
+              onClose={() => setOverhaulOpen(false)}
+              onApplied={refreshDetail}
+            />
+          </div>
+        ) : null}
 
         {group.members.length === 0 ? (
           <p className="p-6 text-sm text-ink-muted">
@@ -1460,6 +2510,7 @@ export function SpecialGroupsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [lifecycle, setLifecycle] = useState<GroupLifecycleFilter>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
+  const [overhaulOpen, setOverhaulOpen] = useState(false);
 
   const canManage = person ? canManageAcademic(person.active_role) : false;
   const trimmedSearch = searchQuery.trim();
@@ -1526,16 +2577,42 @@ export function SpecialGroupsPage() {
         </h1>
 
         {canManage ? (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Create special group</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOverhaulOpen((prev) => !prev)}
+              className="inline-flex h-10 items-center gap-2 rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+            >
+              <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Bulk roster overhaul</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Create special group</span>
+            </button>
+          </div>
         ) : null}
       </header>
+
+      {canManage && overhaulOpen ? (
+        <SpecialGroupRosterOverhaulPanel
+          groups={groups}
+          onClose={() => setOverhaulOpen(false)}
+          onApplied={async () => {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["special-groups"] }),
+              queryClient.invalidateQueries({ queryKey: ["special-group"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["workspace-summary"],
+              }),
+            ]);
+          }}
+        />
+      ) : null}
 
       <section
         aria-label="Filter special groups"

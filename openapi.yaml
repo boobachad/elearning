@@ -2215,6 +2215,96 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/v1/special-groups/roster-overhaul/preview:
+    post:
+      operationId: previewSpecialGroupRosterOverhaul
+      summary: Preview bulk special group roster overhaul across delta ops or target rosters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewSpecialGroupRosterOverhaulRequest"
+      responses:
+        "200":
+          description: Deterministic diff preview and accumulated row errors
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreviewSpecialGroupRosterOverhaulResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/special-groups/roster-overhaul/apply:
+    post:
+      operationId: applySpecialGroupRosterOverhaul
+      summary: Atomically apply bulk special group roster overhaul with revision guard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplySpecialGroupRosterOverhaulRequest"
+      responses:
+        "200":
+          description: Roster overhaul applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplySpecialGroupRosterOverhaulResponse"
+        "400":
+          description: Validation error or accumulated row errors
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Special group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Concurrent roster or metadata revision conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/v1/subjects:
     get:
       operationId: listSubjects
@@ -5182,6 +5272,201 @@ components:
           items:
             type: string
             format: uuid
+
+    SpecialGroupRosterMemberOp:
+      type: object
+      additionalProperties: false
+      required:
+        - special_group_id
+        - person_id
+      properties:
+        special_group_id:
+          type: string
+          format: uuid
+        person_id:
+          type: string
+          format: uuid
+
+    SpecialGroupRosterMoveOp:
+      type: object
+      additionalProperties: false
+      required:
+        - person_id
+        - from_special_group_id
+        - to_special_group_id
+      properties:
+        person_id:
+          type: string
+          format: uuid
+        from_special_group_id:
+          type: string
+          format: uuid
+        to_special_group_id:
+          type: string
+          format: uuid
+
+    SpecialGroupTargetRosterInput:
+      type: object
+      additionalProperties: false
+      required:
+        - special_group_id
+        - identifiers
+      properties:
+        special_group_id:
+          type: string
+          format: uuid
+        identifiers:
+          type: array
+          items:
+            type: string
+
+    PreviewSpecialGroupRosterOverhaulRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        adds:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMemberOp"
+        removes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMemberOp"
+        moves:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMoveOp"
+        target_rosters:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupTargetRosterInput"
+
+    ApplySpecialGroupRosterOverhaulRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_revision
+      properties:
+        expected_revision:
+          type: string
+        adds:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMemberOp"
+        removes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMemberOp"
+        moves:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterMoveOp"
+        target_rosters:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupTargetRosterInput"
+
+    SpecialGroupRosterGroupDiff:
+      type: object
+      additionalProperties: false
+      required:
+        - special_group_id
+        - name
+        - anchor_id
+        - added
+        - removed
+        - moved_in
+        - moved_out
+        - unchanged
+        - final_count
+      properties:
+        special_group_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        anchor_id:
+          type: string
+        added:
+          type: integer
+          minimum: 0
+        removed:
+          type: integer
+          minimum: 0
+        moved_in:
+          type: integer
+          minimum: 0
+        moved_out:
+          type: integer
+          minimum: 0
+        unchanged:
+          type: integer
+          minimum: 0
+        final_count:
+          type: integer
+          minimum: 0
+
+    SpecialGroupRosterRowError:
+      type: object
+      additionalProperties: false
+      required:
+        - error_code
+        - error_message
+      properties:
+        special_group_id:
+          type: string
+          format: uuid
+          nullable: true
+        identifier:
+          type: string
+          nullable: true
+        row_index:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+        error_message:
+          type: string
+
+    PreviewSpecialGroupRosterOverhaulResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - revision
+        - groups
+        - row_errors
+      properties:
+        revision:
+          type: string
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterGroupDiff"
+        row_errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecialGroupRosterRowError"
+
+    ApplySpecialGroupRosterOverhaulResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - revision
+        - applied_adds
+        - applied_removes
+        - applied_moves
+      properties:
+        revision:
+          type: string
+        applied_adds:
+          type: integer
+          minimum: 0
+        applied_removes:
+          type: integer
+          minimum: 0
+        applied_moves:
+          type: integer
+          minimum: 0
 
     Subject:
       type: object

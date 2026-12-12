@@ -288,6 +288,38 @@ func (q *Queries) GetPersonDetailsByID(ctx context.Context, id pgtype.UUID) (Get
 	return i, err
 }
 
+const getPersonsStatusByIDs = `-- name: GetPersonsStatusByIDs :many
+SELECT id, account_status
+FROM persons
+WHERE id = ANY($1::uuid[])
+ORDER BY id ASC
+`
+
+type GetPersonsStatusByIDsRow struct {
+	ID            pgtype.UUID `json:"id"`
+	AccountStatus string      `json:"account_status"`
+}
+
+func (q *Queries) GetPersonsStatusByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetPersonsStatusByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getPersonsStatusByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetPersonsStatusByIDsRow{}
+	for rows.Next() {
+		var i GetPersonsStatusByIDsRow
+		if err := rows.Scan(&i.ID, &i.AccountStatus); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getStudentAffiliationByPersonID = `-- name: GetStudentAffiliationByPersonID :one
 SELECT person_id, enrollment_number, created_at
 FROM student_affiliations
@@ -531,6 +563,56 @@ func (q *Queries) ListPersonSessions(ctx context.Context, personID pgtype.UUID) 
 			&i.LastSeenAt,
 			&i.IdleExpiresAt,
 			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resolvePersonsByIdentifiersLower = `-- name: ResolvePersonsByIdentifiersLower :many
+SELECT
+    p.id,
+    p.email,
+    p.account_status,
+    sa.enrollment_number,
+    ea.employee_id
+FROM persons p
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE lower(p.email) = ANY($1::text[])
+   OR lower(sa.enrollment_number) = ANY($1::text[])
+   OR lower(ea.employee_id) = ANY($1::text[])
+ORDER BY p.id ASC
+`
+
+type ResolvePersonsByIdentifiersLowerRow struct {
+	ID               pgtype.UUID `json:"id"`
+	Email            string      `json:"email"`
+	AccountStatus    string      `json:"account_status"`
+	EnrollmentNumber *string     `json:"enrollment_number"`
+	EmployeeID       *string     `json:"employee_id"`
+}
+
+func (q *Queries) ResolvePersonsByIdentifiersLower(ctx context.Context, identifiers []string) ([]ResolvePersonsByIdentifiersLowerRow, error) {
+	rows, err := q.db.Query(ctx, resolvePersonsByIdentifiersLower, identifiers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ResolvePersonsByIdentifiersLowerRow{}
+	for rows.Next() {
+		var i ResolvePersonsByIdentifiersLowerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.AccountStatus,
+			&i.EnrollmentNumber,
+			&i.EmployeeID,
 		); err != nil {
 			return nil, err
 		}

@@ -616,18 +616,28 @@ func TestSubjectsSpecialGroupsAndPersonCounts(t *testing.T) {
 		t.Fatalf("expected ListSpecialGroups to match description, got %+v err=%v", descMatches, err)
 	}
 
-	// Closed special groups must be excluded from person dashboard Active Special Groups count/list.
-	yesterday := today.AddDate(0, 0, -1)
+	// Closed special groups must be excluded from person dashboard Active Special Groups count/list,
+	// and AddSpecialGroupMembers must reject CLOSED groups with 400 GROUP_NOT_OPEN.
 	closedSG, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
 		Name:          "Past Workshop",
 		EffectiveFrom: today.AddDate(0, -2, 0),
-		EffectiveTo:   &yesterday,
 	})
 	if err != nil {
-		t.Fatalf("create closed special group: %v", err)
+		t.Fatalf("create special group: %v", err)
 	}
 	if _, err := svc.AddSpecialGroupMembers(ctx, closedSG.Slug, []uuid.UUID{student.ID}); err != nil {
-		t.Fatalf("add student to closed special group: %v", err)
+		t.Fatalf("add student to open special group: %v", err)
+	}
+	closedSG, err = svc.UpdateSpecialGroup(ctx, closedSG.Slug, academic.UpdateSpecialGroupInput{
+		CloseNow: true,
+	})
+	if err != nil || closedSG.LifecycleState != academic.LifecycleClosed {
+		t.Fatalf("close special group: %+v err=%v", closedSG, err)
+	}
+	student2 := seedPerson(t, pSvc, "Eve Student", "eve@example.edu", auth.RoleStudent, "ENR-104")
+	_, err = svc.AddSpecialGroupMembers(ctx, closedSG.Slug, []uuid.UUID{student2.ID})
+	if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeGroupNotOpen {
+		t.Fatalf("expected 400 GROUP_NOT_OPEN adding to closed special group, got %v", err)
 	}
 	studentDash, err := pSvc.GetPersonDashboard(ctx, student.ID, student.ID, uuid.Nil)
 	if err != nil {
@@ -2215,3 +2225,239 @@ func TestSubBatchesCRUDPlacementsCorrectionAndParentExitCoupling(t *testing.T) {
 		t.Fatalf("expected BulkConcludeCohorts to close stu4 sub-batch at %v, got %v", t4, stu4SBEnded)
 	}
 }
+
+func TestSpecialGroupRosterOverhaulService(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc := person.NewService(pool, time.UTC)
+
+	today := time.Now().UTC()
+	sgA, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Alpha Club",
+		EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sgA: %v", err)
+	}
+	sgB, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Beta Club",
+		EffectiveFrom: today.AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sgB: %v", err)
+	}
+	sgFuture, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Future Workshop",
+		EffectiveFrom: today.AddDate(0, 0, 5),
+	})
+	if err != nil {
+		t.Fatalf("create sgFuture: %v", err)
+	}
+	sgClosed, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Closed Archive",
+		EffectiveFrom: today.AddDate(0, -2, 0),
+	})
+	if err != nil {
+		t.Fatalf("create sgClosed: %v", err)
+	}
+	sgClosed, err = svc.UpdateSpecialGroup(ctx, sgClosed.Slug, academic.UpdateSpecialGroupInput{CloseNow: true})
+	if err != nil {
+		t.Fatalf("close sgClosed: %v", err)
+	}
+
+	p1 := seedPerson(t, pSvc, "Alice", "sg-alice@test.edu", auth.RoleStudent, "ENR-SG-1")
+	p2 := seedPerson(t, pSvc, "Bob", "sg-bob@test.edu", auth.RoleStudent, "ENR-SG-2")
+	p3 := seedPerson(t, pSvc, "Carol", "sg-carol@test.edu", auth.RoleFaculty, "EMP-SG-3")
+	pDeact := seedPerson(t, pSvc, "Deact", "sg-deact@test.edu", auth.RoleStudent, "ENR-SG-4")
+	if _, err := pSvc.DeactivatePerson(ctx, uuid.New(), auth.RoleAdmin, pDeact.ID); err != nil {
+		t.Fatalf("deactivate pDeact: %v", err)
+	}
+
+	// Seed p1 in sgA, and also seed pDeact in sgA while open or via direct SQL so we test cleanup + unchanged.
+	if _, err := svc.AddSpecialGroupMembers(ctx, sgA.Slug, []uuid.UUID{p1.ID}); err != nil {
+		t.Fatalf("seed p1 in sgA: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id) VALUES ($1, $2)`, sgA.ID, pDeact.ID); err != nil {
+		t.Fatalf("seed pDeact in sgA: %v", err)
+	}
+
+	// Structural 400 validations.
+	for _, tc := range []struct {
+		name string
+		in   academic.SpecialGroupRosterOverhaulInput
+	}{
+		{"empty request", academic.SpecialGroupRosterOverhaulInput{}},
+		{"mix target_rosters with adds", academic.SpecialGroupRosterOverhaulInput{
+			Adds:          []academic.SpecialGroupRosterMemberOp{{SpecialGroupID: sgA.ID, PersonID: p2.ID}},
+			TargetRosters: []academic.SpecialGroupTargetRosterInput{{SpecialGroupID: sgA.ID, Identifiers: []string{p2.Email}}},
+		}},
+		{"duplicate add", academic.SpecialGroupRosterOverhaulInput{
+			Adds: []academic.SpecialGroupRosterMemberOp{
+				{SpecialGroupID: sgA.ID, PersonID: p2.ID},
+				{SpecialGroupID: sgA.ID, PersonID: p2.ID},
+			},
+		}},
+		{"contradictory add and remove", academic.SpecialGroupRosterOverhaulInput{
+			Adds:    []academic.SpecialGroupRosterMemberOp{{SpecialGroupID: sgA.ID, PersonID: p2.ID}},
+			Removes: []academic.SpecialGroupRosterMemberOp{{SpecialGroupID: sgA.ID, PersonID: p2.ID}},
+		}},
+		{"self move", academic.SpecialGroupRosterOverhaulInput{
+			Moves: []academic.SpecialGroupRosterMoveOp{{PersonID: p1.ID, FromSpecialGroupID: sgA.ID, ToSpecialGroupID: sgA.ID}},
+		}},
+		{"invalid move not in from", academic.SpecialGroupRosterOverhaulInput{
+			Moves: []academic.SpecialGroupRosterMoveOp{{PersonID: p2.ID, FromSpecialGroupID: sgA.ID, ToSpecialGroupID: sgB.ID}},
+		}},
+		{"invalid move already in to", academic.SpecialGroupRosterOverhaulInput{
+			Moves: []academic.SpecialGroupRosterMoveOp{{PersonID: p1.ID, FromSpecialGroupID: sgB.ID, ToSpecialGroupID: sgA.ID}},
+		}},
+	} {
+		_, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, tc.in)
+		if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest || aErr.Code != academic.ErrCodeBadRequest {
+			t.Fatalf("%s: expected 400 BAD_REQUEST, got %v", tc.name, err)
+		}
+	}
+
+	// Exceeding 5000 ops cap -> 400 BAD_REQUEST.
+	overCap := make([]academic.SpecialGroupRosterMemberOp, 5001)
+	for i := range overCap {
+		overCap[i] = academic.SpecialGroupRosterMemberOp{SpecialGroupID: sgA.ID, PersonID: uuid.New()}
+	}
+	if _, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, academic.SpecialGroupRosterOverhaulInput{Adds: overCap}); err == nil {
+		t.Fatalf("expected 400 for >5000 ops")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected 400 for >5000 ops, got %v", err)
+	}
+
+	// Delta error accumulation: adds/moves targeting CLOSED group and DEACTIVATED person.
+	errPreview, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, academic.SpecialGroupRosterOverhaulInput{
+		Adds: []academic.SpecialGroupRosterMemberOp{
+			{SpecialGroupID: sgClosed.ID, PersonID: p2.ID},
+			{SpecialGroupID: sgB.ID, PersonID: pDeact.ID},
+		},
+		Moves: []academic.SpecialGroupRosterMoveOp{
+			{PersonID: p1.ID, FromSpecialGroupID: sgA.ID, ToSpecialGroupID: sgClosed.ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview with row_errors failed: %v", err)
+	}
+	if len(errPreview.RowErrors) != 3 {
+		t.Fatalf("expected 3 accumulated row_errors, got %+v", errPreview.RowErrors)
+	}
+	_, applyErr := svc.ApplySpecialGroupRosterOverhaul(ctx, academic.SpecialGroupRosterOverhaulInput{
+		ExpectedRevision: errPreview.Revision,
+		Adds: []academic.SpecialGroupRosterMemberOp{
+			{SpecialGroupID: sgClosed.ID, PersonID: p2.ID},
+			{SpecialGroupID: sgB.ID, PersonID: pDeact.ID},
+		},
+		Moves: []academic.SpecialGroupRosterMoveOp{
+			{PersonID: p1.ID, FromSpecialGroupID: sgA.ID, ToSpecialGroupID: sgClosed.ID},
+		},
+	})
+	if aErr, ok := academic.AsError(applyErr); !ok || aErr.Status != http.StatusBadRequest || len(aErr.RowErrors) != 3 {
+		t.Fatalf("expected 400 with 3 RowErrors on apply, got %v", applyErr)
+	}
+
+	// Valid delta ops: move p1 (sgA -> sgB), add p2 (sgFuture NOT_STARTED), and remove deactivated pDeact.
+	deltaInput := academic.SpecialGroupRosterOverhaulInput{
+		Adds: []academic.SpecialGroupRosterMemberOp{
+			{SpecialGroupID: sgFuture.ID, PersonID: p2.ID},
+			{SpecialGroupID: sgB.ID, PersonID: p3.ID},
+		},
+		Removes: []academic.SpecialGroupRosterMemberOp{
+			{SpecialGroupID: sgA.ID, PersonID: pDeact.ID},
+			{SpecialGroupID: sgB.ID, PersonID: p2.ID}, // absent -> idempotent unchanged
+		},
+		Moves: []academic.SpecialGroupRosterMoveOp{
+			{PersonID: p1.ID, FromSpecialGroupID: sgA.ID, ToSpecialGroupID: sgB.ID},
+		},
+	}
+	deltaPrev, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, deltaInput)
+	if err != nil {
+		t.Fatalf("delta preview: %v", err)
+	}
+	if len(deltaPrev.RowErrors) != 0 {
+		t.Fatalf("unexpected delta row_errors: %+v", deltaPrev.RowErrors)
+	}
+	deltaInput.ExpectedRevision = deltaPrev.Revision
+	deltaRes, err := svc.ApplySpecialGroupRosterOverhaul(ctx, deltaInput)
+	if err != nil {
+		t.Fatalf("delta apply: %v", err)
+	}
+	if deltaRes.AppliedAdds != 2 || deltaRes.AppliedRemoves != 1 || deltaRes.AppliedMoves != 1 {
+		t.Fatalf("unexpected delta apply counts: %+v", deltaRes)
+	}
+
+	// Target-rosters mode: case-insensitive email/enrollment/employee resolution, cross-group move decomposition,
+	// existing DEACTIVATED unchanged vs newly added DEACTIVATED rejected, and revision conflict detection.
+	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id) VALUES ($1, $2)`, sgA.ID, pDeact.ID); err != nil {
+		t.Fatalf("re-seed pDeact in sgA: %v", err)
+	}
+	targetWithErrs := academic.SpecialGroupRosterOverhaulInput{
+		TargetRosters: []academic.SpecialGroupTargetRosterInput{
+			{SpecialGroupID: sgA.ID, Identifiers: []string{"  enr-sg-4 ", "unknown@test.edu"}},
+			{SpecialGroupID: sgB.ID, Identifiers: []string{"ENR-SG-4", "emp-sg-3"}},
+		},
+	}
+	trErrPrev, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, targetWithErrs)
+	if err != nil {
+		t.Fatalf("target_rosters error preview: %v", err)
+	}
+	if len(trErrPrev.RowErrors) != 2 {
+		t.Fatalf("expected 2 target_rosters row_errors (unknown + newly added DEACTIVATED), got %+v", trErrPrev.RowErrors)
+	}
+
+	// Clean target_rosters: move p3 (sgB -> sgA), keep pDeact in sgA (unchanged), remove p1 from sgB, add p2 to sgB.
+	cleanTarget := academic.SpecialGroupRosterOverhaulInput{
+		TargetRosters: []academic.SpecialGroupTargetRosterInput{
+			{SpecialGroupID: sgA.ID, Identifiers: []string{"enr-sg-4", "EMP-SG-3"}},
+			{SpecialGroupID: sgB.ID, Identifiers: []string{"SG-BOB@TEST.EDU"}},
+		},
+	}
+	trPrev, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, cleanTarget)
+	if err != nil {
+		t.Fatalf("clean target_rosters preview: %v", err)
+	}
+	if len(trPrev.RowErrors) != 0 || len(trPrev.Groups) != 2 {
+		t.Fatalf("unexpected clean target preview: %+v", trPrev)
+	}
+	// Alpha Club (sgA): pDeact unchanged (1), p3 moved_in (1), final_count 2.
+	// Beta Club (sgB): p3 moved_out (1), p1 removed (1), p2 added (1), unchanged 0, final_count 1.
+	if trPrev.Groups[0].Name != "Alpha Club" || trPrev.Groups[0].Unchanged != 1 || trPrev.Groups[0].MovedIn != 1 || trPrev.Groups[0].FinalCount != 2 {
+		t.Fatalf("unexpected Alpha Club diff: %+v", trPrev.Groups[0])
+	}
+	if trPrev.Groups[1].Name != "Beta Club" || trPrev.Groups[1].MovedOut != 1 || trPrev.Groups[1].Removed != 1 || trPrev.Groups[1].Added != 1 || trPrev.Groups[1].FinalCount != 1 {
+		t.Fatalf("unexpected Beta Club diff: %+v", trPrev.Groups[1])
+	}
+
+	// Concurrent metadata update causes 409 REVISION_CONFLICT on Apply!
+	if _, err := svc.UpdateSpecialGroup(ctx, sgA.Slug, academic.UpdateSpecialGroupInput{
+		EffectiveFrom: strDatePtr(today.AddDate(0, -1, -1)),
+	}); err != nil {
+		t.Fatalf("concurrent UpdateSpecialGroup: %v", err)
+	}
+	cleanTarget.ExpectedRevision = trPrev.Revision
+	if _, err := svc.ApplySpecialGroupRosterOverhaul(ctx, cleanTarget); err == nil {
+		t.Fatalf("expected 409 REVISION_CONFLICT after concurrent UpdateSpecialGroup")
+	} else if aErr, ok := academic.AsError(err); !ok || aErr.Status != http.StatusConflict || aErr.Code != academic.ErrCodeRevisionConflict {
+		t.Fatalf("expected 409 REVISION_CONFLICT, got %v", err)
+	}
+
+	// Re-preview and Apply succeeds.
+	trPrev2, err := svc.PreviewSpecialGroupRosterOverhaul(ctx, cleanTarget)
+	if err != nil {
+		t.Fatalf("re-preview: %v", err)
+	}
+	cleanTarget.ExpectedRevision = trPrev2.Revision
+	trApply, err := svc.ApplySpecialGroupRosterOverhaul(ctx, cleanTarget)
+	if err != nil {
+		t.Fatalf("apply after re-preview: %v", err)
+	}
+	if trApply.AppliedMoves != 1 || trApply.AppliedRemoves != 1 || trApply.AppliedAdds != 1 {
+		t.Fatalf("unexpected target apply counts: %+v", trApply)
+	}
+}
+
+func strDatePtr(t time.Time) *time.Time { return &t }

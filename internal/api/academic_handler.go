@@ -1146,6 +1146,185 @@ func (s *Server) RemoveSpecialGroupMember(ctx context.Context, request RemoveSpe
 	return RemoveSpecialGroupMember200JSONResponse{Status: StatusResponseStatusOk}, nil
 }
 
+func (s *Server) PreviewSpecialGroupRosterOverhaul(ctx context.Context, request PreviewSpecialGroupRosterOverhaulRequestObject) (PreviewSpecialGroupRosterOverhaulResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return PreviewSpecialGroupRosterOverhaul401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return PreviewSpecialGroupRosterOverhaul400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	input := toAcademicRosterOverhaulInput(
+		request.Body.Adds,
+		request.Body.Removes,
+		request.Body.Moves,
+		request.Body.TargetRosters,
+		"",
+	)
+	preview, err := s.academic.PreviewSpecialGroupRosterOverhaul(ctx, input)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return PreviewSpecialGroupRosterOverhaul400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return PreviewSpecialGroupRosterOverhaul403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return PreviewSpecialGroupRosterOverhaul404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	groups := make([]SpecialGroupRosterGroupDiff, 0, len(preview.Groups))
+	for _, g := range preview.Groups {
+		groups = append(groups, SpecialGroupRosterGroupDiff{
+			SpecialGroupId: openapi_types.UUID(g.SpecialGroupID),
+			Name:           g.Name,
+			AnchorId:       g.AnchorID,
+			Added:          g.Added,
+			Removed:        g.Removed,
+			MovedIn:        g.MovedIn,
+			MovedOut:       g.MovedOut,
+			Unchanged:      g.Unchanged,
+			FinalCount:     g.FinalCount,
+		})
+	}
+	return PreviewSpecialGroupRosterOverhaul200JSONResponse{
+		Revision:  preview.Revision,
+		Groups:    groups,
+		RowErrors: toAPISpecialGroupRosterRowErrors(preview.RowErrors),
+	}, nil
+}
+
+func (s *Server) ApplySpecialGroupRosterOverhaul(ctx context.Context, request ApplySpecialGroupRosterOverhaulRequestObject) (ApplySpecialGroupRosterOverhaulResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ApplySpecialGroupRosterOverhaul401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return ApplySpecialGroupRosterOverhaul400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	input := toAcademicRosterOverhaulInput(
+		request.Body.Adds,
+		request.Body.Removes,
+		request.Body.Moves,
+		request.Body.TargetRosters,
+		request.Body.ExpectedRevision,
+	)
+	res, err := s.academic.ApplySpecialGroupRosterOverhaul(ctx, input)
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		if acErr, isAC := academic.AsError(err); isAC && len(acErr.RowErrors) > 0 {
+			details := map[string]any{
+				"row_errors": toAPISpecialGroupRosterRowErrors(acErr.RowErrors),
+			}
+			errResp.Details = &details
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return ApplySpecialGroupRosterOverhaul400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return ApplySpecialGroupRosterOverhaul403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return ApplySpecialGroupRosterOverhaul404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return ApplySpecialGroupRosterOverhaul409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "special_group.roster_overhaul", "special_group", "bulk", audit.OutcomeSuccess, map[string]any{
+		"revision":        res.Revision,
+		"applied_adds":    res.AppliedAdds,
+		"applied_removes": res.AppliedRemoves,
+		"applied_moves":   res.AppliedMoves,
+	})
+	return ApplySpecialGroupRosterOverhaul200JSONResponse{
+		Revision:       res.Revision,
+		AppliedAdds:    res.AppliedAdds,
+		AppliedRemoves: res.AppliedRemoves,
+		AppliedMoves:   res.AppliedMoves,
+	}, nil
+}
+
+func toAcademicRosterOverhaulInput(
+	addsPtr *[]SpecialGroupRosterMemberOp,
+	removesPtr *[]SpecialGroupRosterMemberOp,
+	movesPtr *[]SpecialGroupRosterMoveOp,
+	targetsPtr *[]SpecialGroupTargetRosterInput,
+	expectedRevision string,
+) academic.SpecialGroupRosterOverhaulInput {
+	out := academic.SpecialGroupRosterOverhaulInput{
+		ExpectedRevision: expectedRevision,
+	}
+	if addsPtr != nil {
+		out.Adds = make([]academic.SpecialGroupRosterMemberOp, 0, len(*addsPtr))
+		for _, op := range *addsPtr {
+			out.Adds = append(out.Adds, academic.SpecialGroupRosterMemberOp{
+				SpecialGroupID: uuid.UUID(op.SpecialGroupId),
+				PersonID:       uuid.UUID(op.PersonId),
+			})
+		}
+	}
+	if removesPtr != nil {
+		out.Removes = make([]academic.SpecialGroupRosterMemberOp, 0, len(*removesPtr))
+		for _, op := range *removesPtr {
+			out.Removes = append(out.Removes, academic.SpecialGroupRosterMemberOp{
+				SpecialGroupID: uuid.UUID(op.SpecialGroupId),
+				PersonID:       uuid.UUID(op.PersonId),
+			})
+		}
+	}
+	if movesPtr != nil {
+		out.Moves = make([]academic.SpecialGroupRosterMoveOp, 0, len(*movesPtr))
+		for _, op := range *movesPtr {
+			out.Moves = append(out.Moves, academic.SpecialGroupRosterMoveOp{
+				PersonID:           uuid.UUID(op.PersonId),
+				FromSpecialGroupID: uuid.UUID(op.FromSpecialGroupId),
+				ToSpecialGroupID:   uuid.UUID(op.ToSpecialGroupId),
+			})
+		}
+	}
+	if targetsPtr != nil {
+		out.TargetRosters = make([]academic.SpecialGroupTargetRosterInput, 0, len(*targetsPtr))
+		for _, tr := range *targetsPtr {
+			out.TargetRosters = append(out.TargetRosters, academic.SpecialGroupTargetRosterInput{
+				SpecialGroupID: uuid.UUID(tr.SpecialGroupId),
+				Identifiers:    tr.Identifiers,
+			})
+		}
+	}
+	return out
+}
+
+func toAPISpecialGroupRosterRowErrors(in []academic.SpecialGroupRosterRowError) []SpecialGroupRosterRowError {
+	out := make([]SpecialGroupRosterRowError, 0, len(in))
+	for _, re := range in {
+		var sgID *openapi_types.UUID
+		if re.SpecialGroupID != nil {
+			u := openapi_types.UUID(*re.SpecialGroupID)
+			sgID = &u
+		}
+		out = append(out, SpecialGroupRosterRowError{
+			SpecialGroupId: sgID,
+			Identifier:     re.Identifier,
+			RowIndex:       re.RowIndex,
+			ErrorCode:      re.ErrorCode,
+			ErrorMessage:   re.ErrorMessage,
+		})
+	}
+	return out
+}
+
 func (s *Server) AddSpecialGroupInstructors(ctx context.Context, request AddSpecialGroupInstructorsRequestObject) (AddSpecialGroupInstructorsResponseObject, error) {
 	session, ok := auth.SessionFromContext(ctx)
 	if !ok {
