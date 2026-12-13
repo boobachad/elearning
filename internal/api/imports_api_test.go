@@ -1,7 +1,10 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/xuri/excelize/v2"
 )
 
 func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
@@ -354,4 +358,314 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 	}
 
 	_ = academic.LifecycleOpen
+}
+
+func doMultipartSpreadsheetRequest(t *testing.T, url, filename string, fileBytes []byte, sheetName string, cookies *authCookies, csrfHeaderOverride ...string) (int, http.Header, []byte) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := fw.Write(fileBytes); err != nil {
+		t.Fatalf("write form file: %v", err)
+	}
+	if sheetName != "" {
+		if err := mw.WriteField("sheet_name", sheetName); err != nil {
+			t.Fatalf("WriteField sheet_name: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, url, &body)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cookies != nil {
+		if cookies.session != "" {
+			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookies.session})
+		}
+		if cookies.csrf != "" {
+			req.AddCookie(&http.Cookie{Name: auth.CSRFCookieName, Value: cookies.csrf})
+			req.Header.Set(auth.CSRFHeaderName, cookies.csrf)
+		}
+	}
+	if len(csrfHeaderOverride) > 0 {
+		req.Header.Set(auth.CSRFHeaderName, csrfHeaderOverride[0])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", url, err)
+	}
+	respBody, rErr := io.ReadAll(resp.Body)
+	cErr := resp.Body.Close()
+	if rErr != nil {
+		t.Fatalf("read response: %v", rErr)
+	}
+	if cErr != nil {
+		t.Fatalf("close response: %v", cErr)
+	}
+	return resp.StatusCode, resp.Header, respBody
+}
+
+func TestSpreadsheetXLSXParseTemplateDownloadAndRBAC(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAcademicTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc := person.NewService(pool, time.UTC)
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	}); err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	empFac := "FAC-XLSX-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Faculty User", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	}); err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	empGuest := "GST-XLSX-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Guest User", Email: "guest@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empGuest,
+	}); err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	enrStu := "ENR-XLSX-1"
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student User", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrStu,
+	}); err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+
+	mgmtCookies := signInRole(t, srv.URL, "mgmt-tok")
+	facCookies := signInRole(t, srv.URL, "faculty-tok")
+	guestCookies := signInRole(t, srv.URL, "guest-tok")
+	stuCookies := signInRole(t, srv.URL, "student-tok")
+
+	res := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/academic-hierarchy", map[string]any{
+		"levels": []map[string]any{
+			{"position": 1, "key": "college", "label": "College", "is_required": true},
+			{"position": 2, "key": "batch", "label": "Batch", "is_required": true},
+		},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("PutAcademicHierarchy: %d (%s)", res.status, res.body)
+	}
+
+	// Unauthenticated request (with valid double-submit CSRF token, no session cookie) must receive 401.
+	anonCSRFCookies := authCookies{csrf: "anon-csrf-token"}
+	stUnauth, _, unauthBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "data.xlsx", []byte("PK\x03\x04"), "", &anonCSRFCookies)
+	if stUnauth != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated expected 401 on spreadsheet/parse, got %d (%s)", stUnauth, unauthBody)
+	}
+
+	// Authenticated request with missing or mismatched CSRF token must receive 403.
+	missingCSRFCookies := authCookies{session: mgmtCookies.session}
+	stNoCSRF, _, noCSRFBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "data.xlsx", []byte("PK\x03\x04"), "", &missingCSRFCookies)
+	if stNoCSRF != http.StatusForbidden {
+		t.Fatalf("missing CSRF expected 403 on spreadsheet/parse, got %d (%s)", stNoCSRF, noCSRFBody)
+	}
+	stBadCSRF, _, badCSRFBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "data.xlsx", []byte("PK\x03\x04"), "", &mgmtCookies, "wrong-csrf-token")
+	if stBadCSRF != http.StatusForbidden {
+		t.Fatalf("invalid CSRF expected 403 on spreadsheet/parse, got %d (%s)", stBadCSRF, badCSRFBody)
+	}
+
+	// FACULTY, GUEST_INSTRUCTOR, STUDENT must receive 403 on /api/v1/imports/spreadsheet/parse.
+	for roleName, ck := range map[string]authCookies{
+		"FACULTY":          facCookies,
+		"GUEST_INSTRUCTOR": guestCookies,
+		"STUDENT":          stuCookies,
+	} {
+		c := ck
+		st, _, body := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "data.xlsx", []byte("PK\x03\x04"), "", &c)
+		if st != http.StatusForbidden {
+			t.Fatalf("%s expected 403 on spreadsheet/parse, got %d (%s)", roleName, st, body)
+		}
+	}
+
+	// Unsupported template download format (?format=pdf) must receive 400.
+	badFmtReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download?format=pdf", nil)
+	if err != nil {
+		t.Fatalf("NewRequest bad format: %v", err)
+	}
+	badFmtReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: mgmtCookies.session})
+	badFmtResp, err := http.DefaultClient.Do(badFmtReq)
+	if err != nil {
+		t.Fatalf("GET bad format: %v", err)
+	}
+	badFmtBody, readBadFmtErr := io.ReadAll(badFmtResp.Body)
+	if readBadFmtErr != nil {
+		t.Fatalf("read bad format body: %v", readBadFmtErr)
+	}
+	if closeErr := badFmtResp.Body.Close(); closeErr != nil {
+		t.Fatalf("close bad format body: %v", closeErr)
+	}
+	if badFmtResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for ?format=pdf, got %d (%s)", badFmtResp.StatusCode, badFmtBody)
+	}
+
+	// GET template download ?format=xlsx&tier=college:ENG returns valid .xlsx with @ Text format and omitted college header.
+	dlReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/imports/templates/STUDENT_ONBOARDING/download?format=xlsx&tier=college:ENG", nil)
+	if err != nil {
+		t.Fatalf("NewRequest template xlsx: %v", err)
+	}
+	dlReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: mgmtCookies.session})
+	dlResp, err := http.DefaultClient.Do(dlReq)
+	if err != nil {
+		t.Fatalf("GET template xlsx: %v", err)
+	}
+	dlBytes, readErr := io.ReadAll(dlResp.Body)
+	if readErr != nil {
+		t.Fatalf("read template xlsx body: %v", readErr)
+	}
+	if closeErr := dlResp.Body.Close(); closeErr != nil {
+		t.Fatalf("close template xlsx body: %v", closeErr)
+	}
+	if dlResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET template xlsx expected 200, got %d (%s)", dlResp.StatusCode, dlBytes)
+	}
+	if ct := dlResp.Header.Get("Content-Type"); !strings.Contains(ct, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+		t.Fatalf("unexpected xlsx Content-Type: %q", ct)
+	}
+	if cd := dlResp.Header.Get("Content-Disposition"); !strings.Contains(cd, "student_onboarding_template.xlsx") {
+		t.Fatalf("unexpected xlsx Content-Disposition: %q", cd)
+	}
+	xlTmpl, err := excelize.OpenReader(bytes.NewReader(dlBytes))
+	if err != nil {
+		t.Fatalf("open downloaded xlsx template: %v", err)
+	}
+	tmplRows, err := xlTmpl.GetRows("Sheet1")
+	if closeErr := xlTmpl.Close(); closeErr != nil {
+		t.Fatalf("close downloaded xlsx template: %v", closeErr)
+	}
+	if err != nil || len(tmplRows) == 0 || strings.Contains(strings.Join(tmplRows[0], ","), "college") {
+		t.Fatalf("unexpected xlsx template rows: %+v err=%v", tmplRows, err)
+	}
+
+	// Non-.xlsx file rejected with 400 INVALID_SPREADSHEET.
+	stBad, _, badBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "bad.xls", []byte("not-xlsx"), "", &mgmtCookies)
+	if stBad != http.StatusBadRequest {
+		t.Fatalf("expected 400 INVALID_SPREADSHEET, got %d (%s)", stBad, badBody)
+	}
+	badErr := decodeJSON[api.ErrorResponse](t, badBody)
+	if badErr.Code != csvimport.ErrCodeInvalidSpreadsheet {
+		t.Fatalf("expected INVALID_SPREADSHEET, got %+v", badErr)
+	}
+
+	// Oversized upload (> 5 MiB + 256 KiB) rejected by MaxBytesReader with 400 CSV_LIMIT_EXCEEDED.
+	tooBig := append([]byte("PK\x03\x04"), make([]byte, 5*1024*1024+300*1024)...)
+	stBig, _, bigBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "huge.xlsx", tooBig, "", &mgmtCookies)
+	if stBig != http.StatusBadRequest {
+		t.Fatalf("expected 400 CSV_LIMIT_EXCEEDED for oversized upload, got %d (%s)", stBig, bigBody)
+	}
+	bigErr := decodeJSON[api.ErrorResponse](t, bigBody)
+	if bigErr.Code != csvimport.ErrCodeCSVLimitExceeded {
+		t.Fatalf("expected CSV_LIMIT_EXCEEDED, got %+v", bigErr)
+	}
+
+	// Multi-sheet workbook -> 400 AMBIGUOUS_WORKBOOK_SHEETS with details.sheet_names -> re-submit with sheet_name -> 200 & execute!
+	now := time.Now().UTC()
+	today := now.Format("2006-01-02")
+	todayPureDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	startedAtTime := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.UTC)
+	wb := excelize.NewFile()
+	for _, step := range []struct {
+		label string
+		err   error
+	}{
+		{"SetSheetName", wb.SetSheetName("Sheet1", "SheetA")},
+		{"SheetA A1", wb.SetCellValue("SheetA", "A1", "other")},
+		{"SheetA A2", wb.SetCellValue("SheetA", "A2", "ignored")},
+	} {
+		if step.err != nil {
+			t.Fatalf("%s: %v", step.label, step.err)
+		}
+	}
+	if _, sheetErr := wb.NewSheet("Roster"); sheetErr != nil {
+		t.Fatalf("NewSheet Roster: %v", sheetErr)
+	}
+	dateSt, stErr := wb.NewStyle(&excelize.Style{NumFmt: 14})
+	if stErr != nil {
+		t.Fatalf("NewStyle: %v", stErr)
+	}
+	dtSt, dtStErr := wb.NewStyle(&excelize.Style{NumFmt: 22})
+	if dtStErr != nil {
+		t.Fatalf("NewStyle dt: %v", dtStErr)
+	}
+	for _, step := range []struct {
+		label string
+		err   error
+	}{
+		{"Roster A1", wb.SetCellValue("Roster", "A1", "name")},
+		{"Roster B1", wb.SetCellValue("Roster", "B1", "email")},
+		{"Roster C1", wb.SetCellValue("Roster", "C1", "enrollment_number")},
+		{"Roster D1", wb.SetCellValue("Roster", "D1", "college")},
+		{"Roster E1", wb.SetCellValue("Roster", "E1", "batch")},
+		{"Roster F1", wb.SetCellValue("Roster", "F1", "effective_from")},
+		{"Roster G1", wb.SetCellValue("Roster", "G1", "started_at")},
+		{"Roster A2", wb.SetCellStr("Roster", "A2", "Riya Excel")},
+		{"Roster B2", wb.SetCellStr("Roster", "B2", "riya.xlsx@example.edu")},
+		{"Roster C2", wb.SetCellStr("Roster", "C2", "2603031050001")},
+		{"Roster D2", wb.SetCellStr("Roster", "D2", "ENG")},
+		{"Roster E2", wb.SetCellStr("Roster", "E2", "2026")},
+		{"Roster F2", wb.SetCellValue("Roster", "F2", todayPureDate)},
+		{"Roster F2 style", wb.SetCellStyle("Roster", "F2", "F2", dateSt)},
+		{"Roster G2", wb.SetCellValue("Roster", "G2", startedAtTime)},
+		{"Roster G2 style", wb.SetCellStyle("Roster", "G2", "G2", dtSt)},
+	} {
+		if step.err != nil {
+			t.Fatalf("%s: %v", step.label, step.err)
+		}
+	}
+	wbBuf, wbErr := wb.WriteToBuffer()
+	if wbErr != nil {
+		t.Fatalf("WriteToBuffer: %v", wbErr)
+	}
+	if closeErr := wb.Close(); closeErr != nil {
+		t.Fatalf("wb.Close: %v", closeErr)
+	}
+
+	stAmb, _, ambBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "roster.xlsx", wbBuf.Bytes(), "", &mgmtCookies)
+	if stAmb != http.StatusBadRequest {
+		t.Fatalf("expected 400 AMBIGUOUS_WORKBOOK_SHEETS, got %d (%s)", stAmb, ambBody)
+	}
+	ambErr := decodeJSON[api.ErrorResponse](t, ambBody)
+	if ambErr.Code != csvimport.ErrCodeAmbiguousWorkbookSheets || ambErr.Details == nil {
+		t.Fatalf("expected AMBIGUOUS_WORKBOOK_SHEETS with details, got %+v", ambErr)
+	}
+	rawNames, ok := (*ambErr.Details)["sheet_names"].([]any)
+	if !ok || len(rawNames) != 2 {
+		t.Fatalf("expected details.sheet_names with 2 sheets, got %+v", ambErr.Details)
+	}
+
+	stOK, _, okBody := doMultipartSpreadsheetRequest(t, srv.URL+"/api/v1/imports/spreadsheet/parse", "roster.xlsx", wbBuf.Bytes(), "Roster", &mgmtCookies)
+	if stOK != http.StatusOK {
+		t.Fatalf("expected 200 parsing Roster sheet, got %d (%s)", stOK, okBody)
+	}
+	parsed := decodeJSON[api.ParseSpreadsheetResponse](t, okBody)
+	if parsed.SelectedSheet != "Roster" || !strings.Contains(parsed.CsvText, "2603031050001") || !strings.Contains(parsed.CsvText, today) {
+		t.Fatalf("unexpected ParseSpreadsheetResponse: %+v", parsed)
+	}
+
+	// Feed returned csv_text directly into ExecuteImport.
+	execRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/imports/execute", map[string]any{
+		"operation":                  "STUDENT_ONBOARDING",
+		"csv_text":                   parsed.CsvText,
+		"confirm_auto_create_groups": true,
+	}, &mgmtCookies)
+	if execRes.status != http.StatusOK {
+		t.Fatalf("ExecuteImport from parsed xlsx expected 200, got %d (%s)", execRes.status, execRes.body)
+	}
+	execBody := decodeJSON[api.ImportExecuteResponse](t, execRes.body)
+	if execBody.SucceededRows != 1 || execBody.FailedRows != 0 {
+		t.Fatalf("expected 1 succeeded from xlsx, got %+v", execBody)
+	}
 }

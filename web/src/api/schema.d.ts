@@ -1214,7 +1214,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List all 7 CSV bulk import templates with dynamic hierarchy headers */
+    /** List all 9 bulk import templates with dynamic hierarchy headers */
     get: operations["listImportTemplates"];
     put?: never;
     post?: never;
@@ -1231,10 +1231,27 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Download UTF-8 BOM CSV header template for an import operation */
+    /** Download CSV or XLSX header template for an import operation */
     get: operations["downloadImportTemplate"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/imports/spreadsheet/parse": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Parse a bounded .xlsx workbook into normalized CSV text for column mapping and preflight */
+    post: operations["parseSpreadsheetImport"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2157,6 +2174,13 @@ export interface components {
       headers: string[];
       requires_academic_group_ids: boolean;
       supports_auto_create_groups: boolean;
+    };
+    /** @enum {string} */
+    ImportTemplateFormat: "csv" | "xlsx";
+    ParseSpreadsheetResponse: {
+      sheet_names: string[];
+      selected_sheet: string;
+      csv_text: string;
     };
     ImportTemplateListResponse: {
       items: components["schemas"]["ImportTemplate"][];
@@ -7023,7 +7047,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Available CSV import templates */
+      /** @description Available bulk import templates */
       200: {
         headers: {
           [name: string]: unknown;
@@ -7057,6 +7081,8 @@ export interface operations {
       query?: {
         /** @description Pinned prefix tier filters in key:value format; pinned tier keys are omitted from the downloaded header row */
         tier?: string[];
+        /** @description Template file format (`csv` default, or `xlsx` with `@` text-formatted columns) */
+        format?: components["schemas"]["ImportTemplateFormat"];
       };
       header?: never;
       path: {
@@ -7066,7 +7092,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description BOM-prefixed CSV template header file */
+      /** @description Template header file (BOM-prefixed CSV or @ text-formatted XLSX) */
       200: {
         headers: {
           "Content-Disposition"?: string;
@@ -7074,9 +7100,65 @@ export interface operations {
         };
         content: {
           "text/csv": string;
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
         };
       };
-      /** @description Invalid import operation or hierarchy not configured */
+      /** @description Invalid import operation, invalid format, or hierarchy not configured */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  parseSpreadsheetImport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": {
+          /** Format: binary */
+          file: string;
+          sheet_name?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Parsed spreadsheet CSV text and visible non-empty worksheet metadata */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ParseSpreadsheetResponse"];
+        };
+      };
+      /** @description Invalid spreadsheet, size/row limit exceeded, or ambiguous multi-sheet workbook (`details.sheet_names`) */
       400: {
         headers: {
           [name: string]: unknown;

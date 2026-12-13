@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"math"
@@ -152,10 +153,13 @@ var routeCapabilities = map[string]auth.Capability{
 	"DELETE /api/v1/files/{id}":                                          auth.CapSessionMaterials,
 	"GET /api/v1/imports/templates":                                      auth.CapStudentOnboard,
 	"GET /api/v1/imports/templates/{operation}/download":                 auth.CapStudentOnboard,
+	"POST /api/v1/imports/spreadsheet/parse":                             auth.CapStudentOnboard,
 	"POST /api/v1/imports/preflight":                                     auth.CapStudentOnboard,
 	"POST /api/v1/imports/execute":                                       auth.CapStudentOnboard,
 	"GET /api/v1/audit-logs":                                             auth.CapAuditLogRead,
 }
+
+const maxSpreadsheetUploadBytes = 5*1024*1024 + 256*1024
 
 // NewRouter constructs the chi/v5 HTTP router with security headers, structured logging,
 // CSRF enforcement, opaque session AuthMiddleware, capability enforcement, OpenAPI strict-server
@@ -224,6 +228,11 @@ func NewRouter(opts RouterOptions) http.Handler {
 	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, csvImportSvc, auditRecorder, logger)
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeJSONError(w, http.StatusBadRequest, csvimport.ErrCodeCSVLimitExceeded, "Uploaded spreadsheet exceeds 5 MiB size limit")
+				return
+			}
 			logger.Warn("invalid api request", "error", err)
 			writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid request")
 		},
@@ -236,6 +245,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 	HandlerWithOptions(strictHandler, ChiServerOptions{
 		BaseRouter: r,
 		Middlewares: []MiddlewareFunc{
+			spreadsheetBodyLimitMiddleware(),
 			routeAuthzMiddleware(authSvc),
 		},
 		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
@@ -266,6 +276,19 @@ func responseWriterFromContext(ctx context.Context) (http.ResponseWriter, bool) 
 func httpRequestFromContext(ctx context.Context) (*http.Request, bool) {
 	r, ok := ctx.Value(httpRequestContextKey).(*http.Request)
 	return r, ok
+}
+
+func spreadsheetBodyLimitMiddleware() MiddlewareFunc {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if rctx := chi.RouteContext(r.Context()); rctx != nil &&
+				r.Method == http.MethodPost &&
+				rctx.RoutePattern() == "/api/v1/imports/spreadsheet/parse" {
+				r.Body = http.MaxBytesReader(w, r.Body, maxSpreadsheetUploadBytes)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func routeAuthzMiddleware(authSvc *auth.Service) MiddlewareFunc {

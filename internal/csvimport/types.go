@@ -92,14 +92,17 @@ const (
 	ErrCodePrefixValueConflict            = "PREFIX_VALUE_CONFLICT"
 	ErrCodeConflictingAutoCreateDates     = "CONFLICTING_AUTO_CREATE_DATES"
 	ErrCodeCSVLimitExceeded               = "CSV_LIMIT_EXCEEDED"
+	ErrCodeInvalidSpreadsheet             = "INVALID_SPREADSHEET"
+	ErrCodeAmbiguousWorkbookSheets        = "AMBIGUOUS_WORKBOOK_SHEETS"
 )
 
 // Error represents a request-level domain failure mapped to an HTTP status.
 type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
+	Status     int
+	Code       string
+	Message    string
+	SheetNames []string
+	Err        error
 }
 
 func (e *Error) Error() string {
@@ -138,7 +141,7 @@ func conflictError(code, message string) *Error {
 	return &Error{Status: http.StatusConflict, Code: code, Message: message}
 }
 
-// Template describes one downloadable CSV bulk import template.
+// Template describes one downloadable bulk import template.
 type Template struct {
 	Operation               Operation
 	Label                   string
@@ -146,6 +149,13 @@ type Template struct {
 	Headers                 []string
 	RequiresAcademicGroups  bool
 	SupportsAutoCreateGroup bool
+}
+
+// ParseSpreadsheetResult contains normalized CSV text and worksheet metadata from parsing an .xlsx workbook.
+type ParseSpreadsheetResult struct {
+	SheetNames    []string
+	SelectedSheet string
+	CSVText       string
 }
 
 // AutoCreateGroupPreview represents a missing AcademicGroup that will be created upon confirmation.

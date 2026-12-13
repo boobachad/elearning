@@ -24,7 +24,9 @@ import {
   type ImportPreflightResponse,
   type ImportPreflightRowStatus,
   type ImportTemplate,
+  type ImportTemplateFormat,
   NONE_TIER_VALUE,
+  parseSpreadsheetImport,
   type TierLevelOptions,
   type TierValueMap,
   toApiRequestError,
@@ -635,7 +637,29 @@ function executeStatusClasses(status: ImportExecuteRowStatus): string {
   }
 }
 
-/** 5-stage guided CSV bulk import workspace with 3 workflow tabs, prefix defaults, column mapper, and 50-row paginated preview. */
+function sheetPickerDialogRef(dialog: HTMLDialogElement | null) {
+  if (!dialog) {
+    return;
+  }
+  if (!dialog.open) {
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+  return () => {
+    if (dialog.open) {
+      if (typeof dialog.close === "function") {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+      }
+    }
+  };
+}
+
+/** 5-stage guided bulk import workspace (.csv / .xlsx) with 3 workflow tabs, prefix defaults, column mapper, and 50-row paginated preview. */
 export function ImportsPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -679,7 +703,14 @@ export function ImportsPage() {
     useState(false);
   const [preflighting, setPreflighting] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [templateFormat, setTemplateFormat] =
+    useState<ImportTemplateFormat>("csv");
   const [downloadingOp, setDownloadingOp] = useState<CsvOperation | null>(null);
+  const [parsingSpreadsheet, setParsingSpreadsheet] = useState(false);
+  const [pendingSpreadsheetFile, setPendingSpreadsheetFile] =
+    useState<File | null>(null);
+  const [ambiguousSheets, setAmbiguousSheets] = useState<string[] | null>(null);
+  const [selectedSheetName, setSelectedSheetName] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -711,7 +742,7 @@ export function ImportsPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load CSV import templates.",
+          "Unable to load import templates.",
         );
       }
       return res.data.items;
@@ -976,6 +1007,63 @@ export function ImportsPage() {
     handleUpdatePinnedTiers(next);
   };
 
+  const parseXlsxFile = async (file: File, sheetName?: string) => {
+    setParsingSpreadsheet(true);
+    setActionError(null);
+    try {
+      const parsed = await parseSpreadsheetImport(file, sheetName);
+      setCsvText(parsed.csv_text);
+      setPendingSpreadsheetFile(null);
+      setAmbiguousSheets(null);
+      setSelectedSheetName("");
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        err.code === "AMBIGUOUS_WORKBOOK_SHEETS"
+      ) {
+        const rawSheets = err.details?.sheet_names;
+        const sheets = Array.isArray(rawSheets)
+          ? rawSheets.filter(
+              (s): s is string => typeof s === "string" && s.trim().length > 0,
+            )
+          : [];
+        if (sheets.length > 0) {
+          setPendingSpreadsheetFile(file);
+          setAmbiguousSheets(sheets);
+          setSelectedSheetName(sheets[0]);
+          return;
+        }
+      }
+      setPendingSpreadsheetFile(null);
+      setAmbiguousSheets(null);
+      setSelectedSheetName("");
+      setCsvText("");
+      setActionError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Unable to parse .xlsx spreadsheet.",
+      );
+    } finally {
+      setParsingSpreadsheet(false);
+    }
+  };
+
+  const handleCloseSheetPicker = () => {
+    setAmbiguousSheets(null);
+    setPendingSpreadsheetFile(null);
+    setSelectedSheetName("");
+    if (!csvText.trim()) {
+      setFileName(null);
+    }
+  };
+
+  const handleConfirmSheetSelection = async () => {
+    if (!pendingSpreadsheetFile || !selectedSheetName) {
+      return;
+    }
+    await parseXlsxFile(pendingSpreadsheetFile, selectedSheetName);
+  };
+
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) {
@@ -983,7 +1071,18 @@ export function ImportsPage() {
     }
     resetValidationState();
     setManualMapping({});
+    setPendingSpreadsheetFile(null);
+    setAmbiguousSheets(null);
+    setSelectedSheetName("");
     setFileName(file.name);
+    const isXlsx =
+      file.name.toLowerCase().endsWith(".xlsx") ||
+      file.type ===
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    if (isXlsx) {
+      await parseXlsxFile(file);
+      return;
+    }
     const text = await file.text();
     setCsvText(text);
   };
@@ -991,14 +1090,18 @@ export function ImportsPage() {
   const handleDownloadTemplate = async (op: CsvOperation) => {
     setActionError(null);
     setDownloadingOp(op);
+    const format = templateFormat;
     try {
       const res = await apiClient.GET(
         "/api/v1/imports/templates/{operation}/download",
         {
-          params:
-            tierQueryPairs.length > 0
-              ? { path: { operation: op }, query: { tier: tierQueryPairs } }
-              : { path: { operation: op } },
+          params: {
+            path: { operation: op },
+            query:
+              tierQueryPairs.length > 0
+                ? { tier: tierQueryPairs, format }
+                : { format },
+          },
           parseAs: "blob",
         },
       );
@@ -1006,23 +1109,27 @@ export function ImportsPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to download CSV template.",
+          `Unable to download ${format.toUpperCase()} template.`,
         );
       }
+      const fallbackMime =
+        format === "xlsx"
+          ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : "text/csv;charset=utf-8";
       const blob =
         res.data instanceof Blob
           ? res.data
-          : new Blob([String(res.data)], { type: "text/csv;charset=utf-8" });
+          : new Blob([String(res.data)], { type: fallbackMime });
       const filename = parseDownloadFilename(
         res.response.headers.get("Content-Disposition"),
-        `${op.toLowerCase()}_template.csv`,
+        `${op.toLowerCase()}_template.${format}`,
       );
       triggerCsvDownload(filename, blob);
     } catch (err) {
       setActionError(
         err instanceof ApiRequestError
           ? err.message
-          : "Unable to download CSV template.",
+          : `Unable to download ${format.toUpperCase()} template.`,
       );
     } finally {
       setDownloadingOp(null);
@@ -1052,7 +1159,7 @@ export function ImportsPage() {
     setConfirmAutoCreate(false);
     setConfirmAutoCreateSubBatches(false);
     if (!csvText.trim()) {
-      setActionError("Upload a CSV file or paste CSV content first.");
+      setActionError("Upload a CSV/XLSX file or paste CSV content first.");
       return;
     }
     if (needsGroupPicker && stagedGroups.length === 0) {
@@ -1085,7 +1192,7 @@ export function ImportsPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "CSV preflight failed.",
+          "Import preflight failed.",
         );
       }
       setPreflightResult(res.data);
@@ -1094,7 +1201,9 @@ export function ImportsPage() {
     } catch (err) {
       setPreflightResult(null);
       setActionError(
-        err instanceof ApiRequestError ? err.message : "CSV preflight failed.",
+        err instanceof ApiRequestError
+          ? err.message
+          : "Import preflight failed.",
       );
     } finally {
       setPreflighting(false);
@@ -1127,7 +1236,7 @@ export function ImportsPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "CSV import failed.",
+          "Bulk import failed.",
         );
       }
       setExecuteResult(res.data);
@@ -1144,7 +1253,7 @@ export function ImportsPage() {
       ]);
     } catch (err) {
       setActionError(
-        err instanceof ApiRequestError ? err.message : "CSV import failed.",
+        err instanceof ApiRequestError ? err.message : "Bulk import failed.",
       );
     } finally {
       setExecuting(false);
@@ -1168,6 +1277,9 @@ export function ImportsPage() {
     setCsvText("");
     setFileName(null);
     setManualMapping({});
+    setPendingSpreadsheetFile(null);
+    setAmbiguousSheets(null);
+    setSelectedSheetName("");
     resetValidationState();
   };
 
@@ -1180,7 +1292,7 @@ export function ImportsPage() {
 
   const templatesError = queryErrorMessage(
     templatesQuery.error,
-    "Unable to load CSV import templates.",
+    "Unable to load import templates.",
   );
 
   const prefixConfigError =
@@ -1299,11 +1411,11 @@ export function ImportsPage() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-hairline pb-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
-            CSV imports
+            Bulk imports
           </h1>
           <p className="text-sm text-ink-muted">
-            Download a UTF-8 CSV template, map columns, validate rows before
-            writing, and export failed rows safely.
+            Download a CSV or Excel (.xlsx) template, map columns, validate rows
+            before writing, and export failed rows safely.
           </p>
         </div>
       </header>
@@ -1331,16 +1443,41 @@ export function ImportsPage() {
         aria-labelledby="templates-heading"
         className="space-y-4 rounded-md border border-border-hairline bg-surface p-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2
             id="templates-heading"
             className="text-lg font-semibold text-ink-strong"
           >
             1. Choose an import template
           </h2>
-          <span className="text-xs font-medium tabular-nums text-ink-muted">
-            {(templatesQuery.data ?? []).length} templates
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <fieldset
+              aria-label="Template download format"
+              className="inline-flex rounded-sm border border-border-control bg-surface-muted p-0.5"
+            >
+              {(["csv", "xlsx"] as const).map((fmt) => {
+                const active = templateFormat === fmt;
+                return (
+                  <button
+                    key={fmt}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTemplateFormat(fmt)}
+                    className={`rounded-xs px-2.5 py-1 text-xs font-medium uppercase transition-colors duration-150 ${
+                      active
+                        ? "bg-surface text-ink-strong shadow-control"
+                        : "text-ink-muted hover:text-ink-strong"
+                    }`}
+                  >
+                    {fmt.toUpperCase()}
+                  </button>
+                );
+              })}
+            </fieldset>
+            <span className="text-xs font-medium tabular-nums text-ink-muted">
+              {(templatesQuery.data ?? []).length} templates
+            </span>
+          </div>
         </div>
 
         <div
@@ -1492,7 +1629,9 @@ export function ImportsPage() {
                         className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Download CSV template</span>
+                        <span>
+                          Download {templateFormat.toUpperCase()} template
+                        </span>
                       </button>
                     </div>
                   </article>
@@ -1518,7 +1657,7 @@ export function ImportsPage() {
               </h2>
               <p className="text-sm text-ink-muted">
                 Pin shared hierarchy values once to trim downloaded templates
-                and omit repeated columns in your CSV.
+                and omit repeated columns in your file.
               </p>
             </div>
             {pinnedTierEntries.length > 0 ? (
@@ -1667,8 +1806,8 @@ export function ImportsPage() {
                     Target academic groups ({stagedGroups.length} selected)
                   </h2>
                   <p className="text-sm text-ink-muted">
-                    Subjects in the CSV will be mapped idempotently to these
-                    selected academic groups.
+                    Subjects in the uploaded file will be mapped idempotently to
+                    these selected academic groups.
                   </p>
                 </div>
 
@@ -1743,7 +1882,7 @@ export function ImportsPage() {
               </h2>
               <AlertBanner
                 variant="info"
-                message="Include group_anchor_id or hierarchy tier columns (blank optional tier = (None)) in your CSV. Basket selection is omitted."
+                message="Include group_anchor_id or hierarchy tier columns (blank optional tier = (None)) in your file. Basket selection is omitted."
               />
             </div>
           )}
@@ -1761,14 +1900,15 @@ export function ImportsPage() {
                 id="upload-csv-heading"
                 className="text-lg font-semibold text-ink-strong"
               >
-                2. Upload CSV data
+                2. Upload spreadsheet or CSV data
               </h2>
               <p className="text-sm text-ink-muted">
                 Selected template:{" "}
                 <span className="font-medium text-ink-strong">
                   {selectedTemplate?.label ?? selectedOp}
                 </span>
-                . Leading UTF-8 BOM is stripped automatically.
+                . Upload a .csv or .xlsx workbook (max 5 MiB), or paste CSV rows
+                below.
               </p>
             </div>
             {fileName ? (
@@ -1784,17 +1924,23 @@ export function ImportsPage() {
                 htmlFor="csv-file-input"
                 className="block text-sm font-medium text-ink-strong"
               >
-                Upload CSV file
+                Upload CSV or Excel (.xlsx) file
               </label>
               <input
                 id="csv-file-input"
                 type="file"
-                accept=".csv,text/csv"
+                disabled={parsingSpreadsheet}
+                accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={(event) => {
                   void handleFileChange(event);
                 }}
-                className="block w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong file:mr-3 file:rounded-sm file:border-0 file:bg-primary-soft file:px-3 file:py-1 file:text-xs file:font-medium file:text-primary"
+                className="block w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong file:mr-3 file:rounded-sm file:border-0 file:bg-primary-soft file:px-3 file:py-1 file:text-xs file:font-medium file:text-primary disabled:opacity-50"
               />
+              {parsingSpreadsheet ? (
+                <p className="text-xs text-ink-muted">
+                  Parsing Excel workbook on server...
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -1803,7 +1949,7 @@ export function ImportsPage() {
               htmlFor="csv-text-input"
               className="block text-sm font-medium text-ink-strong"
             >
-              CSV content
+              Spreadsheet or CSV content
             </label>
             <textarea
               id="csv-text-input"
@@ -2037,6 +2183,7 @@ export function ImportsPage() {
             <button
               type="button"
               disabled={
+                parsingSpreadsheet ||
                 preflighting ||
                 !csvText.trim() ||
                 (needsGroupPicker && stagedGroups.length === 0)
@@ -2047,7 +2194,7 @@ export function ImportsPage() {
               className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
             >
               <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>{preflighting ? "Checking CSV..." : "Run preflight"}</span>
+              <span>{preflighting ? "Checking rows..." : "Run preflight"}</span>
             </button>
             {csvText || preflightResult ? (
               <button
@@ -2612,6 +2759,91 @@ export function ImportsPage() {
             </>
           )}
         </section>
+      ) : null}
+
+      {ambiguousSheets && ambiguousSheets.length > 0 ? (
+        <dialog
+          ref={sheetPickerDialogRef}
+          aria-labelledby="sheet-picker-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            handleCloseSheetPicker();
+          }}
+          className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleConfirmSheetSelection();
+            }}
+            className="space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+              <h2
+                id="sheet-picker-title"
+                className="text-lg font-semibold text-ink-strong"
+              >
+                Select worksheet to import
+              </h2>
+              <button
+                type="button"
+                onClick={handleCloseSheetPicker}
+                aria-label="Close worksheet dialog"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-sm text-ink-muted">
+              This workbook contains multiple visible non-empty worksheets.
+              Choose one sheet to load into the column mapper.
+            </p>
+
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Visible worksheets
+              </legend>
+              {ambiguousSheets.map((sheet) => (
+                <label
+                  key={sheet}
+                  className={`flex cursor-pointer items-center gap-2.5 rounded-sm border px-3 py-2 text-sm ${
+                    selectedSheetName === sheet
+                      ? "border-primary bg-surface-tint font-medium text-ink-strong"
+                      : "border-border-hairline bg-canvas text-ink-body hover:bg-surface-muted"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="workbook-sheet"
+                    value={sheet}
+                    checked={selectedSheetName === sheet}
+                    onChange={() => setSelectedSheetName(sheet)}
+                    className="h-4 w-4 border border-border-control text-primary"
+                  />
+                  <span>{sheet}</span>
+                </label>
+              ))}
+            </fieldset>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border-hairline pt-3">
+              <button
+                type="button"
+                onClick={handleCloseSheetPicker}
+                className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={parsingSpreadsheet || !selectedSheetName}
+                className="inline-flex h-9 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              >
+                {parsingSpreadsheet ? "Parsing sheet..." : "Import sheet"}
+              </button>
+            </div>
+          </form>
+        </dialog>
       ) : null}
     </div>
   );

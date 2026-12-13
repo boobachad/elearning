@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/mail"
 	"sort"
 	"strings"
@@ -42,7 +43,7 @@ func NewService(pool *pgxpool.Pool, academicSvc *academic.Service, loc *time.Loc
 	}
 }
 
-// ListTemplates returns metadata and dynamic hierarchy headers for all 9 CSV operations.
+// ListTemplates returns metadata and dynamic hierarchy headers for all 9 bulk import operations.
 func (s *Service) ListTemplates(ctx context.Context, actorRole auth.Role) ([]Template, error) {
 	if err := ensureAnyImportCapability(actorRole); err != nil {
 		return nil, err
@@ -60,22 +61,60 @@ func (s *Service) ListTemplates(ctx context.Context, actorRole auth.Role) ([]Tem
 	return out, nil
 }
 
+// ParseSpreadsheet enforces import authorization and parses a bounded .xlsx workbook into normalized CSV text.
+func (s *Service) ParseSpreadsheet(_ context.Context, actorRole auth.Role, r io.Reader, sheetName string) (ParseSpreadsheetResult, error) {
+	if err := ensureAnyImportCapability(actorRole); err != nil {
+		return ParseSpreadsheetResult{}, err
+	}
+	return ParseSpreadsheet(r, sheetName)
+}
+
 // DownloadTemplate builds a UTF-8 BOM-prefixed CSV header template for op,
 // omitting any hierarchy tier keys pinned in pinnedTiers.
 func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) (string, string, error) {
+	headers, err := s.resolveTemplateHeaders(ctx, actorRole, op, pinnedTiers)
+	if err != nil {
+		return "", "", err
+	}
+
+	content, err := BuildTemplateCSV(headers)
+	if err != nil {
+		return "", "", err
+	}
+	filename := strings.ToLower(string(op)) + "_template.csv"
+	return filename, content, nil
+}
+
+// DownloadTemplateXLSX builds an @ text-formatted .xlsx header template for op,
+// omitting any hierarchy tier keys pinned in pinnedTiers.
+func (s *Service) DownloadTemplateXLSX(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) (string, []byte, error) {
+	headers, err := s.resolveTemplateHeaders(ctx, actorRole, op, pinnedTiers)
+	if err != nil {
+		return "", nil, err
+	}
+
+	content, err := BuildTemplateXLSX(headers)
+	if err != nil {
+		return "", nil, err
+	}
+	filename := strings.ToLower(string(op)) + "_template.xlsx"
+	return filename, content, nil
+}
+
+func (s *Service) resolveTemplateHeaders(ctx context.Context, actorRole auth.Role, op Operation, pinnedTiers map[string]string) ([]string, error) {
 	if !op.Valid() {
-		return "", "", badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
+		return nil, badRequestError(ErrCodeInvalidOperation, fmt.Sprintf("Unknown import operation %q", op))
 	}
 	if err := ensureOperationCapability(actorRole, op); err != nil {
-		return "", "", err
+		return nil, err
 	}
 
 	cfg, err := s.academic.GetHierarchy(ctx)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	if requiresHierarchy(op) && len(cfg.Levels) == 0 {
-		return "", "", badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before using cohort CSV templates")
+		return nil, badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before using cohort bulk import templates")
 	}
 
 	tmpl := buildTemplate(op, cfg.Levels)
@@ -101,13 +140,7 @@ func (s *Service) DownloadTemplate(ctx context.Context, actorRole auth.Role, op 
 		}
 		headers = filtered
 	}
-
-	content, err := BuildTemplateCSV(headers)
-	if err != nil {
-		return "", "", err
-	}
-	filename := strings.ToLower(string(op)) + "_template.csv"
-	return filename, content, nil
+	return headers, nil
 }
 
 const (
@@ -364,7 +397,7 @@ func (s *Service) runStages1To3(
 		return stage1To3Output{}, err
 	}
 	if requiresHierarchy(op) && len(cfg.Levels) == 0 {
-		return stage1To3Output{}, badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before running cohort CSV imports")
+		return stage1To3Output{}, badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured before running cohort bulk imports")
 	}
 
 	tmpl := buildTemplate(op, cfg.Levels)
@@ -3890,7 +3923,7 @@ func ensureAnyImportCapability(role auth.Role) error {
 			return nil
 		}
 	}
-	return forbiddenError("Current active role cannot access CSV bulk imports")
+	return forbiddenError("Current active role cannot access bulk imports")
 }
 
 func ensureOperationCapability(role auth.Role, op Operation) error {

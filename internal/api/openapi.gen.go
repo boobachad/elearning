@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
@@ -272,6 +273,24 @@ func (e ImportPreflightRowStatus) Valid() bool {
 	case ImportPreflightRowStatusSKIPPEDEXISTING:
 		return true
 	case ImportPreflightRowStatusVALID:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportTemplateFormat.
+const (
+	Csv  ImportTemplateFormat = "csv"
+	Xlsx ImportTemplateFormat = "xlsx"
+)
+
+// Valid indicates whether the value is a known member of the ImportTemplateFormat enum.
+func (e ImportTemplateFormat) Valid() bool {
+	switch e {
+	case Csv:
+		return true
+	case Xlsx:
 		return true
 	default:
 		return false
@@ -1039,6 +1058,9 @@ type ImportTemplate struct {
 	SupportsAutoCreateGroups bool         `json:"supports_auto_create_groups"`
 }
 
+// ImportTemplateFormat defines model for ImportTemplateFormat.
+type ImportTemplateFormat string
+
 // ImportTemplateListResponse defines model for ImportTemplateListResponse.
 type ImportTemplateListResponse struct {
 	Items []ImportTemplate `json:"items"`
@@ -1069,6 +1091,13 @@ type MaterialSection struct {
 // MoveFileRequest defines model for MoveFileRequest.
 type MoveFileRequest struct {
 	TargetSectionId openapi_types.UUID `json:"target_section_id"`
+}
+
+// ParseSpreadsheetResponse defines model for ParseSpreadsheetResponse.
+type ParseSpreadsheetResponse struct {
+	CsvText       string   `json:"csv_text"`
+	SelectedSheet string   `json:"selected_sheet"`
+	SheetNames    []string `json:"sheet_names"`
 }
 
 // PasswordLoginRequest defines model for PasswordLoginRequest.
@@ -1623,10 +1652,19 @@ type ListAuditLogsParams struct {
 	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// ParseSpreadsheetImportMultipartBody defines body for ParseSpreadsheetImport for multipart/form-data ContentType.
+type ParseSpreadsheetImportMultipartBody struct {
+	File      openapi_types.File `json:"file"`
+	SheetName *string            `json:"sheet_name,omitempty"`
+}
+
 // DownloadImportTemplateParams defines parameters for DownloadImportTemplate.
 type DownloadImportTemplateParams struct {
 	// Tier Pinned prefix tier filters in key:value format; pinned tier keys are omitted from the downloaded header row
 	Tier *[]string `form:"tier,omitempty" json:"tier,omitempty"`
+
+	// Format Template file format (`csv` default, or `xlsx` with `@` text-formatted columns)
+	Format *ImportTemplateFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
 // ListPeopleParams defines parameters for ListPeople.
@@ -1768,6 +1806,9 @@ type ExecuteImportJSONRequestBody = ExecuteImportRequest
 
 // PreflightImportJSONRequestBody defines body for PreflightImport for application/json ContentType.
 type PreflightImportJSONRequestBody = PreflightImportRequest
+
+// ParseSpreadsheetImportMultipartRequestBody defines body for ParseSpreadsheetImport for multipart/form-data ContentType.
+type ParseSpreadsheetImportMultipartRequestBody ParseSpreadsheetImportMultipartBody
 
 // CreatePersonJSONRequestBody defines body for CreatePerson for application/json ContentType.
 type CreatePersonJSONRequestBody = CreatePersonRequest
@@ -1960,10 +2001,13 @@ type ServerInterface interface {
 	// PreflightImport Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
 	// (POST /api/v1/imports/preflight)
 	PreflightImport(w http.ResponseWriter, r *http.Request)
-	// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+	// ParseSpreadsheetImport Parse a bounded .xlsx workbook into normalized CSV text for column mapping and preflight
+	// (POST /api/v1/imports/spreadsheet/parse)
+	ParseSpreadsheetImport(w http.ResponseWriter, r *http.Request)
+	// ListImportTemplates List all 9 bulk import templates with dynamic hierarchy headers
 	// (GET /api/v1/imports/templates)
 	ListImportTemplates(w http.ResponseWriter, r *http.Request)
-	// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+	// DownloadImportTemplate Download CSV or XLSX header template for an import operation
 	// (GET /api/v1/imports/templates/{operation}/download)
 	DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation, params DownloadImportTemplateParams)
 	// ListPeople List institutional people directory
@@ -2361,13 +2405,19 @@ func (_ Unimplemented) PreflightImport(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+// ParseSpreadsheetImport Parse a bounded .xlsx workbook into normalized CSV text for column mapping and preflight
+// (POST /api/v1/imports/spreadsheet/parse)
+func (_ Unimplemented) ParseSpreadsheetImport(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListImportTemplates List all 9 bulk import templates with dynamic hierarchy headers
 // (GET /api/v1/imports/templates)
 func (_ Unimplemented) ListImportTemplates(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+// DownloadImportTemplate Download CSV or XLSX header template for an import operation
 // (GET /api/v1/imports/templates/{operation}/download)
 func (_ Unimplemented) DownloadImportTemplate(w http.ResponseWriter, r *http.Request, operation CsvOperation, params DownloadImportTemplateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3637,6 +3687,20 @@ func (siw *ServerInterfaceWrapper) PreflightImport(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ParseSpreadsheetImport operation middleware
+func (siw *ServerInterfaceWrapper) ParseSpreadsheetImport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ParseSpreadsheetImport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListImportTemplates operation middleware
 func (siw *ServerInterfaceWrapper) ListImportTemplates(w http.ResponseWriter, r *http.Request) {
 
@@ -3678,6 +3742,19 @@ func (siw *ServerInterfaceWrapper) DownloadImportTemplate(w http.ResponseWriter,
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tier"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tier", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
 		}
 		return
 	}
@@ -5453,6 +5530,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/imports/templates/{operation}/download", wrapper.DownloadImportTemplate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/imports/spreadsheet/parse", wrapper.ParseSpreadsheetImport)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/imports/preflight", wrapper.PreflightImport)
@@ -8719,6 +8799,70 @@ func (response PreflightImport404JSONResponse) VisitPreflightImportResponse(w ht
 	return err
 }
 
+type ParseSpreadsheetImportRequestObject struct {
+	Body *multipart.Reader
+}
+
+type ParseSpreadsheetImportResponseObject interface {
+	VisitParseSpreadsheetImportResponse(w http.ResponseWriter) error
+}
+
+type ParseSpreadsheetImport200JSONResponse ParseSpreadsheetResponse
+
+func (response ParseSpreadsheetImport200JSONResponse) VisitParseSpreadsheetImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseSpreadsheetImport400JSONResponse ErrorResponse
+
+func (response ParseSpreadsheetImport400JSONResponse) VisitParseSpreadsheetImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseSpreadsheetImport401JSONResponse ErrorResponse
+
+func (response ParseSpreadsheetImport401JSONResponse) VisitParseSpreadsheetImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseSpreadsheetImport403JSONResponse ErrorResponse
+
+func (response ParseSpreadsheetImport403JSONResponse) VisitParseSpreadsheetImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListImportTemplatesRequestObject struct {
 }
 
@@ -8779,6 +8923,36 @@ type DownloadImportTemplateResponseObject interface {
 
 type DownloadImportTemplate200ResponseHeaders struct {
 	ContentDisposition *string
+}
+
+type DownloadImportTemplate200ApplicationvndOpenxmlformatsOfficedocumentSpreadsheetmlSheetResponse struct {
+	Body          io.Reader
+	Headers       DownloadImportTemplate200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadImportTemplate200ApplicationvndOpenxmlformatsOfficedocumentSpreadsheetmlSheetResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
 }
 
 type DownloadImportTemplate200TextcsvResponse struct {
@@ -11929,10 +12103,13 @@ type StrictServerInterface interface {
 	// PreflightImport Run Stages 1-3 CSV validation, intra-file deduplication, and auto-create group preview
 	// (POST /api/v1/imports/preflight)
 	PreflightImport(ctx context.Context, request PreflightImportRequestObject) (PreflightImportResponseObject, error)
-	// ListImportTemplates List all 7 CSV bulk import templates with dynamic hierarchy headers
+	// ParseSpreadsheetImport Parse a bounded .xlsx workbook into normalized CSV text for column mapping and preflight
+	// (POST /api/v1/imports/spreadsheet/parse)
+	ParseSpreadsheetImport(ctx context.Context, request ParseSpreadsheetImportRequestObject) (ParseSpreadsheetImportResponseObject, error)
+	// ListImportTemplates List all 9 bulk import templates with dynamic hierarchy headers
 	// (GET /api/v1/imports/templates)
 	ListImportTemplates(ctx context.Context, request ListImportTemplatesRequestObject) (ListImportTemplatesResponseObject, error)
-	// DownloadImportTemplate Download UTF-8 BOM CSV header template for an import operation
+	// DownloadImportTemplate Download CSV or XLSX header template for an import operation
 	// (GET /api/v1/imports/templates/{operation}/download)
 	DownloadImportTemplate(ctx context.Context, request DownloadImportTemplateRequestObject) (DownloadImportTemplateResponseObject, error)
 	// ListPeople List institutional people directory
@@ -13398,6 +13575,37 @@ func (sh *strictHandler) PreflightImport(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreflightImportResponseObject); ok {
 		if err := validResponse.VisitPreflightImportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ParseSpreadsheetImport operation middleware
+func (sh *strictHandler) ParseSpreadsheetImport(w http.ResponseWriter, r *http.Request) {
+	var request ParseSpreadsheetImportRequestObject
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ParseSpreadsheetImport(ctx, request.(ParseSpreadsheetImportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ParseSpreadsheetImport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ParseSpreadsheetImportResponseObject); ok {
+		if err := validResponse.VisitParseSpreadsheetImportResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

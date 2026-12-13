@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/boobachad/elearning/internal/audit"
@@ -63,9 +67,42 @@ func (s *Server) DownloadImportTemplate(ctx context.Context, request DownloadImp
 		return DownloadImportTemplate401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
+	if request.Params.Format != nil && !request.Params.Format.Valid() {
+		return DownloadImportTemplate400JSONResponse{
+			Code:    csvimport.ErrCodeBadRequest,
+			Message: "Template format must be csv or xlsx",
+		}, nil
+	}
+
 	pinnedTiers, tierErr := extractTierFilters(ctx, request.Params.Tier)
 	if tierErr != nil {
 		return DownloadImportTemplate400JSONResponse{Code: "BAD_REQUEST", Message: tierErr.Error()}, nil
+	}
+
+	if request.Params.Format != nil && *request.Params.Format == Xlsx {
+		filename, content, err := s.csvImport.DownloadTemplateXLSX(ctx, session.ActiveRole, csvimport.Operation(request.Operation), pinnedTiers)
+		if err != nil {
+			status, errResp, handled := mapDomainError(err)
+			if !handled {
+				return nil, err
+			}
+			switch status {
+			case http.StatusBadRequest:
+				return DownloadImportTemplate400JSONResponse(errResp), nil
+			case http.StatusForbidden:
+				return DownloadImportTemplate403JSONResponse(errResp), nil
+			default:
+				return nil, err
+			}
+		}
+		disposition := fmt.Sprintf("attachment; filename=%q", filename)
+		return DownloadImportTemplate200ApplicationvndOpenxmlformatsOfficedocumentSpreadsheetmlSheetResponse{
+			Body: bytes.NewReader(content),
+			Headers: DownloadImportTemplate200ResponseHeaders{
+				ContentDisposition: &disposition,
+			},
+			ContentLength: int64(len(content)),
+		}, nil
 	}
 
 	filename, content, err := s.csvImport.DownloadTemplate(ctx, session.ActiveRole, csvimport.Operation(request.Operation), pinnedTiers)
@@ -87,6 +124,104 @@ func (s *Server) DownloadImportTemplate(ctx context.Context, request DownloadImp
 	return csvDownloadResponse{
 		filename: filename,
 		content:  content,
+	}, nil
+}
+
+func (s *Server) ParseSpreadsheetImport(ctx context.Context, request ParseSpreadsheetImportRequestObject) (ParseSpreadsheetImportResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ParseSpreadsheetImport401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeBadRequest,
+			Message: "Multipart form body is required",
+		}, nil
+	}
+
+	form, err := request.Body.ReadForm(maxSpreadsheetUploadBytes)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return ParseSpreadsheetImport400JSONResponse{
+				Code:    csvimport.ErrCodeCSVLimitExceeded,
+				Message: "Uploaded spreadsheet exceeds 5 MiB size limit",
+			}, nil
+		}
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Invalid multipart spreadsheet upload",
+		}, nil
+	}
+	defer func() {
+		if remErr := form.RemoveAll(); remErr != nil {
+			s.logger.Warn("remove temporary multipart spreadsheet files", "error", remErr)
+		}
+	}()
+
+	files := form.File["file"]
+	if len(files) == 0 {
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Multipart field 'file' is required",
+		}, nil
+	}
+	fileHeader := files[0]
+	if ext := filepath.Ext(strings.TrimSpace(fileHeader.Filename)); ext != "" && !strings.EqualFold(ext, ".xlsx") {
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Only .xlsx spreadsheets are supported",
+		}, nil
+	}
+	if fileHeader.Size > csvimport.MaxCSVBytes {
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeCSVLimitExceeded,
+			Message: fmt.Sprintf("Spreadsheet exceeds %d bytes (5 MiB) limit", csvimport.MaxCSVBytes),
+		}, nil
+	}
+
+	uploadedFile, openErr := fileHeader.Open()
+	if openErr != nil {
+		return ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Unable to open uploaded spreadsheet",
+		}, nil
+	}
+	defer func() {
+		if closeErr := uploadedFile.Close(); closeErr != nil {
+			s.logger.Warn("close uploaded spreadsheet part", "error", closeErr)
+		}
+	}()
+
+	sheetName := ""
+	if vals := form.Value["sheet_name"]; len(vals) > 0 {
+		sheetName = vals[0]
+	}
+
+	res, parseErr := s.csvImport.ParseSpreadsheet(ctx, session.ActiveRole, uploadedFile, sheetName)
+	if parseErr != nil {
+		status, errResp, handled := mapDomainError(parseErr)
+		if !handled {
+			return nil, parseErr
+		}
+		if csvErr, ok := csvimport.AsError(parseErr); ok && csvErr.Code == csvimport.ErrCodeAmbiguousWorkbookSheets && len(csvErr.SheetNames) > 0 {
+			details := map[string]any{"sheet_names": csvErr.SheetNames}
+			errResp.Details = &details
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return ParseSpreadsheetImport400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return ParseSpreadsheetImport403JSONResponse(errResp), nil
+		default:
+			return nil, parseErr
+		}
+	}
+
+	return ParseSpreadsheetImport200JSONResponse{
+		SheetNames:    res.SheetNames,
+		SelectedSheet: res.SelectedSheet,
+		CsvText:       res.CSVText,
 	}, nil
 }
 

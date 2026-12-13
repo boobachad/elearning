@@ -165,6 +165,10 @@ export type PresignDownloadResponse =
   components["schemas"]["PresignDownloadResponse"];
 export type MoveFileRequest = components["schemas"]["MoveFileRequest"];
 export type CsvOperation = components["schemas"]["CsvOperation"];
+export type ImportTemplateFormat =
+  components["schemas"]["ImportTemplateFormat"];
+export type ParseSpreadsheetResponse =
+  components["schemas"]["ParseSpreadsheetResponse"];
 export type ImportTemplate = components["schemas"]["ImportTemplate"];
 export type ImportTemplateListResponse =
   components["schemas"]["ImportTemplateListResponse"];
@@ -283,3 +287,43 @@ apiClient.use({
     return request;
   },
 });
+
+/** Uploads an .xlsx workbook via multipart/form-data to normalize into CSV text. */
+export async function parseSpreadsheetImport(
+  file: File,
+  sheetName?: string,
+): Promise<ParseSpreadsheetResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (sheetName) {
+    formData.append("sheet_name", sheetName);
+  }
+  const headers = new Headers();
+  const csrfToken = readCookie("elearning_csrf");
+  if (csrfToken) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  const res = await globalThis.fetch(
+    `${baseUrl}/api/v1/imports/spreadsheet/parse`,
+    {
+      method: "POST",
+      body: formData,
+      headers,
+      credentials: "same-origin",
+    },
+  );
+  if (!res.ok) {
+    let errPayload: ErrorResponse | undefined;
+    try {
+      errPayload = (await res.json()) as ErrorResponse;
+    } catch {
+      errPayload = undefined;
+    }
+    throw toApiRequestError(
+      res.status,
+      errPayload,
+      "Unable to parse .xlsx spreadsheet.",
+    );
+  }
+  return (await res.json()) as ParseSpreadsheetResponse;
+}

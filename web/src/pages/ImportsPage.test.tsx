@@ -395,7 +395,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       });
 
       // Missing required columns blocks preflight inline before network POST
-      const csvInput = screen.getByLabelText("CSV content");
+      const csvInput = screen.getByLabelText("Spreadsheet or CSV content");
       fireEvent.change(csvInput, { target: { value: "bad,hdr\n1,2\n" } });
       fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
       await waitFor(() => {
@@ -561,7 +561,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "CSV imports" }),
+        screen.getByRole("heading", { name: "Bulk imports" }),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("heading", {
@@ -573,7 +573,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     });
     expect(requestedGroupLimits).toContain("500");
 
-    fireEvent.change(screen.getByLabelText("CSV content"), {
+    fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
       target: { value: "subject_code,subject_name\nCS401,Compilers\n" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
@@ -640,7 +640,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       ).toBeInTheDocument();
     });
     expect(
-      screen.queryByRole("heading", { name: "CSV imports" }),
+      screen.queryByRole("heading", { name: "Bulk imports" }),
     ).not.toBeInTheDocument();
   });
 
@@ -840,7 +840,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       ]);
 
       // Preflight omits pinned college requirement & translates __none__ -> null
-      fireEvent.change(screen.getByLabelText("CSV content"), {
+      fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
         target: {
           value:
             "name,email,enrollment_number,batch\nAsha,asha@inst.edu,ENR-1,2026\n",
@@ -929,11 +929,13 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByLabelText("CSV content")).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Spreadsheet or CSV content"),
+      ).toBeInTheDocument();
     });
 
     // Messy registrar CSV with Sr No, Roll No, Student Name, Mail, Phone No, error_code
-    fireEvent.change(screen.getByLabelText("CSV content"), {
+    fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
       target: {
         value:
           "\uFEFFSr No,Roll No,Student Name,Mail,Phone No,college,batch,error_code\n1,ENR-101,Rohan,rohan@inst.edu,+91-9876543210,Engineering,2026,\n",
@@ -1095,7 +1097,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       screen.getByText(/blank optional tier = \(None\)/i),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("CSV content"), {
+    fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
       target: {
         value:
           "subject_code,subject_name,college,division\nCS501,Algorithms,Engineering,\n",
@@ -1218,12 +1220,15 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.change(await screen.findByLabelText("CSV content"), {
-      target: {
-        value:
-          "name,email,enrollment_number,college\nAsha,asha@inst.edu,ENR-1,LIT\n",
+    fireEvent.change(
+      await screen.findByLabelText("Spreadsheet or CSV content"),
+      {
+        target: {
+          value:
+            "name,email,enrollment_number,college\nAsha,asha@inst.edu,ENR-1,LIT\n",
+        },
       },
-    });
+    );
     fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
 
     const preflightSection = await screen.findByRole("region", {
@@ -1551,7 +1556,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     });
 
     // Omit effective_at column and supply via Batch Defaults instead
-    fireEvent.change(screen.getByLabelText("CSV content"), {
+    fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
       target: { value: "enrollment_number,sub_batch\nENR-1,Lab-A1\n" },
     });
     fireEvent.change(
@@ -1599,7 +1604,7 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
       }),
     );
 
-    fireEvent.change(screen.getByLabelText("CSV content"), {
+    fireEvent.change(screen.getByLabelText("Spreadsheet or CSV content"), {
       target: {
         value:
           "enrollment_number,college,batch,sub_batch,effective_at\nENR-1,Engineering,2027,Lab-A1,2026-09-01T09:00:00Z\n",
@@ -1613,5 +1618,365 @@ describe("ImportsPage 5-stage CSV flow & Selection Basket integration", () => {
     expect(screen.getByText("Engineering / 2027")).toBeInTheDocument();
     expect(screen.getByText("2 students")).toBeInTheDocument();
     expect(screen.getByText("Intake change")).toBeInTheDocument();
+  });
+
+  it("supports CSV/XLSX template format toggle (?format=xlsx) and .xlsx upload with ambiguous sheet picker dialog", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-xlsx-1",
+    );
+
+    const downloadUrls: string[] = [];
+    const parseCalls: Array<{
+      csrf: string | null;
+      sheetName: string | null;
+      filename: string | null;
+    }> = [];
+    const preflightBodies: Array<Record<string, unknown>> = [];
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-xlsx");
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const method = init?.method ?? req.method;
+        const headers = new Headers(init?.headers ?? req.headers);
+        const url = new URL(req.url, "http://localhost");
+        if (url.pathname === "/api/v1/persons/me") {
+          return jsonResponse(makeManagementPerson());
+        }
+        if (url.pathname === "/api/v1/academic-hierarchy") {
+          return jsonResponse({
+            locked: true,
+            levels: [
+              {
+                position: 1,
+                key: "college",
+                label: "College",
+                is_required: true,
+              },
+              { position: 2, key: "batch", label: "Batch", is_required: true },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/academic-groups/tier-options") {
+          return jsonResponse({ levels: [] });
+        }
+        if (url.pathname === "/api/v1/imports/templates") {
+          return jsonResponse({ items: TEMPLATES });
+        }
+        if (
+          url.pathname ===
+          "/api/v1/imports/templates/STUDENT_ONBOARDING/download"
+        ) {
+          downloadUrls.push(req.url);
+          return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+            status: 200,
+            headers: {
+              "Content-Type":
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "Content-Disposition":
+                'attachment; filename="student_onboarding_template.xlsx"',
+            },
+          });
+        }
+        if (
+          url.pathname === "/api/v1/imports/spreadsheet/parse" &&
+          method === "POST"
+        ) {
+          const fd =
+            init?.body instanceof FormData ? init.body : await req.formData();
+          const uploaded = fd.get("file");
+          const sheetName = fd.get("sheet_name");
+          parseCalls.push({
+            csrf: headers.get("X-CSRF-Token"),
+            sheetName: typeof sheetName === "string" ? sheetName : null,
+            filename: uploaded instanceof File ? uploaded.name : null,
+          });
+          if (!sheetName) {
+            return jsonResponse(
+              {
+                code: "AMBIGUOUS_WORKBOOK_SHEETS",
+                message: "Multiple visible non-empty sheets found.",
+                details: { sheet_names: ["Instructions", "Students"] },
+              },
+              400,
+            );
+          }
+          return jsonResponse({
+            sheet_names: ["Instructions", "Students"],
+            selected_sheet: String(sheetName),
+            csv_text:
+              "name,email,enrollment_number,college,batch\nRiya,riya@inst.edu,2603031050001,Engineering,2026\n",
+          });
+        }
+        if (
+          url.pathname === "/api/v1/imports/preflight" &&
+          req.method === "POST"
+        ) {
+          preflightBodies.push(
+            JSON.parse(await req.clone().text()) as Record<string, unknown>,
+          );
+          return jsonResponse({
+            operation: "STUDENT_ONBOARDING",
+            headers: TEMPLATES[1].headers,
+            ignored_columns: [],
+            total_rows: 1,
+            valid_rows: 1,
+            skipped_existing_rows: 0,
+            invalid_rows: 0,
+            preview_truncated: false,
+            auto_create_groups: [],
+            rows: [
+              {
+                row_number: 1,
+                status: "VALID",
+                error_code: null,
+                error_message: null,
+              },
+            ],
+          });
+        }
+        return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+      });
+
+      render(
+        <MemoryRouter
+          initialEntries={["/imports?operation=STUDENT_ONBOARDING"]}
+        >
+          <AppShell />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("9 templates")).toBeInTheDocument();
+      });
+
+      // Switch template format toggle to XLSX and download template.
+      const formatGroup = screen.getByRole("group", {
+        name: "Template download format",
+      });
+      fireEvent.click(
+        within(formatGroup).getByRole("button", { name: "XLSX" }),
+      );
+
+      const templatesSection = screen.getByRole("region", {
+        name: "1. Choose an import template",
+      });
+      const studentCard = within(templatesSection)
+        .getByText("Student Onboarding")
+        .closest("article");
+      expect(studentCard).not.toBeNull();
+      fireEvent.click(
+        within(studentCard as HTMLElement).getByRole("button", {
+          name: "Download XLSX template",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(downloadUrls).toHaveLength(1);
+      });
+      expect(
+        new URL(downloadUrls[0], "http://localhost").searchParams.get("format"),
+      ).toBe("xlsx");
+
+      // Upload .xlsx file and verify AMBIGUOUS_WORKBOOK_SHEETS opens native <dialog> sheet picker.
+      const fileInput = screen.getByLabelText(
+        "Upload CSV or Excel (.xlsx) file",
+      );
+      expect(fileInput).toHaveAttribute(
+        "accept",
+        ".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      const xlsxFile = new File(
+        [new Uint8Array([0x50, 0x4b, 0x03, 0x04])],
+        "roster.xlsx",
+        {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        },
+      );
+      fireEvent.change(fileInput, { target: { files: [xlsxFile] } });
+
+      await waitFor(() => {
+        expect(parseCalls).toHaveLength(1);
+      });
+      const sheetDialog = await screen.findByRole("dialog", {
+        name: "Select worksheet to import",
+      });
+      expect(parseCalls).toHaveLength(1);
+      expect(parseCalls[0]).toEqual({
+        csrf: "csrf-xlsx-1",
+        sheetName: null,
+        filename: "roster.xlsx",
+      });
+
+      // Select "Students" sheet and submit.
+      fireEvent.click(within(sheetDialog).getByLabelText("Students"));
+      fireEvent.click(
+        within(sheetDialog).getByRole("button", { name: "Import sheet" }),
+      );
+
+      await waitFor(() => {
+        expect(parseCalls).toHaveLength(2);
+      });
+      expect(parseCalls[1]).toEqual({
+        csrf: "csrf-xlsx-1",
+        sheetName: "Students",
+        filename: "roster.xlsx",
+      });
+
+      // Normalized csv_text populates textarea + column mapper with 13-digit ID preserved.
+      await waitFor(() => {
+        expect(screen.getByLabelText("Spreadsheet or CSV content")).toHaveValue(
+          "name,email,enrollment_number,college,batch\nRiya,riya@inst.edu,2603031050001,Engineering,2026\n",
+        );
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+      await waitFor(() => {
+        expect(preflightBodies).toHaveLength(1);
+      });
+      expect(preflightBodies[0].csv_text).toContain("2603031050001");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("displays AlertBanner and clears csvText when .xlsx parse fails with 400 INVALID_SPREADSHEET", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-xlsx-err",
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const method = init?.method ?? req.method;
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({ locked: false, levels: [] });
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/spreadsheet/parse" &&
+        method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            code: "INVALID_SPREADSHEET",
+            message: "Macro-enabled workbooks (.xlsm) are not supported.",
+          },
+          400,
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/imports?operation=STUDENT_ONBOARDING"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const fileInput = await screen.findByLabelText(
+      "Upload CSV or Excel (.xlsx) file",
+    );
+    const badFile = new File(
+      [new Uint8Array([0x50, 0x4b, 0x03, 0x04])],
+      "bad.xlsx",
+      {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+    );
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Macro-enabled workbooks (.xlsm) are not supported.",
+      );
+    });
+    expect(screen.getByLabelText("Spreadsheet or CSV content")).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+  });
+
+  it("closes sheet picker dialog on Cancel without making a second spreadsheet parse call", async () => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(
+      "elearning_csrf=csrf-xlsx-cancel",
+    );
+
+    let parseCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const method = init?.method ?? req.method;
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/v1/persons/me") {
+        return jsonResponse(makeManagementPerson());
+      }
+      if (url.pathname === "/api/v1/academic-hierarchy") {
+        return jsonResponse({ locked: false, levels: [] });
+      }
+      if (url.pathname === "/api/v1/imports/templates") {
+        return jsonResponse({ items: TEMPLATES });
+      }
+      if (
+        url.pathname === "/api/v1/imports/spreadsheet/parse" &&
+        method === "POST"
+      ) {
+        parseCount += 1;
+        return jsonResponse(
+          {
+            code: "AMBIGUOUS_WORKBOOK_SHEETS",
+            message: "Multiple visible non-empty sheets found.",
+            details: { sheet_names: ["Sheet1", "Sheet2"] },
+          },
+          400,
+        );
+      }
+      return jsonResponse({ code: "NOT_FOUND", message: "Not found" }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/imports?operation=STUDENT_ONBOARDING"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const fileInput = await screen.findByLabelText(
+      "Upload CSV or Excel (.xlsx) file",
+    );
+    const multiFile = new File(
+      [new Uint8Array([0x50, 0x4b, 0x03, 0x04])],
+      "multi.xlsx",
+      {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+    );
+    fireEvent.change(fileInput, { target: { files: [multiFile] } });
+
+    const sheetDialog = await screen.findByRole("dialog", {
+      name: "Select worksheet to import",
+    });
+    expect(parseCount).toBe(1);
+
+    fireEvent.click(
+      within(sheetDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Select worksheet to import" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(parseCount).toBe(1);
+    expect(screen.getByLabelText("Spreadsheet or CSV content")).toHaveValue("");
   });
 });

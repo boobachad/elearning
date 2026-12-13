@@ -3548,10 +3548,10 @@ paths:
   /api/v1/imports/templates:
     get:
       operationId: listImportTemplates
-      summary: List all 7 CSV bulk import templates with dynamic hierarchy headers
+      summary: List all 9 bulk import templates with dynamic hierarchy headers
       responses:
         "200":
-          description: Available CSV import templates
+          description: Available bulk import templates
           content:
             application/json:
               schema:
@@ -3572,7 +3572,7 @@ paths:
   /api/v1/imports/templates/{operation}/download:
     get:
       operationId: downloadImportTemplate
-      summary: Download UTF-8 BOM CSV header template for an import operation
+      summary: Download CSV or XLSX header template for an import operation
       parameters:
         - name: operation
           in: path
@@ -3589,9 +3589,15 @@ paths:
             type: array
             items:
               type: string
+        - name: format
+          in: query
+          required: false
+          description: Template file format (`csv` default, or `xlsx` with `@` text-formatted columns)
+          schema:
+            $ref: "#/components/schemas/ImportTemplateFormat"
       responses:
         "200":
-          description: BOM-prefixed CSV template header file
+          description: Template header file (BOM-prefixed CSV or @ text-formatted XLSX)
           headers:
             Content-Disposition:
               schema:
@@ -3600,8 +3606,56 @@ paths:
             text/csv:
               schema:
                 type: string
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
         "400":
-          description: Invalid import operation or hierarchy not configured
+          description: Invalid import operation, invalid format, or hierarchy not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/imports/spreadsheet/parse:
+    post:
+      operationId: parseSpreadsheetImport
+      summary: Parse a bounded .xlsx workbook into normalized CSV text for column mapping and preflight
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                sheet_name:
+                  type: string
+      responses:
+        "200":
+          description: Parsed spreadsheet CSV text and visible non-empty worksheet metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParseSpreadsheetResponse"
+        "400":
+          description: Invalid spreadsheet, size/row limit exceeded, or ambiguous multi-sheet workbook (`details.sheet_names`)
           content:
             application/json:
               schema:
@@ -6167,6 +6221,29 @@ components:
           type: boolean
         supports_auto_create_groups:
           type: boolean
+
+    ImportTemplateFormat:
+      type: string
+      enum:
+        - csv
+        - xlsx
+
+    ParseSpreadsheetResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - sheet_names
+        - selected_sheet
+        - csv_text
+      properties:
+        sheet_names:
+          type: array
+          items:
+            type: string
+        selected_sheet:
+          type: string
+        csv_text:
+          type: string
 
     ImportTemplateListResponse:
       type: object
