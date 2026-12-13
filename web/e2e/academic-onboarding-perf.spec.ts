@@ -315,7 +315,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
       await page.getByRole("link", { name: "Import into this prefix" }).click();
       await expect(page).toHaveURL(/\/imports\?.*tier=college%3ALIT/);
       await expect(
-        page.getByRole("heading", { name: "CSV imports" }),
+        page.getByRole("heading", { name: "Bulk imports" }),
       ).toBeVisible();
       await expect(page.getByText("college: LIT")).toBeVisible();
       await expect(page.getByText("degree: B.Tech")).toBeVisible();
@@ -352,7 +352,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         "Kabir Rao,kabir.rao@lit.edu,LIT26CSE003,CSE,Core,B",
         "Meera Iyer,meera.iyer@lit.edu,LIT26CSE004,CSE,Core,Z",
       ].join("\n");
-      await page.getByLabel("CSV content").fill(flow4Csv);
+      await page.getByLabel("Spreadsheet or CSV content").fill(flow4Csv);
       await page.getByRole("button", { name: "Run preflight" }).click();
 
       await expect(
@@ -385,7 +385,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
       await fillCustomCombobox(page, "imports-default-tier-division", "A");
 
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill(
           "name,email,enrollment_number\nRohan Verma,rohan.verma@lit.edu,LIT26CSE005",
         );
@@ -425,7 +425,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
       await expect(page.getByText("branch: (None)")).toBeVisible();
 
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill(
           "name,email,enrollment_number,branch,specialization,batch,semester,division\nConflict Student,conflict@lit.edu,LIT26BCA999,CSE,Cloud,2026-2030,S1,A",
         );
@@ -440,7 +440,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .click();
       await page
         .locator("section")
-        .filter({ hasText: "Upload CSV data" })
+        .filter({ hasText: "Upload spreadsheet or CSV data" })
         .getByRole("button", { name: "Clear", exact: true })
         .click();
     });
@@ -531,7 +531,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
 
       await page
         .locator("section")
-        .filter({ hasText: "Upload CSV data" })
+        .filter({ hasText: "Upload spreadsheet or CSV data" })
         .getByRole("button", { name: "Clear", exact: true })
         .click();
     });
@@ -546,7 +546,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         "2,LIT26CSE999,Mismatch Student,diya.nair@lit.edu,+91-9822222222",
         "3,LIT26CSE006,Sana Kapoor,sana.kapoor@lit.edu,+91-9833333333",
       ].join("\n");
-      await page.getByLabel("CSV content").fill(messyCsv);
+      await page.getByLabel("Spreadsheet or CSV content").fill(messyCsv);
       await page.getByRole("button", { name: "Run preflight" }).click();
 
       await expect(page.getByText("Ignored columns: Sr No")).toBeVisible();
@@ -576,7 +576,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
       await page.getByLabel(/Skip already-onboarded students/i).uncheck();
 
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill(
           [
             "name,email,enrollment_number,phone",
@@ -605,7 +605,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         "neha.gupta@lit.edu",
       );
       await page.getByRole("button", { name: "Start new import" }).click();
-      await page.getByLabel("CSV content").fill(fixedErrorCsv);
+      await page.getByLabel("Spreadsheet or CSV content").fill(fixedErrorCsv);
       await page.getByRole("button", { name: "Run preflight" }).click();
       await expect(
         page.getByText(/Ignored columns:.*error_code.*error_message/),
@@ -654,7 +654,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .click();
       await fillCustomCombobox(page, "imports-default-tier-division", "B");
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill("enrollment_number\nLIT26CSE007");
       await page.getByRole("button", { name: "Run preflight" }).click();
       await page.getByRole("button", { name: "Run import" }).click();
@@ -827,7 +827,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .locator("#batch-default-effective-at")
         .fill(futureLocalDateTime(6));
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill("enrollment_number\nLIT26CSE001");
       await page.getByRole("button", { name: "Run preflight" }).click();
       await expect(page.getByText("Valid: 1", { exact: true })).toBeVisible();
@@ -880,7 +880,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .click();
       await page.getByLabel("Inline Curriculum Columns").check();
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill(
           [
             "subject_code,subject_name,college,degree,branch,specialization,batch,semester,division",
@@ -915,7 +915,7 @@ test.describe("academic taxonomy onboarding v2 constrained E2E (Flows 1-12)", ()
         .getByRole("button", { name: /Select|Active/ })
         .click();
       await page
-        .getByLabel("CSV content")
+        .getByLabel("Spreadsheet or CSV content")
         .fill(
           [
             "name,email,role,employee_id",

@@ -608,31 +608,9 @@ func generateOnboard3000CSV(tb testing.TB, levels []academic.HierarchyLevel, exi
 	return buf.String()
 }
 
-func findCSVRepoRoot() (string, error) {
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("getwd: %w", err)
-	}
-	dir := wd
-	for {
-		if _, statErr := os.Stat(filepath.Join(dir, "go.mod")); statErr == nil {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("could not locate go.mod from %s", wd)
-		}
-		dir = parent
-	}
-}
-
-func writeLockedCSVSectionLog(tb testing.TB, relPath, sectionKey, body string) {
+func writeLockedCSVSectionLog(tb testing.TB, fileName, sectionKey, body string) {
 	tb.Helper()
-	root, err := findCSVRepoRoot()
-	if err != nil {
-		tb.Fatalf("findCSVRepoRoot: %v", err)
-	}
-	fullPath := filepath.Join(root, relPath)
+	fullPath := filepath.Join(tb.TempDir(), filepath.Base(fileName))
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		tb.Fatalf("mkdir %s: %v", filepath.Dir(fullPath), err)
 	}
@@ -794,7 +772,7 @@ func TestScaleBaseline(t *testing.T) {
 	t.Log(preLine)
 	t.Log(execLine)
 
-	writeLockedCSVSectionLog(t, ".scratch/academic-taxonomy-onboarding-v2/baseline-before.log", "csvimport", sb.String())
+	writeLockedCSVSectionLog(t, "baseline-before.log", "csvimport", sb.String())
 }
 
 type csvStatMetrics struct {

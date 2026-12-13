@@ -18,6 +18,8 @@ export interface PrefixFilterBarProps {
   onTierChange: (nextTiers: TierSelectionMap, changedKey?: string) => void;
   lifecycle: GroupLifecycleFilter;
   onLifecycleChange: (nextLifecycle: GroupLifecycleFilter) => void;
+  hasActiveStudents?: boolean;
+  onHasActiveStudentsChange?: (next: boolean) => void;
   searchQuery: string;
   onSearchQueryChange: (nextQuery: string) => void;
   totalResults?: number;
@@ -113,6 +115,8 @@ export function PrefixFilterBar({
   onTierChange,
   lifecycle,
   onLifecycleChange,
+  hasActiveStudents = false,
+  onHasActiveStudentsChange,
   searchQuery,
   onSearchQueryChange,
   totalResults,
@@ -216,7 +220,8 @@ export function PrefixFilterBar({
   const hasAnyActiveFilter =
     activeTierEntries.length > 0 ||
     lifecycle !== "ALL" ||
-    searchQuery.trim() !== "";
+    searchQuery.trim() !== "" ||
+    hasActiveStudents;
 
   const lowestActiveTier =
     activeTierEntries.length > 0
@@ -237,10 +242,10 @@ export function PrefixFilterBar({
     onTierChange({});
     onLifecycleChange("ALL");
     onSearchQueryChange("");
+    onHasActiveStudentsChange?.(false);
   };
 
-  const hasAnyFilterApplied =
-    hasAnyActiveFilter || lifecycle !== "ALL" || searchQuery.trim() !== "";
+  const hasAnyFilterApplied = hasAnyActiveFilter;
 
   const renderTierCombobox = (
     level: AcademicHierarchyLevel,
@@ -298,7 +303,8 @@ export function PrefixFilterBar({
   const activeFilterCount =
     activeTierEntries.length +
     (lifecycle !== "ALL" ? 1 : 0) +
-    (searchQuery.trim() !== "" ? 1 : 0);
+    (searchQuery.trim() !== "" ? 1 : 0) +
+    (hasActiveStudents === true ? 1 : 0);
 
   return (
     <section
@@ -395,34 +401,50 @@ export function PrefixFilterBar({
                 : ""
             }`.trim()}
           >
-            <div className="shrink-0 space-y-1.5">
-              <span className="block text-sm font-medium text-ink-strong">
-                Lifecycle
-              </span>
-              <fieldset
-                aria-label="Lifecycle"
-                className="inline-flex flex-wrap rounded-sm border border-border-control bg-surface-muted p-0.5"
-              >
-                <legend className="sr-only">Lifecycle</legend>
-                {LIFECYCLE_OPTIONS.map((option) => {
-                  const active = lifecycle === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onLifecycleChange(option.value)}
-                      className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
-                        active
-                          ? "bg-primary text-surface"
-                          : "text-ink-strong hover:bg-surface"
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </fieldset>
+            <div className="flex flex-wrap items-end gap-4">
+              <div className="shrink-0 space-y-1.5">
+                <span className="block text-sm font-medium text-ink-strong">
+                  Lifecycle
+                </span>
+                <fieldset
+                  aria-label="Lifecycle"
+                  className="inline-flex flex-wrap rounded-sm border border-border-control bg-surface-muted p-0.5"
+                >
+                  <legend className="sr-only">Lifecycle</legend>
+                  {LIFECYCLE_OPTIONS.map((option) => {
+                    const active = lifecycle === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onLifecycleChange(option.value)}
+                        className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                          active
+                            ? "bg-primary text-surface"
+                            : "text-ink-strong hover:bg-surface"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </div>
+
+              {onHasActiveStudentsChange ? (
+                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted">
+                  <input
+                    type="checkbox"
+                    checked={hasActiveStudents === true}
+                    onChange={(event) =>
+                      onHasActiveStudentsChange(event.target.checked)
+                    }
+                    className="h-4 w-4 accent-primary"
+                  />
+                  <span>Has active students</span>
+                </label>
+              ) : null}
             </div>
 
             <div className="w-full min-w-0 space-y-1.5 lg:max-w-xs">

@@ -1,6 +1,6 @@
 # System Architecture Patterns & Pre-Agreed Seams
 
-Locked Type 1 architectural baseline for `newelearn/` from `/songbird-grill` (grounded in `audit-reports/plan.md` & `00-KEEP-KILL-BAN.md`).
+Architectural baseline for `elearn/` (grounded in `docs/adr/` and `PRODUCT.md`).
 
 ---
 
@@ -35,7 +35,7 @@ Locked Type 1 architectural baseline for `newelearn/` from `/songbird-grill` (gr
   - Student `enrollment_number` is permanent (internal D2D `Diploma -> BTech S3` uses standard `Progression`).
   - `subject_code` is globally unique (`UNIQUE (lower(subject_code))`); `subject.update` fixes title typos; Basket-targeted Context Prefix CSV (`academic_group_ids[]`) + UI multi-select map existing global subjects to matching `AcademicGroup`s idempotently (no cross-batch auto-cloning).
   - `GUEST_INSTRUCTOR` allocations use `academic_group_instructor_allocations` + `special_group_instructor_allocations` via **UI multi-select only** (single-group or Prefix Basket); revoking blocks new sessions/edits while keeping read-only attribution on past sessions.
-- **Dynamic Downloadable CSV Templates**: Templates referencing cohort dimensions (`Academic Group Create`, `Student Onboarding`, `Progression`, `Correction`) generate headers dynamically from `academic_hierarchy_levels`. Served with UTF-8 BOM (`\xEF\xBB\xBF`); incoming uploads strip leading UTF-8 BOM; CSV error/result exports sanitize formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r` -> prefix `'`). Employee CSV attaches `employee_affiliations` to an existing `Person` by email (supports `STUDENT` + `GUEST_INSTRUCTOR`).
+- **Dynamic Downloadable CSV / XLSX Templates & Bounded `.xlsx` Imports**: Templates referencing cohort dimensions (`Academic Group Create`, `Student Onboarding`, `Progression`, `Correction`) generate headers dynamically from `academic_hierarchy_levels` and support both CSV (`?format=csv` with UTF-8 BOM `\xEF\xBB\xBF`) and Excel (`?format=xlsx` via `xuri/excelize/v2` with `@` Text format). Server-side bounded `.xlsx` parsing (`POST /api/v1/imports/spreadsheet/parse`, `MaxBytesReader`, multi-sheet `AMBIGUOUS_WORKBOOK_SHEETS` picker) feeds the same 5-stage column mapper, preflight, and execute pipeline. Incoming CSV uploads strip leading UTF-8 BOM; CSV error/result exports sanitize formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r` -> prefix `'`). Employee CSV/XLSX attaches `employee_affiliations` to an existing `Person` by email (supports `STUDENT` + `GUEST_INSTRUCTOR`). Intra-cohort sub-batch placement is supported via optional `sub_batch` columns and the `SUB_BATCH_ASSIGNMENT` operation, and `SpecialGroup` bulk roster overhaul uses atomic `Preview -> Apply` (`POST /api/v1/special-groups/roster-overhaul/{preview,apply}`).
 
 ---
 
@@ -48,7 +48,8 @@ Locked Type 1 architectural baseline for `newelearn/` from `/songbird-grill` (gr
   - Section drop (`+ Add Files`): flat files only into that section.
   - Preflight Preview Card enforces NFC + space-to-`_` normalization, `<= 200 MB` per-file cap, `409`/inline block on section or filename collisions, and server-side magic-byte archive rejection (`gabriel-vasile/mimetype`).
 - **Dashboards, People Directory & Audit**:
-  - **`/` (Workspace Action Hub)**: Landing launchpad with greeting, active role, link to `/persons/{me}`, `Live Now` shortcut (if an active `LIVE` session exists for caller/cohort), and role-filtered quick-jump tiles to sidebar pages.
+  - **`/` (Workspace Action Hub)**: Landing launchpad with greeting, active role, link to `/persons/{me}`, `Live Now` shortcut (if an active `LIVE` session exists for caller/cohort), role-aware Day-0 workspace summary (`/api/v1/workspace-summary`), and role-filtered quick-jump tiles to sidebar pages.
+  - **`/sessions` (Sessions List & Calendar View)**: Accessible across roles including `STUDENT` (`List` and `Calendar` Month/Week grid + Day Drawer backed by bounded `GET /api/v1/sessions` and `GET /api/v1/sessions/calendar-summary`), supporting `ACADEMIC` (with optional `sub_batch_id` for parallel `LIVE` sessions) and `SPECIAL` (with optional `subject_id`) sessions.
   - **`/people` (People Directory)**: Accessible in the sidebar to all 5 roles (including `STUDENT`) with uniform visibility across all `Person` records (`ACTIVE` and `DEACTIVATED`), linking to `/persons/{id}`. Operational person mutations (`person.create`, `person.deactivate`, roles, `google_sub` unlink) live separately at `/manage/people` (`MANAGEMENT`/`ADMIN`).
   - **`/persons/{id}` (Single Uniform Person Dashboard)**: Identical read-only overview for all 5 roles with **zero** `"Visitor Mode"` banners/pills, **zero** impersonation warnings, **zero** `ADMIN`/`MANAGEMENT` dashboard-only privileges, and **all clicks disabled** (navigation/work happens via sidebar pages):
     1. Identity Header: full name, email, status, granted roles, institutional ID (`enrollment_number` / `employee_id`), and college/cohort details.

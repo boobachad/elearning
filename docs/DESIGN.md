@@ -1,5 +1,5 @@
 ---
-name: newelearn
+name: elearn
 description: Institutional academic cohort, teaching session, and flat material archive built on a unified warm editorial paper tonal system with high-contrast slate-cobalt actions, keyboard-first ergonomics, and sub-50ms SPA performance budgets.
 colors:
   primary: "#164e87"
@@ -148,15 +148,15 @@ components:
     padding: "2px 8px"
 ---
 
-# Design System: `newelearn`
+# Design System: `elearn`
 
 ## Overview
 
 **Creative North Star: "The Editorial Academic Ledger"**
 
-`newelearn` is an institutional record system for academic cohorts, teaching session timelines, and immutable course materials. It operates simultaneously in two tightly coupled modes without visual whiplash:
+`elearn` is an institutional record system for academic cohorts, teaching session timelines, and immutable course materials. It operates simultaneously in two tightly coupled modes without visual whiplash:
 
-- **Operate & Governance:** Management staging multi-tier cohort mutations in the Selection Basket, running 5-stage CSV imports, and inspecting Audit Logs.
+- **Operate & Governance:** Management staging multi-tier cohort mutations in the Selection Basket, running 5-stage CSV and Excel (`.xlsx`) bulk imports, and inspecting Audit Logs.
 - **Read & Conduct:** Instructors authoring live Teaching Sessions, and students reading chronological GFM Session Notes and previewing/downloading verified flat Material Sections.
 
 Built on a **Unified Warm Tonal Workspace** (warm stone rail `#efede7`, warm paper canvas `#f7f6f2`, crisp `#ffffff` reading sheets and interactive controls) paired with **Deep Slate-Cobalt Action Restraint** (`#164e87`, `> 8:1` contrast on white) and **Editorial Typographic Voice** (`Newsreader` reserved strictly for Session reading titles, self-hosted `Public Sans` for crisp UI and dense tables, `JetBrains Mono` for identifiers), the interface delivers executive-grade calm, precision, and sub-50ms responsiveness—with zero consumer-marketplace ornament and full compliance with Impeccable's deterministic detector rules.
@@ -173,7 +173,7 @@ Built on a **Unified Warm Tonal Workspace** (warm stone rail `#efede7`, warm pap
 - **INP (p95):** `< 50ms` across `GroupsPage` filter typing, `SelectionBasket` toggling, `⌘K` filtering, and `SessionDetailPage` tab switching.
 - **CLS:** `0.000` (enforced via metric-override fallback `@font-face` rules and fixed-geometry skeletons).
 - **Perceived Route Transition:** `< 100ms` via intent-based query + route chunk prefetching.
-- **Initial Bundle Ceiling:** `< 120 KB` gzipped for student read/launchpad routes (`< 150 KB` hard CI cap); GFM editor/sanitizer, syntax highlighter, and CSV 5-stage importer remain code-split async chunks.
+- **Initial Bundle Ceiling:** `< 120 KB` gzipped for student read/launchpad routes (`< 150 KB` hard CI cap); GFM editor/sanitizer, syntax highlighter, `pdfjs-dist` canvas preview, and CSV/XLSX 5-stage importer remain code-split async chunks.
 
 ## Colors
 
@@ -251,7 +251,7 @@ Built on a unified inverted-L institutional shell over `#f7f6f2` canvas:
 
 ## Elevation & Depth
 
-`newelearn` v2 pairs flat hairline-and-tone resting containers with subtle optical micro-elevation on interactive controls, giving buttons, active tabs, and floating overlays crisp physical affordance without card-shadow noise or glassmorphism. Full shadow and motion tokens are stored in `web/src/index.css` and `.impeccable/design.json`.
+`elearn` pairs flat hairline-and-tone resting containers with subtle optical micro-elevation on interactive controls, giving buttons, active tabs, and floating overlays crisp physical affordance without card-shadow noise or glassmorphism. Full shadow and motion tokens are stored in `web/src/index.css` and `.impeccable/design.json`.
 
 ### Shadow Vocabulary
 - **Resting Containers:** `none` — cards, tables, and reading sheets sit cleanly on `#f7f6f2` or `#efede7` bounded by `1px solid var(--color-border-hairline)`.
@@ -297,7 +297,7 @@ Concentric radius progression (`outer - padding = inner`) ensures nested control
 
 ### Slide-Over Inspector Drawer (`<dialog>` / Sheet)
 - Non-destructive `480px–640px` right-aligned overlay (`shadow-popover`, `Escape` dismissal, focus return) used in two contexts:
-  - **Material Preview (`MaterialSectionAccordion`):** Inline preview of File Objects (PDF via sandboxed `blob:` `<iframe>`, sanitized Markdown/code, images) with verified `SHA-256` metadata, direct download button, and `J`/`K` previous/next stepping.
+  - **Material Preview (`MaterialSectionAccordion`):** Inline preview of File Objects (PDF via lazy `pdfjs-dist` `<canvas>`, sanitized Markdown/code, images) with verified `SHA-256` metadata, direct download button, and `J`/`K` previous/next stepping.
   - **Audit Inspection (`AuditLogsPage`):** Structured `AuditLogEntry` inspection (`metadata`, `request_id`, actor, target, outcome) without leaving the filtered audit table.
 
 ### Progressive Hierarchy Filter Bar (`PrefixFilterBar`)

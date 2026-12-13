@@ -48,7 +48,9 @@ test.describe("Phase 1 end-to-end smoke flow", () => {
     await expect(
       page.getByRole("link", { name: "View profile" }),
     ).toBeVisible();
-    await expect(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Workspace", exact: true }),
+    ).toBeVisible();
     await assertNoPlaceholderCopy(page);
 
     const liveBanner = page.getByRole("region", { name: "Live now" });

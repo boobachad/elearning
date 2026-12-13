@@ -14,7 +14,7 @@ check:
     bun run --cwd web openapi:check
     bun run --cwd web lint
     bun run --cwd web typecheck
-    bun run --cwd web test
+    bun run --cwd web test -- --maxWorkers=4
     bun run --cwd web build
     go tool sqlc diff
     tmp_oapi=$(mktemp) && trap 'rm -f "$tmp_oapi"' EXIT && go tool oapi-codegen -config internal/api/oapi-codegen.yaml -o "$tmp_oapi" openapi.yaml && cmp -s "$tmp_oapi" internal/api/openapi.gen.go
@@ -54,6 +54,17 @@ bundle-audit:
 
 # Run constrained Playwright E2E suite (4x CPU, 1.5 Mbps) against ephemeral PG17, MinIO, and compiled server
 e2e-academic: build
+    @just _e2e-run e2e/academic-onboarding-perf.spec.ts
+
+# Run all 4 Playwright E2E specs sequentially against isolated ephemeral PG17, MinIO, and compiled server instances
+e2e-all: build
+    @just _e2e-run e2e/phase1.spec.ts
+    @just _e2e-run e2e/design_v2.spec.ts
+    @just _e2e-run e2e/elearning.spec.ts
+    @just _e2e-run e2e/academic-onboarding-perf.spec.ts
+
+[private]
+_e2e-run spec:
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -158,4 +169,4 @@ e2e-academic: build
     E2E_BASE_URL="http://127.0.0.1:18080" \
     E2E_ADMIN_EMAIL="$BOOTSTRAP_ADMIN_EMAIL" \
     E2E_ADMIN_PASSWORD="$BOOTSTRAP_ADMIN_PASSWORD" \
-    bun run --cwd web e2e e2e/academic-onboarding-perf.spec.ts --output /tmp/elearn-pw-results
+    bun run --cwd web e2e "{{spec}}" --output /tmp/elearn-pw-results

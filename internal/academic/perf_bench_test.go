@@ -701,31 +701,9 @@ func buildRollover45Dataset(ctx context.Context, pool *pgxpool.Pool) ([]rollover
 	return cohorts, totalActive, nil
 }
 
-func findRepoRoot() (string, error) {
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("getwd: %w", err)
-	}
-	dir := wd
-	for {
-		if _, statErr := os.Stat(filepath.Join(dir, "go.mod")); statErr == nil {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("could not locate go.mod from %s", wd)
-		}
-		dir = parent
-	}
-}
-
-func writeLockedSectionLog(tb testing.TB, relPath, sectionKey, body string) {
+func writeLockedSectionLog(tb testing.TB, fileName, sectionKey, body string) {
 	tb.Helper()
-	root, err := findRepoRoot()
-	if err != nil {
-		tb.Fatalf("findRepoRoot: %v", err)
-	}
-	fullPath := filepath.Join(root, relPath)
+	fullPath := filepath.Join(tb.TempDir(), filepath.Base(fileName))
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		tb.Fatalf("mkdir %s: %v", filepath.Dir(fullPath), err)
 	}
@@ -972,7 +950,7 @@ func TestScaleBaseline(t *testing.T) {
 		t.Log(line)
 	}
 
-	writeLockedSectionLog(t, ".scratch/academic-taxonomy-onboarding-v2/baseline-before.log", "academic", sb.String())
+	writeLockedSectionLog(t, "baseline-before.log", "academic", sb.String())
 }
 
 type explainNode struct {
@@ -1322,13 +1300,12 @@ func TestExplainPlans(t *testing.T) {
 	t.Log("\n" + summary)
 	logBuf.WriteString(summary)
 
-	root, err := findRepoRoot()
-	if err != nil {
-		t.Fatalf("findRepoRoot: %v", err)
-	}
-	explainLogPath := filepath.Join(root, ".scratch", "academic-taxonomy-onboarding-v2", "explain-plans.log")
+	explainLogPath := filepath.Join(t.TempDir(), "explain-plans.log")
 	if err := os.WriteFile(explainLogPath, []byte(logBuf.String()), 0o644); err != nil {
 		t.Fatalf("write explain-plans.log: %v", err)
+	}
+	if _, statErr := os.Stat(explainLogPath); statErr != nil {
+		t.Fatalf("stat explain-plans.log: %v", statErr)
 	}
 }
 

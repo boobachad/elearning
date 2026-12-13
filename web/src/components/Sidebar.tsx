@@ -77,7 +77,7 @@ function buildNavItems(person: CurrentPersonResponse): NavItem[] {
     }
     items.push({
       to: "/imports",
-      label: "CSV Imports",
+      label: "Bulk Imports",
       icon: FileSpreadsheet,
       end: true,
     });

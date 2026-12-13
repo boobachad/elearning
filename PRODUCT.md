@@ -8,13 +8,13 @@ web
 
 ## Stack
 
-Go `1.26` single binary (`chi/v5`, `oapi-codegen/v2`, `sqlc`, `pgx/v5`, `minio-go/v7`) embedding a Vite + React `19.2` + TypeScript `5.9` + Tailwind CSS v4 (`@tailwindcss/vite`) SPA via `go:embed`, managed with `bun` and self-hosted WOFF2 fonts (`web/public/fonts/`). Confirmed from [spec.md](docs/spec.md) and [TECH_CONTEXT.md](docs/TECH_CONTEXT.md).
+Go `1.26` single binary (`chi/v5`, `oapi-codegen/v2`, `sqlc`, `pgx/v5`, `minio-go/v7`, `xuri/excelize/v2`) embedding a Vite + React `19.2` + TypeScript `5.9` + Tailwind CSS v4 (`@tailwindcss/vite`) SPA via `go:embed` (with `pdfjs-dist` `<canvas>` PDF preview), managed with `bun` and self-hosted WOFF2 fonts (`web/public/fonts/`). Confirmed from [SYSTEM_PATTERNS.md](docs/SYSTEM_PATTERNS.md) and [TECH_CONTEXT.md](docs/TECH_CONTEXT.md).
 
 ## Users
 
-- **`STUDENT`:** Views enrolled and historical Academic Cohorts, Special Groups, assigned Subjects, Teaching Session timelines, and flat downloadable materials (read-only), plus the People Directory and their own Profile Dashboard.
+- **`STUDENT`:** Views enrolled and historical Academic Cohorts (and intra-cohort sub-batches), Special Groups, assigned Subjects, Teaching Session timelines and Calendar view, and flat downloadable/previewable materials (read-only), plus the People Directory and their own Profile Dashboard.
 - **`FACULTY` & `GUEST_INSTRUCTOR`:** Conducts Teaching Sessions (`LIVE -> ENDED -> LOCKED`), authors GFM Text Blocks, uploads depth-2 folders of materials, and browses allocated cohorts (`FACULTY` sees all Academic Groups; `GUEST_INSTRUCTOR` requires explicit allocation).
-- **`MANAGEMENT`:** Configures institutional tiers, creates Academic/Special Groups, runs 5-stage CSV bulk imports, accumulates cohorts via Academic Context Prefix + Selection Basket for bulk term close, Subject mapping, and Guest Instructor allocation, manages non-admin/mgmt `Person` records, and inspects Sessions and Audit Logs.
+- **`MANAGEMENT`:** Configures institutional tiers, creates Academic/Special Groups and intra-cohort sub-batches, runs 5-stage CSV and Excel (`.xlsx`) bulk imports, runs Special Group bulk roster overhauls (`Preview -> Apply`), accumulates cohorts via Academic Context Prefix + Selection Basket for bulk term close/reopen, Subject mapping, and Guest Instructor allocation, manages non-admin/mgmt `Person` records, and inspects Sessions and Audit Logs.
 - **`ADMIN`:** Holds all `MANAGEMENT` capabilities plus role governance, `ADMIN`/`MANAGEMENT` account management, and Google `sub` unlinking.
 
 ## Product Purpose
@@ -31,7 +31,7 @@ Provide an authoritative, auditable, permanently lockable record of institutiona
 
 - Single-origin institutional web application used on campus/remote desktops (`1440px`) and mobile viewports (`375px`).
 - Google SSO-first authentication with optional self-set Argon2id passwords (`>= 12` chars) and single-active-session enforcement (`409` takeover confirmation).
-- High-frequency administrative workflows rely on multi-tier prefix filtering, persistent multi-query Selection Baskets, and UTF-8 BOM / formula-safe CSV imports and error exports.
+- High-frequency administrative workflows rely on multi-tier prefix filtering, persistent multi-query Selection Baskets, and UTF-8 BOM / formula-safe CSV and `.xlsx` bulk imports and error exports.
 
 ## Capabilities and Constraints
 
@@ -47,8 +47,8 @@ Provide an authoritative, auditable, permanently lockable record of institutiona
 
 ## Evidence on Hand
 
-- Architecture, domain glossary, ADRs, and technical context exist in `docs/` (`spec.md`, `GLOSSARY.md`, `SYSTEM_PATTERNS.md`, `TECH_CONTEXT.md`, `adr/0001..0006`).
-- No frontend source (`web/`) or visual assets exist yet (greenfield SPA).
+- Architecture, design system, domain glossary, ADRs, and technical context exist in `docs/` (`DESIGN.md`, `GLOSSARY.md`, `SYSTEM_PATTERNS.md`, `TECH_CONTEXT.md`, `adr/0001..0006`).
+- Full Go backend (`cmd/`, `internal/`, `migrations/`) and React SPA (`web/`) are implemented with intra-cohort sub-batches, `.xlsx`/CSV bulk imports, `SpecialGroup` bulk roster overhaul, student `/sessions` Calendar view, and `pdfjs-dist` `<canvas>` PDF preview.
 
 ## Product Principles
 

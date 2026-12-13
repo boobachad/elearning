@@ -1,6 +1,6 @@
 # Technical Context & Pinned Tooling
 
-Pinned runtime versions, library idioms, and operational guardrails for `newelearn/`.
+Pinned runtime versions, library idioms, and operational guardrails for `elearn/`.
 
 ---
 
@@ -9,9 +9,9 @@ Pinned runtime versions, library idioms, and operational guardrails for `newelea
   - HTTP Router & Contract: `github.com/go-chi/chi/v5`, `github.com/oapi-codegen/oapi-codegen/v2`.
   - Database & Migrations: PostgreSQL `17`, `github.com/jackc/pgx/v5` (`pgxpool`), `sqlc`, `github.com/golang-migrate/migrate/v4` (`go:embed migrations/*.sql` inside `cmd/server` so container deploys never lose SQL files; fix `LockTimeout` + context cancellation goroutine leak).
   - Storage: `github.com/minio/minio-go/v7` (S3-compatible endpoint via env; local dev via MinIO in `compose.yml`).
-  - Auth, Crypto & Files: `google.golang.org/api/idtoken`, `golang.org/x/crypto/argon2` (`m=19 MiB, t=2, p=1` OWASP minimum), `github.com/gabriel-vasile/mimetype` (magic-byte archive rejection).
+  - Auth, Crypto & Files: `google.golang.org/api/idtoken`, `golang.org/x/crypto/argon2` (`m=19 MiB, t=2, p=1` OWASP minimum), `github.com/gabriel-vasile/mimetype` (magic-byte archive rejection), `github.com/xuri/excelize/v2` (`.xlsx` bounded spreadsheet parsing & template generation).
   - Testing: `github.com/peterldowns/pgtestdb` + `github.com/testcontainers/testcontainers-go` (real Postgres template cloning; zero SQLite).
-- **Frontend**: `bun` package manager/runner, Vite + React `19.2`, TypeScript `5.9` (strict across 100% of `src/` + `e2e/`), Tailwind CSS v4 (`@tailwindcss/vite`), self-hosted `Public Sans` WOFF2 in `web/public/fonts/` (passes strict `font-src 'self'` CSP offline), `@tanstack/react-query` v5, `openapi-typescript` + `openapi-fetch`, `rehype-sanitize` + `remark-gfm`, Vitest + Playwright, Biome (`@biomejs/biome` pinned cleanly to match linter config, zero `src/components/ui` blind exclusions).
+- **Frontend**: `bun` package manager/runner, Vite + React `19.2`, TypeScript `5.9` (strict across 100% of `src/` + `e2e/`), Tailwind CSS v4 (`@tailwindcss/vite`), self-hosted `Public Sans` WOFF2 in `web/public/fonts/` (passes strict `font-src 'self'` CSP offline), `@tanstack/react-query` v5, `openapi-typescript` + `openapi-fetch`, `pdfjs-dist` (`<canvas>` PDF preview), `rehype-sanitize` + `remark-gfm`, Vitest + Playwright, Biome (`@biomejs/biome` pinned cleanly to match linter config, zero `src/components/ui` blind exclusions).
 
 ---
 

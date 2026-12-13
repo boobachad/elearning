@@ -189,9 +189,9 @@ function buildWorkspaceLinks(person: CurrentPersonResponse): QuickLink[] {
       },
       {
         to: "/imports",
-        label: "CSV Imports",
+        label: "Bulk Imports",
         description:
-          "Bulk import cohorts, students, placements, subjects, and staff via CSV.",
+          "Bulk import cohorts, students, placements, subjects, and staff via CSV or Excel (.xlsx).",
       },
     );
   }

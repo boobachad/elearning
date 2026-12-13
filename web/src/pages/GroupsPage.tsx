@@ -2280,6 +2280,10 @@ export function GroupsPage() {
                 onTierChange={handleTierChange}
                 lifecycle={lifecycle}
                 onLifecycleChange={setLifecycle}
+                hasActiveStudents={hasActiveStudents === true}
+                onHasActiveStudentsChange={(next) =>
+                  updateUrlFilters({ hasActiveStudents: next ? true : null })
+                }
                 searchQuery={searchQuery}
                 onSearchQueryChange={setSearchQuery}
                 totalResults={groupsQuery.isPending ? undefined : totalCount}
@@ -2341,20 +2345,6 @@ export function GroupsPage() {
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted">
-                    <input
-                      type="checkbox"
-                      checked={hasActiveStudents === true}
-                      onChange={(event) =>
-                        updateUrlFilters({
-                          hasActiveStudents: event.target.checked ? true : null,
-                        })
-                      }
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    <span>Has active students</span>
-                  </label>
-
                   <fieldset
                     aria-label="Row density"
                     className="hidden rounded-sm border border-border-control bg-surface-muted p-0.5 md:inline-flex"

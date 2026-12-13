@@ -115,7 +115,7 @@ function buildStaticItems(person: CurrentPersonResponse): PaletteItem[] {
     items.push({
       id: "nav-imports",
       group: "Navigation",
-      label: "CSV Imports",
+      label: "Bulk Imports",
       to: "/imports",
     });
   }
