@@ -1,0 +1,15 @@
+.git
+.scratch
+.songbird
+.env
+.env.*
+!.env.example
+bin
+dist
+coverage.out
+*.log
+web/node_modules
+web/dist
+web/playwright-report
+web/test-results
+docs

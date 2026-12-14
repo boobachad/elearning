@@ -121,6 +121,7 @@ func main() {
 
 func run() error {
 	passwordFlag := flag.String("password", defaultSeedPassword, "Argon2id password (>= 12 chars) assigned to seeded accounts")
+	forceFlag := flag.Bool("force", false, "Allow seeding when non-demo person records already exist")
 	flag.Parse()
 
 	seedPassword := strings.TrimSpace(*passwordFlag)
@@ -144,6 +145,10 @@ func run() error {
 
 	if err := migrations.Up(ctx, cfg.DatabaseURL); err != nil {
 		return fmt.Errorf("run migrations: %w", err)
+	}
+
+	if err := ensureSafeSeedTarget(ctx, pool, *forceFlag); err != nil {
+		return err
 	}
 
 	minioClient, err := storage.NewMinIOClient(cfg)
@@ -231,10 +236,10 @@ func run() error {
 	return nil
 }
 
-func ensureBootstrapAdmin(ctx context.Context, pool *pgxpool.Pool) (person.PersonSummary, error) {
+func lookupBootstrapAdminConfig() (name, email, password string, err error) {
 	dotEnvVals, err := config.ReadOptionalDotEnv(".env")
 	if err != nil {
-		return person.PersonSummary{}, err
+		return "", "", "", err
 	}
 	lookup := func(key, fallback string) string {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -245,10 +250,40 @@ func ensureBootstrapAdmin(ctx context.Context, pool *pgxpool.Pool) (person.Perso
 		}
 		return fallback
 	}
+	return lookup("BOOTSTRAP_ADMIN_NAME", "Local Admin"),
+		lookup("BOOTSTRAP_ADMIN_EMAIL", "admin@elearning.local"),
+		lookup("BOOTSTRAP_ADMIN_PASSWORD", "elearn-local-admin-2026"),
+		nil
+}
 
-	name := lookup("BOOTSTRAP_ADMIN_NAME", "Local Admin")
-	email := lookup("BOOTSTRAP_ADMIN_EMAIL", "admin@elearning.local")
-	password := lookup("BOOTSTRAP_ADMIN_PASSWORD", "elearn-local-admin-2026")
+func ensureSafeSeedTarget(ctx context.Context, pool *pgxpool.Pool, force bool) error {
+	if force {
+		return nil
+	}
+	_, adminEmail, _, err := lookupBootstrapAdminConfig()
+	if err != nil {
+		return err
+	}
+
+	var nonDemoCount int64
+	if err := pool.QueryRow(
+		ctx,
+		`SELECT COUNT(*) FROM persons WHERE lower(email) <> lower($1) AND lower(email) NOT LIKE '%@demo.example.edu'`,
+		adminEmail,
+	).Scan(&nonDemoCount); err != nil {
+		return fmt.Errorf("verify seed target database: %w", err)
+	}
+	if nonDemoCount > 0 {
+		return fmt.Errorf("refusing to seed database containing %d non-demo person record(s); pass --force to override", nonDemoCount)
+	}
+	return nil
+}
+
+func ensureBootstrapAdmin(ctx context.Context, pool *pgxpool.Pool) (person.PersonSummary, error) {
+	name, email, password, err := lookupBootstrapAdminConfig()
+	if err != nil {
+		return person.PersonSummary{}, err
+	}
 
 	svc := person.NewService(pool, time.UTC)
 	existing, err := svc.ListPeople(ctx, email, "")

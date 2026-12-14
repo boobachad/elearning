@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -715,15 +714,6 @@ func writeLockedSectionLog(tb testing.TB, fileName, sectionKey, body string) {
 	defer func() {
 		if closeErr := f.Close(); closeErr != nil {
 			tb.Fatalf("close log %s: %v", fullPath, closeErr)
-		}
-	}()
-
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		tb.Fatalf("flock %s: %v", fullPath, err)
-	}
-	defer func() {
-		if unlockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); unlockErr != nil {
-			tb.Fatalf("funlock %s: %v", fullPath, unlockErr)
 		}
 	}()
 

@@ -2,6 +2,7 @@
   "name": "elearning-web",
   "private": true,
   "version": "0.1.0",
+  "packageManager": "bun@1.4.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +13,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "openapi:gen": "openapi-typescript ../openapi.yaml -o src/api/schema.d.ts && biome format --write src/api/schema.d.ts",
-    "openapi:check": "openapi-typescript ../openapi.yaml | biome format --stdin-file-path=src/api/schema.d.ts > /tmp/elearning-schema.d.ts && (cmp -s /tmp/elearning-schema.d.ts src/api/schema.d.ts || (rm -f /tmp/elearning-schema.d.ts && exit 1)) && rm -f /tmp/elearning-schema.d.ts"
+    "openapi:check": "tmp=$(mktemp) && trap 'rm -f \"$tmp\"' EXIT && openapi-typescript ../openapi.yaml | biome format --stdin-file-path=src/api/schema.d.ts > \"$tmp\" && cmp -s \"$tmp\" src/api/schema.d.ts"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",

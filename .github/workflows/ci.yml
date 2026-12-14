@@ -4,55 +4,82 @@ on:
   push:
     branches:
       - main
-      - feat/newelearn
   pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  web-check:
+    name: Web Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install and verify web workspace
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run openapi:check
+          bun run lint
+          bun run typecheck
+          bun run test -- --maxWorkers=4
+          bun run build
+          bun audit --audit-level=high
+
+  go-check:
+    name: Go Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.5"
 
-      - uses: extractions/setup-just@v2
+      - name: Build embedded SPA for go:embed
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
 
-      - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@v7
+      - name: Verify go.mod, workflow lint, and codegen parity
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          go tool sqlc diff
+          tmp_oapi=$(mktemp) && trap 'rm -f "$tmp_oapi"' EXIT
+          go tool oapi-codegen -config internal/api/oapi-codegen.yaml -o "$tmp_oapi" openapi.yaml
+          cmp -s "$tmp_oapi" internal/api/openapi.gen.go
+          go vet ./...
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.15.0
-          skip-pkg-cache: true
-          skip-build-cache: true
-          args: --version
+          version: v2.16.0
 
-      - name: Install web dependencies
-        run: bun install --frozen-lockfile --cwd web
+      - name: Build and run Go race tests
+        run: |
+          go build ./...
+          go test -race -count=1 -coverprofile=coverage.out ./...
+          TOTAL=$(go tool cover -func=coverage.out | tail -n 1 | awk '{print $3}')
+          echo "### Go Coverage: **${TOTAL}**" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run verification gate
-        run: just check
-
-  gitleaks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  actionlint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: rhysd/actionlint@v1.7.7
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

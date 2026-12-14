@@ -13,8 +13,12 @@ web/dist/
 web/playwright-report/
 web/test-results/
 
-# Impeccable runtime dirs (config.json, surfaces/, design.json remain tracked)
+# Impeccable runtime dirs (design.json remains tracked)
 .impeccable/questions/
 .impeccable/mocks/
 .impeccable/review/
 .impeccable/config.local.json
+
+# Local scratch & internal orchestration state
+.scratch/
+.songbird/
