@@ -43,7 +43,7 @@ build *targets:
         esac; \
     done
 
-# Populate local PostgreSQL 17 and MinIO with realistic institutional seed data (idempotent)
+# Populate local PostgreSQL 17 and SeaweedFS S3 with realistic institutional seed data (idempotent)
 seed:
     go run ./cmd/seed
 
