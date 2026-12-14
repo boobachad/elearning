@@ -968,19 +968,16 @@ func (d *seedDeps) ensureSpecialGroups(ctx context.Context, admin auth.SessionPr
 	out := make(map[string]academic.SpecialGroup, len(specs))
 	for _, spec := range specs {
 		effFrom := academic.NormalizeDate(now.AddDate(0, -3, 0))
-		var effTo *time.Time
 		if spec.closed {
 			effFrom = academic.NormalizeDate(now.AddDate(0, -8, 0))
-			dClosed := academic.NormalizeDate(now.AddDate(0, -2, 0))
-			effTo = &dClosed
 		}
 
 		desc := spec.description
+		// Create open first so AddSpecialGroupMembers succeeds before closing historical cohorts.
 		sg, err := d.academicSvc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
 			Name:          spec.name,
 			Description:   &desc,
 			EffectiveFrom: effFrom,
-			EffectiveTo:   effTo,
 		})
 		if err != nil {
 			if apiErr, ok := academic.AsError(err); ok && apiErr.Code == academic.ErrCodeSpecialGroupAlreadyExists {
@@ -1004,20 +1001,51 @@ func (d *seedDeps) ensureSpecialGroups(ctx context.Context, admin auth.SessionPr
 			}
 		}
 
-		memberIDs := make([]uuid.UUID, 0, len(spec.memberKeys))
-		for _, mk := range spec.memberKeys {
-			memberIDs = append(memberIDs, people[mk].ID)
-		}
-		if _, err := d.academicSvc.AddSpecialGroupMembers(ctx, sg.Slug, memberIDs); err != nil {
-			return nil, fmt.Errorf("add members to %s: %w", spec.key, err)
+		if sg.LifecycleState == academic.LifecycleClosed {
+			detail, detailErr := d.academicSvc.GetSpecialGroupBySlug(ctx, admin, sg.Slug)
+			if detailErr != nil {
+				return nil, fmt.Errorf("load special group %s: %w", spec.key, detailErr)
+			}
+			if len(detail.Members) == 0 {
+				reopened, reopenErr := d.academicSvc.UpdateSpecialGroup(ctx, sg.Slug, academic.UpdateSpecialGroupInput{
+					ClearEffectiveTo: true,
+					ClearClosedAt:    true,
+				})
+				if reopenErr != nil {
+					return nil, fmt.Errorf("reopen empty special group %s: %w", spec.key, reopenErr)
+				}
+				sg = reopened
+			}
 		}
 
-		instIDs := make([]uuid.UUID, 0, len(spec.instructorKeys))
-		for _, ik := range spec.instructorKeys {
-			instIDs = append(instIDs, people[ik].ID)
+		if sg.LifecycleState != academic.LifecycleClosed {
+			memberIDs := make([]uuid.UUID, 0, len(spec.memberKeys))
+			for _, mk := range spec.memberKeys {
+				memberIDs = append(memberIDs, people[mk].ID)
+			}
+			if _, err := d.academicSvc.AddSpecialGroupMembers(ctx, sg.Slug, memberIDs); err != nil {
+				return nil, fmt.Errorf("add members to %s: %w", spec.key, err)
+			}
+
+			instIDs := make([]uuid.UUID, 0, len(spec.instructorKeys))
+			for _, ik := range spec.instructorKeys {
+				instIDs = append(instIDs, people[ik].ID)
+			}
+			if _, err := d.academicSvc.AddSpecialGroupInstructors(ctx, sg.Slug, instIDs); err != nil {
+				return nil, fmt.Errorf("allocate instructors to %s: %w", spec.key, err)
+			}
 		}
-		if _, err := d.academicSvc.AddSpecialGroupInstructors(ctx, sg.Slug, instIDs); err != nil {
-			return nil, fmt.Errorf("allocate instructors to %s: %w", spec.key, err)
+
+		if spec.closed && sg.LifecycleState != academic.LifecycleClosed {
+			dClosed := academic.NormalizeDate(now.AddDate(0, -2, 0))
+			closedSG, closeErr := d.academicSvc.UpdateSpecialGroup(ctx, sg.Slug, academic.UpdateSpecialGroupInput{
+				EffectiveTo: &dClosed,
+				CloseNow:    true,
+			})
+			if closeErr != nil {
+				return nil, fmt.Errorf("close special group %s: %w", spec.key, closeErr)
+			}
+			sg = closedSG
 		}
 
 		out[spec.key] = sg
@@ -1298,108 +1326,115 @@ func (d *seedDeps) ensureSessions(
 		existingByTitle[strings.ToLower(strings.TrimSpace(s.Title))] = s
 	}
 
-	for _, spec := range specs {
-		if _, exists := existingByTitle[strings.ToLower(strings.TrimSpace(spec.title))]; exists {
-			continue
-		}
+	// Seed and end historical (ENDED/LOCKED) sessions before creating LIVE sessions
+	// so whole-cohort historical sessions are not blocked by GROUP_ALREADY_LIVE.
+	for _, wantLive := range []bool{false, true} {
+		for _, spec := range specs {
+			if (spec.targetState == session.LifecycleLive) != wantLive {
+				continue
+			}
+			if _, exists := existingByTitle[strings.ToLower(strings.TrimSpace(spec.title))]; exists {
+				continue
+			}
 
-		inst := people[spec.instructorKey]
-		instRole := auth.RoleFaculty
-		for _, r := range inst.Roles {
-			if r == auth.RoleGuestInstructor && instRole != auth.RoleFaculty {
-				instRole = auth.RoleGuestInstructor
-			}
-			if r == auth.RoleFaculty {
-				instRole = auth.RoleFaculty
-				break
-			}
-		}
-		if len(inst.Roles) > 0 && instRole == auth.RoleFaculty {
-			hasFaculty := false
+			inst := people[spec.instructorKey]
+			instRole := auth.RoleFaculty
 			for _, r := range inst.Roles {
+				if r == auth.RoleGuestInstructor && instRole != auth.RoleFaculty {
+					instRole = auth.RoleGuestInstructor
+				}
 				if r == auth.RoleFaculty {
-					hasFaculty = true
+					instRole = auth.RoleFaculty
 					break
 				}
 			}
-			if !hasFaculty {
-				instRole = inst.Roles[0]
-			}
-		}
-
-		actor := auth.SessionPrincipal{
-			PersonID:   inst.ID,
-			Name:       inst.Name,
-			Email:      inst.Email,
-			ActiveRole: instRole,
-		}
-
-		input := session.CreateSessionInput{
-			Title:     spec.title,
-			GroupType: spec.groupType,
-		}
-		if spec.groupType == session.GroupTypeAcademic {
-			subj := subjects[spec.subjectCode]
-			input.SubjectID = &subj.ID
-			for _, gk := range spec.groupKeys {
-				input.AcademicGroupIDs = append(input.AcademicGroupIDs, groups[gk].ID)
-			}
-			if spec.subBatchName != "" && len(spec.groupKeys) == 1 {
-				sb := subBatches[spec.groupKeys[0]][spec.subBatchName]
-				sbID := sb.ID
-				input.SubBatchID = &sbID
-			}
-		} else {
-			for _, gk := range spec.groupKeys {
-				input.SpecialGroupIDs = append(input.SpecialGroupIDs, specialGroups[gk].ID)
-			}
-		}
-
-		created, err := d.sessionSvc.CreateSession(ctx, actor, input)
-		if err != nil {
-			return fmt.Errorf("create session %q: %w", spec.title, err)
-		}
-
-		for _, block := range spec.textBlocks {
-			if _, err := d.sessionSvc.CreateTextBlock(ctx, actor, created.Slug, block); err != nil {
-				return fmt.Errorf("create text block on %q: %w", spec.title, err)
-			}
-		}
-
-		for _, secSpec := range spec.sections {
-			sec, err := d.sessionSvc.CreateMaterialSection(ctx, actor, created.Slug, secSpec.name)
-			if err != nil {
-				return fmt.Errorf("create material section %q on %q: %w", secSpec.name, spec.title, err)
-			}
-			for _, fSpec := range secSpec.files {
-				if err := d.uploadMaterialFile(ctx, actor, created.ID, sec.ID, fSpec); err != nil {
-					return fmt.Errorf("upload %q on %q: %w", fSpec.filename, spec.title, err)
+			if len(inst.Roles) > 0 && instRole == auth.RoleFaculty {
+				hasFaculty := false
+				for _, r := range inst.Roles {
+					if r == auth.RoleFaculty {
+						hasFaculty = true
+						break
+					}
+				}
+				if !hasFaculty {
+					instRole = inst.Roles[0]
 				}
 			}
-		}
 
-		if spec.targetState == session.LifecycleEnded || spec.targetState == session.LifecycleLocked {
-			if _, err := d.sessionSvc.EndSession(ctx, actor, created.Slug); err != nil {
-				return fmt.Errorf("end session %q: %w", spec.title, err)
+			actor := auth.SessionPrincipal{
+				PersonID:   inst.ID,
+				Name:       inst.Name,
+				Email:      inst.Email,
+				ActiveRole: instRole,
 			}
-			startedAt := time.Now().UTC().Add(-time.Duration(spec.startedHoursAgo) * time.Hour)
-			endedAt := time.Now().UTC().Add(-time.Duration(spec.endedHoursAgo) * time.Hour)
-			if _, err := d.pool.Exec(ctx,
-				`UPDATE teaching_sessions SET started_at = $2, ended_at = $3, updated_at = $3 WHERE id = $1`,
-				pgUUID(created.ID),
-				pgtype.Timestamptz{Time: startedAt, Valid: true},
-				pgtype.Timestamptz{Time: endedAt, Valid: true},
-			); err != nil {
-				return fmt.Errorf("backdate session timestamps %q: %w", spec.title, err)
+
+			input := session.CreateSessionInput{
+				Title:     spec.title,
+				GroupType: spec.groupType,
 			}
-		} else if spec.startedHoursAgo > 0 {
-			startedAt := time.Now().UTC().Add(-time.Duration(spec.startedHoursAgo) * time.Hour)
-			if _, err := d.pool.Exec(ctx,
-				`UPDATE teaching_sessions SET started_at = $2 WHERE id = $1`,
-				pgUUID(created.ID),
-				pgtype.Timestamptz{Time: startedAt, Valid: true},
-			); err != nil {
-				return fmt.Errorf("adjust live session started_at %q: %w", spec.title, err)
+			if spec.groupType == session.GroupTypeAcademic {
+				subj := subjects[spec.subjectCode]
+				input.SubjectID = &subj.ID
+				for _, gk := range spec.groupKeys {
+					input.AcademicGroupIDs = append(input.AcademicGroupIDs, groups[gk].ID)
+				}
+				if spec.subBatchName != "" && len(spec.groupKeys) == 1 {
+					sb := subBatches[spec.groupKeys[0]][spec.subBatchName]
+					sbID := sb.ID
+					input.SubBatchID = &sbID
+				}
+			} else {
+				for _, gk := range spec.groupKeys {
+					input.SpecialGroupIDs = append(input.SpecialGroupIDs, specialGroups[gk].ID)
+				}
+			}
+
+			created, err := d.sessionSvc.CreateSession(ctx, actor, input)
+			if err != nil {
+				return fmt.Errorf("create session %q: %w", spec.title, err)
+			}
+
+			for _, block := range spec.textBlocks {
+				if _, err := d.sessionSvc.CreateTextBlock(ctx, actor, created.Slug, block); err != nil {
+					return fmt.Errorf("create text block on %q: %w", spec.title, err)
+				}
+			}
+
+			for _, secSpec := range spec.sections {
+				sec, err := d.sessionSvc.CreateMaterialSection(ctx, actor, created.Slug, secSpec.name)
+				if err != nil {
+					return fmt.Errorf("create material section %q on %q: %w", secSpec.name, spec.title, err)
+				}
+				for _, fSpec := range secSpec.files {
+					if err := d.uploadMaterialFile(ctx, actor, created.ID, sec.ID, fSpec); err != nil {
+						return fmt.Errorf("upload %q on %q: %w", fSpec.filename, spec.title, err)
+					}
+				}
+			}
+
+			if spec.targetState == session.LifecycleEnded || spec.targetState == session.LifecycleLocked {
+				if _, err := d.sessionSvc.EndSession(ctx, actor, created.Slug); err != nil {
+					return fmt.Errorf("end session %q: %w", spec.title, err)
+				}
+				startedAt := time.Now().UTC().Add(-time.Duration(spec.startedHoursAgo) * time.Hour)
+				endedAt := time.Now().UTC().Add(-time.Duration(spec.endedHoursAgo) * time.Hour)
+				if _, err := d.pool.Exec(ctx,
+					`UPDATE teaching_sessions SET started_at = $2, ended_at = $3, updated_at = $3 WHERE id = $1`,
+					pgUUID(created.ID),
+					pgtype.Timestamptz{Time: startedAt, Valid: true},
+					pgtype.Timestamptz{Time: endedAt, Valid: true},
+				); err != nil {
+					return fmt.Errorf("backdate session timestamps %q: %w", spec.title, err)
+				}
+			} else if spec.startedHoursAgo > 0 {
+				startedAt := time.Now().UTC().Add(-time.Duration(spec.startedHoursAgo) * time.Hour)
+				if _, err := d.pool.Exec(ctx,
+					`UPDATE teaching_sessions SET started_at = $2 WHERE id = $1`,
+					pgUUID(created.ID),
+					pgtype.Timestamptz{Time: startedAt, Valid: true},
+				); err != nil {
+					return fmt.Errorf("adjust live session started_at %q: %w", spec.title, err)
+				}
 			}
 		}
 	}

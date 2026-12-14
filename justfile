@@ -23,9 +23,9 @@ check:
     go build ./...
     go test -race -count=1 ./...
 
-# Start local PostgreSQL 17 and MinIO dependencies
+# Start local PostgreSQL 17 and MinIO dependencies and wait for Postgres healthcheck
 dev-deps:
-    docker compose up -d
+    docker compose up -d --wait
 
 # Stop local dependencies
 dev-deps-down:
