@@ -23,7 +23,7 @@ check:
     go build ./...
     go test -race -count=1 ./...
 
-# Start local PostgreSQL 17 and MinIO dependencies and wait for Postgres healthcheck
+# Start local PostgreSQL 17 and SeaweedFS S3 dependencies and wait for healthchecks
 dev-deps:
     docker compose up -d --wait
 
@@ -52,11 +52,11 @@ bundle-audit:
     bun run --cwd web build
     python3 -c 'import gzip, pathlib, sys; p = sorted(pathlib.Path("web/dist/assets").glob("index-*.js"))[0]; sz = len(gzip.compress(p.read_bytes())); print(f"{p.name}: {sz / 1024:.2f} KiB gzipped"); sys.exit(0 if sz <= 150 * 1024 else 1)'
 
-# Run constrained Playwright E2E suite (4x CPU, 1.5 Mbps) against ephemeral PG17, MinIO, and compiled server
+# Run constrained Playwright E2E suite (4x CPU, 1.5 Mbps) against ephemeral PG17, SeaweedFS S3, and compiled server
 e2e-academic: build
     @just _e2e-run e2e/academic-onboarding-perf.spec.ts
 
-# Run all 4 Playwright E2E specs sequentially against isolated ephemeral PG17, MinIO, and compiled server instances
+# Run all 4 Playwright E2E specs sequentially against isolated ephemeral PG17, SeaweedFS S3, and compiled server instances
 e2e-all: build
     @just _e2e-run e2e/phase1.spec.ts
     @just _e2e-run e2e/design_v2.spec.ts
@@ -69,7 +69,7 @@ _e2e-run spec:
     set -euo pipefail
 
     pg_cid=""
-    minio_cid=""
+    s3_cid=""
     server_pid=""
     server_log="$(mktemp)"
 
@@ -81,8 +81,8 @@ _e2e-run spec:
         if [[ -n "$pg_cid" ]]; then
             docker rm -f "$pg_cid" >/dev/null 2>&1 || true
         fi
-        if [[ -n "$minio_cid" ]]; then
-            docker rm -f "$minio_cid" >/dev/null 2>&1 || true
+        if [[ -n "$s3_cid" ]]; then
+            docker rm -f "$s3_cid" >/dev/null 2>&1 || true
         fi
         rm -f "$server_log"
     }
@@ -95,11 +95,12 @@ _e2e-run spec:
         -p 127.0.0.1:15435:5432 \
         postgres:17-alpine)"
 
-    minio_cid="$(docker run -d --rm \
-        -e MINIO_ROOT_USER=minioadmin \
-        -e MINIO_ROOT_PASSWORD=minioadmin_dev_password \
-        -p 127.0.0.1:19000:9000 \
-        cgr.dev/chainguard/minio:latest server /data)"
+    s3_cid="$(docker run -d --rm \
+        -e AWS_ACCESS_KEY_ID=seaweedadmin \
+        -e AWS_SECRET_ACCESS_KEY=seaweedadmin_dev_password \
+        -e S3_BUCKET=elearning-e2e \
+        -p 127.0.0.1:18333:8333 \
+        chrislusf/seaweedfs:4.55 mini -dir=/data -admin.allowInsecureBind=false)"
 
     pg_ready=0
     for _ in $(seq 1 60); do
@@ -115,26 +116,26 @@ _e2e-run spec:
         exit 1
     fi
 
-    minio_ready=0
+    s3_ready=0
     for _ in $(seq 1 60); do
-        if curl -fsS http://127.0.0.1:19000/minio/health/live >/dev/null 2>&1; then
-            minio_ready=1
+        if curl -fsS http://127.0.0.1:18333/healthz >/dev/null 2>&1; then
+            s3_ready=1
             break
         fi
         sleep 0.5
     done
-    if [[ "$minio_ready" -ne 1 ]]; then
-        echo "Timed out waiting for ephemeral MinIO" >&2
-        docker logs "$minio_cid" >&2 || true
+    if [[ "$s3_ready" -ne 1 ]]; then
+        echo "Timed out waiting for ephemeral SeaweedFS" >&2
+        docker logs "$s3_cid" >&2 || true
         exit 1
     fi
 
     export DATABASE_URL="postgres://elearn:elearn_dev_password@127.0.0.1:15435/elearn?sslmode=disable"
     export GOOGLE_CLIENT_ID="e2e-local-client-id"
-    export S3_ENDPOINT="127.0.0.1:19000"
+    export S3_ENDPOINT="127.0.0.1:18333"
     export S3_BUCKET="elearning-e2e"
-    export S3_ACCESS_KEY="minioadmin"
-    export S3_SECRET_KEY="minioadmin_dev_password"
+    export S3_ACCESS_KEY="seaweedadmin"
+    export S3_SECRET_KEY="seaweedadmin_dev_password"
     export S3_REGION="us-east-1"
     export S3_USE_SSL="false"
     export PORT="18080"

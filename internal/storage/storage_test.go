@@ -6,11 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,61 +18,27 @@ import (
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/storage"
+	"github.com/boobachad/elearning/internal/storage/s3test"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
-	tcminio "github.com/testcontainers/testcontainers-go/modules/minio"
-)
-
-var (
-	minioOnce     sync.Once
-	minioEndpoint string
-	minioErr      error
-)
-
-const (
-	testMinioUser = "minioadmin"
-	testMinioPass = "minioadmin_dev_password"
 )
 
 func getTestMinIOClient(t *testing.T) (*minio.Client, string) {
 	t.Helper()
-	minioOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		ctr, err := tcminio.Run(
-			ctx,
-			"cgr.dev/chainguard/minio:latest",
-			tcminio.WithUsername(testMinioUser),
-			tcminio.WithPassword(testMinioPass),
-		)
-		if err != nil {
-			minioErr = fmt.Errorf("start minio container: %w", err)
-			return
-		}
-		conn, err := ctr.ConnectionString(ctx)
-		if err != nil {
-			minioErr = fmt.Errorf("minio connection string: %w", err)
-			return
-		}
-		minioEndpoint = conn
-	})
-	if minioErr != nil {
-		t.Fatalf("initialize test minio: %v", minioErr)
-	}
+	endpoint, accessKey, secretKey, bucket := s3test.Endpoint(t, "test")
 
 	client, err := storage.NewMinIOClient(config.Config{
-		S3Endpoint:  minioEndpoint,
-		S3Bucket:    "elearn-test",
-		S3AccessKey: testMinioUser,
-		S3SecretKey: testMinioPass,
+		S3Endpoint:  endpoint,
+		S3Bucket:    bucket,
+		S3AccessKey: accessKey,
+		S3SecretKey: secretKey,
 		S3Region:    "us-east-1",
 		S3UseSSL:    false,
 	})
 	if err != nil {
 		t.Fatalf("NewMinIOClient: %v", err)
 	}
-	bucket := "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	return client, bucket
 }
 

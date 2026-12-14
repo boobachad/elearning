@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -26,59 +25,24 @@ import (
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
+	"github.com/boobachad/elearning/internal/storage/s3test"
 	"github.com/boobachad/elearning/web"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	tcminio "github.com/testcontainers/testcontainers-go/modules/minio"
 	"google.golang.org/api/idtoken"
 )
-
-var (
-	apiMinioOnce     sync.Once
-	apiMinioEndpoint string
-	apiMinioErr      error
-)
-
-func getAPITestMinIO(t *testing.T) (string, string) {
-	t.Helper()
-	apiMinioOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		ctr, err := tcminio.Run(
-			ctx,
-			"cgr.dev/chainguard/minio:latest",
-			tcminio.WithUsername("minioadmin"),
-			tcminio.WithPassword("minioadmin_dev_password"),
-		)
-		if err != nil {
-			apiMinioErr = fmt.Errorf("start minio container: %w", err)
-			return
-		}
-		conn, err := ctr.ConnectionString(ctx)
-		if err != nil {
-			apiMinioErr = fmt.Errorf("minio connection string: %w", err)
-			return
-		}
-		apiMinioEndpoint = conn
-	})
-	if apiMinioErr != nil {
-		t.Fatalf("initialize api test minio: %v", apiMinioErr)
-	}
-	bucket := "apitest-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
-	return apiMinioEndpoint, bucket
-}
 
 func newSessionStorageTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool, string) {
 	t.Helper()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	s3Endpoint, bucket := getAPITestMinIO(t)
+	s3Endpoint, accessKey, secretKey, bucket := s3test.Endpoint(t, "apitest")
 
 	minioClient, err := storage.NewMinIOClient(config.Config{
 		S3Endpoint:  s3Endpoint,
 		S3Bucket:    bucket,
-		S3AccessKey: "minioadmin",
-		S3SecretKey: "minioadmin_dev_password",
+		S3AccessKey: accessKey,
+		S3SecretKey: secretKey,
 		S3Region:    "us-east-1",
 		S3UseSSL:    false,
 	})
