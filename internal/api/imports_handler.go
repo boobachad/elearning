@@ -6,16 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
-	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type csvDownloadResponse struct {
@@ -26,7 +29,7 @@ type csvDownloadResponse struct {
 func (r csvDownloadResponse) VisitDownloadImportTemplateResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", r.filename))
-	w.Header().Set("Content-Length", fmt.Sprint(len(r.content)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(r.content)))
 	w.WriteHeader(http.StatusOK)
 	_, err := io.WriteString(w, r.content)
 	return err
@@ -74,9 +77,9 @@ func (s *Server) DownloadImportTemplate(ctx context.Context, request DownloadImp
 		}, nil
 	}
 
-	pinnedTiers, tierErr := extractTierFilters(ctx, request.Params.Tier)
-	if tierErr != nil {
-		return DownloadImportTemplate400JSONResponse{Code: "BAD_REQUEST", Message: tierErr.Error()}, nil
+	pinnedTiers, tierErrMsg := extractTierFilters(ctx, request.Params.Tier)
+	if tierErrMsg != "" {
+		return DownloadImportTemplate400JSONResponse{Code: "BAD_REQUEST", Message: tierErrMsg}, nil
 	}
 
 	if request.Params.Format != nil && *request.Params.Format == Xlsx {
@@ -139,10 +142,17 @@ func (s *Server) ParseSpreadsheetImport(ctx context.Context, request ParseSpread
 		}, nil
 	}
 
-	form, err := request.Body.ReadForm(maxSpreadsheetUploadBytes)
+	select {
+	case s.spreadsheetParseCh <- struct{}{}:
+		defer func() { <-s.spreadsheetParseCh }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	const maxSpreadsheetInMemoryBytes = 1 << 20 // 1 MiB in RAM; remainder spills to temp file.
+	form, err := request.Body.ReadForm(maxSpreadsheetInMemoryBytes)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return ParseSpreadsheetImport400JSONResponse{
 				Code:    csvimport.ErrCodeCSVLimitExceeded,
 				Message: "Uploaded spreadsheet exceeds 5 MiB size limit",
@@ -159,25 +169,9 @@ func (s *Server) ParseSpreadsheetImport(ctx context.Context, request ParseSpread
 		}
 	}()
 
-	files := form.File["file"]
-	if len(files) == 0 {
-		return ParseSpreadsheetImport400JSONResponse{
-			Code:    csvimport.ErrCodeInvalidSpreadsheet,
-			Message: "Multipart field 'file' is required",
-		}, nil
-	}
-	fileHeader := files[0]
-	if ext := filepath.Ext(strings.TrimSpace(fileHeader.Filename)); ext != "" && !strings.EqualFold(ext, ".xlsx") {
-		return ParseSpreadsheetImport400JSONResponse{
-			Code:    csvimport.ErrCodeInvalidSpreadsheet,
-			Message: "Only .xlsx spreadsheets are supported",
-		}, nil
-	}
-	if fileHeader.Size > csvimport.MaxCSVBytes {
-		return ParseSpreadsheetImport400JSONResponse{
-			Code:    csvimport.ErrCodeCSVLimitExceeded,
-			Message: fmt.Sprintf("Spreadsheet exceeds %d bytes (5 MiB) limit", csvimport.MaxCSVBytes),
-		}, nil
+	fileHeader, sheetName, badResp := extractSpreadsheetUpload(form)
+	if badResp != nil {
+		return *badResp, nil
 	}
 
 	uploadedFile, openErr := fileHeader.Open()
@@ -193,31 +187,13 @@ func (s *Server) ParseSpreadsheetImport(ctx context.Context, request ParseSpread
 		}
 	}()
 
-	sheetName := ""
-	if vals := form.Value["sheet_name"]; len(vals) > 0 {
-		sheetName = vals[0]
-	}
-
 	res, parseErr := s.csvImport.ParseSpreadsheet(ctx, session.ActiveRole, uploadedFile, sheetName)
 	if parseErr != nil {
-		status, errResp, handled := mapDomainError(parseErr)
-		if !handled {
-			return nil, parseErr
-		}
-		if csvErr, ok := csvimport.AsError(parseErr); ok && csvErr.Code == csvimport.ErrCodeAmbiguousWorkbookSheets && len(csvErr.SheetNames) > 0 {
-			details := map[string]any{"sheet_names": csvErr.SheetNames}
-			errResp.Details = &details
-		}
-		switch status {
-		case http.StatusBadRequest:
-			return ParseSpreadsheetImport400JSONResponse(errResp), nil
-		case http.StatusForbidden:
-			return ParseSpreadsheetImport403JSONResponse(errResp), nil
-		default:
-			return nil, parseErr
-		}
+		s.metrics.incImport("parse", "error")
+		return mapSpreadsheetParseError(parseErr)
 	}
 
+	s.metrics.incImport("parse", "success")
 	return ParseSpreadsheetImport200JSONResponse{
 		SheetNames:    res.SheetNames,
 		SelectedSheet: res.SelectedSheet,
@@ -291,6 +267,7 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 		opts,
 	)
 	if err != nil {
+		s.metrics.incImport("commit", "error")
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
 			return nil, err
@@ -309,6 +286,7 @@ func (s *Server) ExecuteImport(ctx context.Context, request ExecuteImportRequest
 		}
 	}
 
+	s.metrics.incImport("commit", "success")
 	s.recordActorAudit(ctx, session, "csv_import.execute", "csv_import", string(res.Operation), audit.OutcomeSuccess, map[string]any{
 		"operation":             string(res.Operation),
 		"total_rows":            res.TotalRows,
@@ -461,5 +439,52 @@ func toAPIImportExecuteResponse(res csvimport.ExecuteResult) ImportExecuteRespon
 		CreatedGroups:       createdGroups,
 		Results:             results,
 		ErrorCsv:            res.ErrorCSV,
+	}
+}
+
+func extractSpreadsheetUpload(form *multipart.Form) (*multipart.FileHeader, string, *ParseSpreadsheetImport400JSONResponse) {
+	files := form.File["file"]
+	if len(files) == 0 {
+		return nil, "", &ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Multipart field 'file' is required",
+		}
+	}
+	fileHeader := files[0]
+	if ext := filepath.Ext(strings.TrimSpace(fileHeader.Filename)); !strings.EqualFold(ext, ".xlsx") {
+		return nil, "", &ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeInvalidSpreadsheet,
+			Message: "Only .xlsx spreadsheets are supported",
+		}
+	}
+	if fileHeader.Size > csvimport.MaxCSVBytes {
+		return nil, "", &ParseSpreadsheetImport400JSONResponse{
+			Code:    csvimport.ErrCodeCSVLimitExceeded,
+			Message: fmt.Sprintf("Spreadsheet exceeds %d bytes (5 MiB) limit", csvimport.MaxCSVBytes),
+		}
+	}
+	sheetName := ""
+	if vals := form.Value["sheet_name"]; len(vals) > 0 {
+		sheetName = vals[0]
+	}
+	return fileHeader, sheetName, nil
+}
+
+func mapSpreadsheetParseError(parseErr error) (ParseSpreadsheetImportResponseObject, error) {
+	status, errResp, handled := mapDomainError(parseErr)
+	if !handled {
+		return nil, parseErr
+	}
+	if csvErr, ok := errors.AsType[*csvimport.AmbiguousWorkbookSheetsError](parseErr); ok && len(csvErr.SheetNames) > 0 {
+		details := map[string]any{"sheet_names": csvErr.SheetNames}
+		errResp.Details = &details
+	}
+	switch status {
+	case http.StatusBadRequest:
+		return ParseSpreadsheetImport400JSONResponse(errResp), nil
+	case http.StatusForbidden:
+		return ParseSpreadsheetImport403JSONResponse(errResp), nil
+	default:
+		return nil, parseErr
 	}
 }

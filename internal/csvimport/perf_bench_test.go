@@ -12,24 +12,23 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/boobachad/elearning/internal/academic"
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/csvimport"
-	"github.com/boobachad/elearning/migrations"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/csvimport"
+	"github.com/boobachad/elearning/internal/db/pgtest"
+	"github.com/boobachad/elearning/migrations"
 )
 
 const (
@@ -154,10 +153,19 @@ func (c *csvPerfCluster) initTemplateDB(ctx context.Context) error {
 		return fmt.Errorf("create pg_stat_statements: %w", err)
 	}
 
-	levels, openGroups, err := seedCSVScaleFixture(ctx, tplPool)
+	res, err := pgtest.SeedScaleFixture(ctx, tplPool, pgtest.ScaleFixtureOptions{
+		UUIDNamespacePrefix: "elearn-csv-scale-fixture",
+		AnchorPrefix:        "cf",
+		PickSingleCohort:    true,
+	})
 	if err != nil {
 		tplPool.Close()
 		return fmt.Errorf("seed csv scale fixture: %w", err)
+	}
+	levels, err := academic.NewService(tplPool, time.UTC).GetHierarchy(ctx)
+	if err != nil {
+		tplPool.Close()
+		return fmt.Errorf("load hierarchy: %w", err)
 	}
 	if _, err := tplPool.Exec(ctx, "VACUUM ANALYZE"); err != nil {
 		tplPool.Close()
@@ -165,8 +173,8 @@ func (c *csvPerfCluster) initTemplateDB(ctx context.Context) error {
 	}
 	tplPool.Close()
 
-	c.levels = levels
-	c.openGroups = openGroups
+	c.levels = levels.Levels
+	c.openGroups = res.OpenGroupTiers
 	return nil
 }
 
@@ -211,310 +219,6 @@ func (c *csvPerfCluster) cloneDatabase(tb testing.TB, suffix string) *pgxpool.Po
 		}
 	})
 	return pool
-}
-
-func deterministicCSVUUID(tag string, idx int) uuid.UUID {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("elearn-csv-scale-fixture:%s:%d", tag, idx)))
-}
-
-type seededCSVGroup struct {
-	id            uuid.UUID
-	tiers         map[string]*string
-	lifecycle     string
-	effectiveFrom time.Time
-	effectiveTo   *time.Time
-}
-
-func seedCSVScaleFixture(ctx context.Context, pool *pgxpool.Pool) ([]academic.HierarchyLevel, []map[string]*string, error) {
-	acadSvc := academic.NewService(pool, time.UTC)
-	cfg, err := acadSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
-		{Position: 1, Key: "college", Label: "College", IsRequired: true},
-		{Position: 2, Key: "degree", Label: "Degree", IsRequired: true},
-		{Position: 3, Key: "branch", Label: "Branch", IsRequired: false},
-		{Position: 4, Key: "specialization", Label: "Specialization", IsRequired: false},
-		{Position: 5, Key: "batch", Label: "Batch", IsRequired: true},
-		{Position: 6, Key: "semester", Label: "Semester", IsRequired: false},
-		{Position: 7, Key: "division", Label: "Division", IsRequired: false},
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("put hierarchy: %w", err)
-	}
-
-	today := academic.NormalizeDate(time.Now().UTC())
-	groups := generateCSVScaleGroups(cfg.Levels, today)
-
-	groupRows := make([][]any, 0, len(groups))
-	openGroupIDs := make([]uuid.UUID, 0, 800)
-	openGroupTiers := make([]map[string]*string, 0, 800)
-	closedGroupIDs := make([]uuid.UUID, 0, 4000)
-
-	for i, g := range groups {
-		tiersDisplay, tiersLower, canonicalKey, buildErr := academic.BuildAcademicGroupTiers(cfg.Levels, g.tiers)
-		if buildErr != nil {
-			return nil, nil, fmt.Errorf("build group %d tiers: %w", i, buildErr)
-		}
-		tiersBytes, mErr := json.Marshal(tiersDisplay)
-		if mErr != nil {
-			return nil, nil, fmt.Errorf("marshal tiers: %w", mErr)
-		}
-		tiersLowerBytes, mErr := json.Marshal(tiersLower)
-		if mErr != nil {
-			return nil, nil, fmt.Errorf("marshal tiers_lower: %w", mErr)
-		}
-		anchorID := fmt.Sprintf("cf%06x", i+1)
-		groupRows = append(groupRows, []any{
-			g.id,
-			anchorID,
-			canonicalKey,
-			tiersBytes,
-			tiersLowerBytes,
-			g.effectiveFrom,
-			g.effectiveTo,
-		})
-		switch g.lifecycle {
-		case academic.LifecycleOpen:
-			openGroupIDs = append(openGroupIDs, g.id)
-			openGroupTiers = append(openGroupTiers, g.tiers)
-		case academic.LifecycleClosed:
-			closedGroupIDs = append(closedGroupIDs, g.id)
-		}
-	}
-
-	if _, err := pool.CopyFrom(
-		ctx,
-		pgx.Identifier{"academic_groups"},
-		[]string{"id", "anchor_id", "canonical_key", "tiers", "tiers_lower", "effective_from", "effective_to"},
-		pgx.CopyFromRows(groupRows),
-	); err != nil {
-		return nil, nil, fmt.Errorf("copy academic_groups: %w", err)
-	}
-
-	const (
-		activeStudents   = 9500
-		activeFaculty    = 450
-		activeGuests     = 50
-		deactivatedUsers = 1000
-		totalPersons     = activeStudents + activeFaculty + activeGuests + deactivatedUsers
-	)
-
-	personRows := make([][]any, 0, totalPersons)
-	studentAffilRows := make([][]any, 0, activeStudents+deactivatedUsers)
-	employeeAffilRows := make([][]any, 0, activeFaculty+activeGuests)
-	roleRows := make([][]any, 0, totalPersons)
-	activeStudentIDs := make([]uuid.UUID, 0, activeStudents)
-
-	for i := 0; i < totalPersons; i++ {
-		pid := deterministicCSVUUID("person", i)
-		switch {
-		case i < activeStudents:
-			personRows = append(personRows, []any{pid, fmt.Sprintf("Student %05d", i), fmt.Sprintf("student.%05d@scale.edu", i), fmt.Sprintf("+91-98000%05d", i), "ACTIVE"})
-			studentAffilRows = append(studentAffilRows, []any{pid, fmt.Sprintf("ENR2025%05d", i)})
-			roleRows = append(roleRows, []any{pid, string(auth.RoleStudent)})
-			activeStudentIDs = append(activeStudentIDs, pid)
-		case i < activeStudents+activeFaculty:
-			idx := i - activeStudents
-			personRows = append(personRows, []any{pid, fmt.Sprintf("Faculty %04d", idx), fmt.Sprintf("faculty.%04d@scale.edu", idx), fmt.Sprintf("+91-97000%05d", idx), "ACTIVE"})
-			employeeAffilRows = append(employeeAffilRows, []any{pid, fmt.Sprintf("FAC%05d", idx)})
-			roleRows = append(roleRows, []any{pid, string(auth.RoleFaculty)})
-		case i < activeStudents+activeFaculty+activeGuests:
-			idx := i - activeStudents - activeFaculty
-			personRows = append(personRows, []any{pid, fmt.Sprintf("Guest Instructor %03d", idx), fmt.Sprintf("guest.%03d@scale.edu", idx), fmt.Sprintf("+91-96000%05d", idx), "ACTIVE"})
-			employeeAffilRows = append(employeeAffilRows, []any{pid, fmt.Sprintf("GST%05d", idx)})
-			roleRows = append(roleRows, []any{pid, string(auth.RoleGuestInstructor)})
-		default:
-			idx := i - activeStudents - activeFaculty - activeGuests
-			personRows = append(personRows, []any{pid, fmt.Sprintf("Deactivated Student %04d", idx), fmt.Sprintf("deactivated.%04d@scale.edu", idx), nil, "DEACTIVATED"})
-			studentAffilRows = append(studentAffilRows, []any{pid, fmt.Sprintf("ENR2018%05d", idx)})
-			roleRows = append(roleRows, []any{pid, string(auth.RoleStudent)})
-		}
-	}
-
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"persons"}, []string{"id", "name", "email", "phone", "account_status"}, pgx.CopyFromRows(personRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy persons: %w", err)
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"student_affiliations"}, []string{"person_id", "enrollment_number"}, pgx.CopyFromRows(studentAffilRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy student_affiliations: %w", err)
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"employee_affiliations"}, []string{"person_id", "employee_id"}, pgx.CopyFromRows(employeeAffilRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy employee_affiliations: %w", err)
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"person_roles"}, []string{"person_id", "role"}, pgx.CopyFromRows(roleRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy person_roles: %w", err)
-	}
-
-	membershipRows := make([][]any, 0, 25000)
-	activeStart := today.AddDate(0, -3, 0)
-	hist1Start := today.AddDate(-3, 0, 0)
-	hist1End := today.AddDate(-2, 0, 0)
-	hist2Start := today.AddDate(-2, 0, 0)
-	hist2End := today.AddDate(-1, 0, 0)
-
-	for i, sid := range activeStudentIDs {
-		membershipRows = append(membershipRows, []any{
-			deterministicCSVUUID("membership-active", i),
-			openGroupIDs[i%len(openGroupIDs)],
-			sid,
-			activeStart,
-			nil,
-		})
-	}
-	closedCount := 0
-	for i := 0; i < activeStudents && closedCount < 15500; i++ {
-		sid := activeStudentIDs[i]
-		membershipRows = append(membershipRows, []any{
-			deterministicCSVUUID("membership-hist1", i),
-			closedGroupIDs[(i*7)%len(closedGroupIDs)],
-			sid,
-			hist1Start,
-			hist1End,
-		})
-		closedCount++
-		if closedCount < 15500 && i < 6000 {
-			membershipRows = append(membershipRows, []any{
-				deterministicCSVUUID("membership-hist2", i),
-				closedGroupIDs[(i*13+1)%len(closedGroupIDs)],
-				sid,
-				hist2Start,
-				hist2End,
-			})
-			closedCount++
-		}
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"academic_group_memberships"}, []string{"id", "academic_group_id", "student_id", "started_at", "ended_at"}, pgx.CopyFromRows(membershipRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy academic_group_memberships: %w", err)
-	}
-
-	subjectRows := make([][]any, 0, 400)
-	subjectMapRows := make([][]any, 0, 20000)
-	for s := 0; s < 400; s++ {
-		subID := deterministicCSVUUID("subject", s)
-		subjectRows = append(subjectRows, []any{subID, fmt.Sprintf("SUBJ%04d", s+1), fmt.Sprintf("Academic Subject %04d", s+1)})
-		for g := 0; g < 50; g++ {
-			grp := groups[(s*50+g)%len(groups)]
-			subjectMapRows = append(subjectMapRows, []any{subID, grp.id})
-		}
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"subjects"}, []string{"id", "subject_code", "name"}, pgx.CopyFromRows(subjectRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy subjects: %w", err)
-	}
-	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"subject_academic_groups"}, []string{"subject_id", "academic_group_id"}, pgx.CopyFromRows(subjectMapRows)); err != nil {
-		return nil, nil, fmt.Errorf("copy subject_academic_groups: %w", err)
-	}
-
-	return cfg.Levels, slices.Clone(openGroupTiers[:20]), nil
-}
-
-func generateCSVScaleGroups(levels []academic.HierarchyLevel, today time.Time) []seededCSVGroup {
-	colleges := []string{"LIT", "SOE", "SOM", "SOL", "SOC"}
-	btechBranches := []string{"CSE", "ECE", "ME", "CE"}
-	btechSpecs := []string{"AI & ML", "Data Science", "Cyber Security", "Cloud Systems", "Core"}
-	mbaSpecs := []string{"Finance", "Marketing", "Operations", "Analytics", "HR"}
-	phdBranches := []string{"Computer Science", "AI & ML", "Applied Math", "Economics", "Physics"}
-	divisions := []string{"A", "B", "C", "D"}
-	sems := []string{"S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"}
-
-	seenKeys := make(map[string]struct{}, 5000)
-	out := make([]seededCSVGroup, 0, 5000)
-	sp := func(v string) *string { return &v }
-
-	addGroup := func(tiers map[string]*string, lifecycle string, effFrom time.Time, effTo *time.Time) {
-		_, _, key, err := academic.BuildAcademicGroupTiers(levels, tiers)
-		if err != nil {
-			return
-		}
-		if _, exists := seenKeys[key]; exists {
-			return
-		}
-		seenKeys[key] = struct{}{}
-		idx := len(out)
-		out = append(out, seededCSVGroup{
-			id:            deterministicCSVUUID("group", idx),
-			tiers:         tiers,
-			lifecycle:     lifecycle,
-			effectiveFrom: effFrom,
-			effectiveTo:   effTo,
-		})
-	}
-
-	openStart := today.AddDate(0, -2, 0)
-	openEnd := today.AddDate(0, 6, 0)
-	for seq := 0; len(out) < 800; seq++ {
-		col := colleges[seq%len(colleges)]
-		var tiers map[string]*string
-		switch seq % 4 {
-		case 0:
-			br := btechBranches[(seq/4)%len(btechBranches)]
-			spec := btechSpecs[(seq/16)%len(btechSpecs)]
-			batch := fmt.Sprintf("%d", 2024+((seq/80)%2))
-			sem := sems[(seq/160)%4]
-			div := fmt.Sprintf("%s%d", divisions[(seq/640)%len(divisions)], (seq/640)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("B.Tech"), "branch": sp(br), "specialization": sp(spec), "batch": sp(batch), "semester": sp(sem), "division": sp(div)}
-		case 1:
-			batch := fmt.Sprintf("%d", 2024+((seq/20)%2))
-			sem := sems[(seq/40)%6]
-			div := fmt.Sprintf("%s%d", divisions[seq%len(divisions)], (seq/160)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("BCA"), "batch": sp(batch), "semester": sp(sem), "division": sp(div)}
-		case 2:
-			spec := mbaSpecs[(seq/4)%len(mbaSpecs)]
-			batch := fmt.Sprintf("%d", 2024+((seq/20)%4))
-			sem := sems[(seq/80)%4]
-			tiers = map[string]*string{"college": sp(col), "degree": sp("MBA"), "specialization": sp(spec), "batch": sp(batch), "semester": sp(sem)}
-		default:
-			br := phdBranches[(seq/4)%len(phdBranches)]
-			batch := fmt.Sprintf("%d", 2020+((seq/20)%6))
-			tiers = map[string]*string{"college": sp(col), "degree": sp("PhD"), "branch": sp(br), "batch": sp(batch)}
-		}
-		var effTo *time.Time
-		if seq%2 == 0 {
-			effTo = &openEnd
-		}
-		addGroup(tiers, academic.LifecycleOpen, openStart, effTo)
-	}
-
-	for seq := 0; len(out) < 4800; seq++ {
-		histYearOffset := (seq % 5) + 1
-		effFrom := today.AddDate(-histYearOffset, -6, 0)
-		effTo := today.AddDate(-histYearOffset, -1, 0)
-		col := colleges[seq%len(colleges)]
-		batchYear := fmt.Sprintf("%d", today.Year()-histYearOffset)
-
-		var tiers map[string]*string
-		switch seq % 4 {
-		case 0:
-			br := btechBranches[(seq/5)%len(btechBranches)]
-			spec := btechSpecs[(seq/20)%len(btechSpecs)]
-			sem := sems[(seq/100)%len(sems)]
-			div := fmt.Sprintf("D%d", (seq/800)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("B.Tech"), "branch": sp(br), "specialization": sp(spec), "batch": sp(batchYear), "semester": sp(sem), "division": sp(div)}
-		case 1:
-			sem := sems[(seq/5)%len(sems)]
-			div := fmt.Sprintf("B%d", (seq/40)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("BCA"), "batch": sp(batchYear), "semester": sp(sem), "division": sp(div)}
-		case 2:
-			spec := mbaSpecs[(seq/5)%len(mbaSpecs)]
-			sem := sems[(seq/25)%len(sems)]
-			batchTag := fmt.Sprintf("%s-T%d", batchYear, (seq/200)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("MBA"), "specialization": sp(spec), "batch": sp(batchTag), "semester": sp(sem)}
-		default:
-			br := phdBranches[(seq/5)%len(phdBranches)]
-			cohortTag := fmt.Sprintf("%s-R%d", batchYear, (seq/25)+1)
-			tiers = map[string]*string{"college": sp(col), "degree": sp("PhD"), "branch": sp(br), "batch": sp(cohortTag)}
-		}
-		addGroup(tiers, academic.LifecycleClosed, effFrom, &effTo)
-	}
-
-	nsFrom := today.AddDate(0, 1, 0)
-	nsTo := today.AddDate(0, 7, 0)
-	for seq := 0; len(out) < 5000; seq++ {
-		col := colleges[seq%len(colleges)]
-		br := btechBranches[(seq/5)%len(btechBranches)]
-		spec := btechSpecs[(seq/20)%len(btechSpecs)]
-		batch := fmt.Sprintf("%d-NS%d", today.Year()+1, (seq/100)+1)
-		div := fmt.Sprintf("N%d", (seq%5)+1)
-		tiers := map[string]*string{"college": sp(col), "degree": sp("B.Tech"), "branch": sp(br), "specialization": sp(spec), "batch": sp(batch), "semester": sp("S1"), "division": sp(div)}
-		addGroup(tiers, academic.LifecycleNotStarted, nsFrom, &nsTo)
-	}
-	return out
 }
 
 func generateOnboard3000CSV(tb testing.TB, levels []academic.HierarchyLevel, existingOpen []map[string]*string) string {
@@ -684,7 +388,10 @@ func TestScaleBaseline(t *testing.T) {
 	ctx := context.Background()
 
 	acadSvc := academic.NewService(pool, time.UTC)
-	csvSvc := csvimport.NewService(pool, acadSvc, time.UTC)
+	csvSvc, svcErr1 := csvimport.NewService(pool, acadSvc, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 	csvPayload := generateOnboard3000CSV(t, cluster.levels, cluster.openGroups)
 
 	// Measure Preflight.
@@ -837,7 +544,10 @@ func runOnboard3000ThroughputCheck(tb testing.TB, pool *pgxpool.Pool, levels []a
 	tb.Helper()
 	ctx := context.Background()
 	acadSvc := academic.NewService(pool, time.UTC)
-	csvSvc := csvimport.NewService(pool, acadSvc, time.UTC)
+	csvSvc, svcErr2 := csvimport.NewService(pool, acadSvc, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
 	csvPayload := generateOnboard3000CSV(tb, levels, openGroups)
 
 	if err := resetCSVStatStatements(ctx, pool); err != nil {

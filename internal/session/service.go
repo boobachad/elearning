@@ -2,35 +2,29 @@ package session
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
-	"regexp"
+	"math"
 	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"github.com/boobachad/elearning/internal/academic"
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db"
-	"github.com/boobachad/elearning/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
 
-const anchorAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
-
-var (
-	nonSlugRe     = regexp.MustCompile(`[^a-z0-9]+`)
-	anchorMaxRand = big.NewInt(int64(len(anchorAlphabet)))
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/apperr"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
+	"github.com/boobachad/elearning/internal/slugutil"
+	"github.com/boobachad/elearning/internal/storage"
 )
 
 // Service manages combined TeachingSessions, 24h lock enforcement, No Peeping visibility,
@@ -43,21 +37,21 @@ type Service struct {
 }
 
 // NewService constructs a concrete session Service backed by PostgreSQL, storage.Service, and an explicit institution location.
-func NewService(pool *pgxpool.Pool, storageSvc *storage.Service, loc *time.Location) *Service {
+func NewService(pool *pgxpool.Pool, storageSvc *storage.Service, loc *time.Location) (*Service, error) {
 	if loc == nil {
-		panic("session.NewService: institution location is required")
+		return nil, errors.New("session.NewService: institution location is required")
 	}
 	return &Service{
 		pool:       pool,
 		queries:    db.New(pool),
 		storageSvc: storageSvc,
 		loc:        loc,
-	}
+	}, nil
 }
 
-// FormatSessionSlug builds the deterministic canonical URL slug for a TeachingSession.
-func FormatSessionSlug(title, anchorID string) string {
-	seg := slugifySegment(title)
+// formatSessionSlug builds the deterministic canonical URL slug for a TeachingSession.
+func formatSessionSlug(title, anchorID string) string {
+	seg := slugutil.Segment(title)
 	if seg == "" {
 		return anchorID
 	}
@@ -66,119 +60,23 @@ func FormatSessionSlug(title, anchorID string) string {
 
 // CreateSession validates all 6 pre-start gates inside a transaction and starts a LIVE TeachingSession.
 func (s *Service) CreateSession(ctx context.Context, actor auth.SessionPrincipal, input CreateSessionInput) (SessionDetail, error) {
-	title := strings.TrimSpace(input.Title)
-	if title == "" {
-		return SessionDetail{}, badRequestError(ErrCodeBadRequest, "Session title is required")
-	}
-
-	groupType := strings.ToUpper(strings.TrimSpace(input.GroupType))
-	if groupType != GroupTypeAcademic && groupType != GroupTypeSpecial {
-		return SessionDetail{}, badRequestError(ErrCodeBadRequest, "group_type must be ACADEMIC or SPECIAL")
-	}
-
-	academicIDs := dedupeAndSortUUIDs(input.AcademicGroupIDs)
-	specialIDs := dedupeAndSortUUIDs(input.SpecialGroupIDs)
-
-	if len(academicIDs) > 0 && len(specialIDs) > 0 {
-		return SessionDetail{}, badRequestError(ErrCodeGroupTypeMismatch, "Teaching session cannot mix ACADEMIC and SPECIAL groups")
-	}
-	if groupType == GroupTypeAcademic && len(specialIDs) > 0 {
-		return SessionDetail{}, badRequestError(ErrCodeGroupTypeMismatch, "ACADEMIC session cannot include SPECIAL groups")
-	}
-	if groupType == GroupTypeSpecial && len(academicIDs) > 0 {
-		return SessionDetail{}, badRequestError(ErrCodeGroupTypeMismatch, "SPECIAL session cannot include ACADEMIC groups")
-	}
-
-	targetIDs := academicIDs
-	if groupType == GroupTypeSpecial {
-		targetIDs = specialIDs
-	}
-	if len(targetIDs) == 0 {
-		return SessionDetail{}, badRequestError(ErrCodeBadRequest, "At least one participating group is required")
-	}
-
-	if groupType == GroupTypeAcademic && (input.SubjectID == nil || *input.SubjectID == uuid.Nil) {
-		return SessionDetail{}, badRequestError(ErrCodeSubjectRequired, "subject_id is required for ACADEMIC sessions")
-	}
-	if input.SubBatchID != nil {
-		if *input.SubBatchID == uuid.Nil {
-			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id must be a valid UUID")
-		}
-		if groupType != GroupTypeAcademic {
-			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id is only allowed on ACADEMIC sessions")
-		}
-		if len(academicIDs) != 1 {
-			return SessionDetail{}, badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
-		}
+	norm, err := validateCreateSessionInput(input)
+	if err != nil {
+		return SessionDetail{}, err
 	}
 
 	var sessionID uuid.UUID
-	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		pgIDs := toPGUUIDs(targetIDs)
+		pgIDs := pgutil.UUIDSlice(norm.targetIDs)
 
-		if groupType == GroupTypeAcademic {
-			if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, input.SubBatchID, nil, s.loc.String()); err != nil {
-				return err
-			}
-		} else {
-			if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, targetIDs, pgIDs, input.SubjectID, nil, s.loc.String()); err != nil {
-				return err
-			}
+		if err := validateSessionGroupsForTypeTx(ctx, qtx, actor, norm.groupType, norm.targetIDs, pgIDs, input.SubjectID, input.SubBatchID, nil, s.loc.String()); err != nil {
+			return err
 		}
 
-		var subjectPG pgtype.UUID
-		if input.SubjectID != nil && *input.SubjectID != uuid.Nil {
-			subjectPG = pgUUID(*input.SubjectID)
-		}
-		var subBatchPG pgtype.UUID
-		if input.SubBatchID != nil && *input.SubBatchID != uuid.Nil {
-			subBatchPG = pgUUID(*input.SubBatchID)
-		}
-
-		for attempt := 0; attempt < 5; attempt++ {
-			anchorID, genErr := generateAnchorID()
-			if genErr != nil {
-				return genErr
-			}
-			row, insErr := qtx.CreateTeachingSession(ctx, db.CreateTeachingSessionParams{
-				AnchorID:     anchorID,
-				Title:        title,
-				GroupType:    groupType,
-				SubjectID:    subjectPG,
-				SubBatchID:   subBatchPG,
-				InstructorID: pgUUID(actor.PersonID),
-			})
-			if insErr != nil {
-				if isUniqueViolation(insErr, "teaching_sessions_anchor_id_key") {
-					continue
-				}
-				return fmt.Errorf("create teaching session: %w", insErr)
-			}
-			sessionID, insErr = uuidFromPG(row.ID)
-			if insErr != nil {
-				return fmt.Errorf("decode session id: %w", insErr)
-			}
-			for _, pgGID := range pgIDs {
-				if groupType == GroupTypeAcademic {
-					if gErr := qtx.InsertSessionAcademicGroup(ctx, db.InsertSessionAcademicGroupParams{
-						SessionID:       row.ID,
-						AcademicGroupID: pgGID,
-					}); gErr != nil {
-						return fmt.Errorf("insert session academic group: %w", gErr)
-					}
-				} else {
-					if gErr := qtx.InsertSessionSpecialGroup(ctx, db.InsertSessionSpecialGroupParams{
-						SessionID:      row.ID,
-						SpecialGroupID: pgGID,
-					}); gErr != nil {
-						return fmt.Errorf("insert session special group: %w", gErr)
-					}
-				}
-			}
-			return nil
-		}
-		return errors.New("failed to generate unique teaching session anchor_id")
+		var insErr error
+		sessionID, insErr = insertTeachingSessionWithGroupsTx(ctx, qtx, actor.PersonID, norm, input.SubjectID, input.SubBatchID, pgIDs)
+		return insErr
 	})
 	if err != nil {
 		return SessionDetail{}, err
@@ -220,16 +118,16 @@ func normalizeSessionFilters(
 		out.searchLike = &pattern
 	}
 	if academicGroupID != nil && *academicGroupID != uuid.Nil {
-		out.academicGroup = pgUUID(*academicGroupID)
+		out.academicGroup = pgutil.UUID(*academicGroupID)
 	}
 	if specialGroupID != nil && *specialGroupID != uuid.Nil {
-		out.specialGroup = pgUUID(*specialGroupID)
+		out.specialGroup = pgutil.UUID(*specialGroupID)
 	}
 	if subBatchID != nil && *subBatchID != uuid.Nil {
-		out.subBatch = pgUUID(*subBatchID)
+		out.subBatch = pgutil.UUID(*subBatchID)
 	}
 	if subjectID != nil && *subjectID != uuid.Nil {
-		out.subject = pgUUID(*subjectID)
+		out.subject = pgutil.UUID(*subjectID)
 	}
 	return out, nil
 }
@@ -237,77 +135,19 @@ func normalizeSessionFilters(
 // ListSessions returns bounded metadata summaries of TeachingSessions visible to viewer.
 // Peer instructors see metadata summaries only (never TextBlocks or MaterialSections).
 func (s *Service) ListSessions(ctx context.Context, viewer auth.SessionPrincipal, filter ListSessionsFilter) (ListSessionsResult, error) {
-	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
-		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "from must not be after to")
-	}
-	if filter.Limit < 0 || filter.Limit > 200 {
-		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "limit must be between 1 and 200")
-	}
-	if filter.Offset < 0 {
-		return ListSessionsResult{}, badRequestError(ErrCodeBadRequest, "offset must be >= 0")
-	}
-	limit := filter.Limit
-	if limit == 0 {
-		limit = 100
-	}
-
-	norm, err := normalizeSessionFilters(
-		filter.GroupType,
-		filter.AcademicGroupID,
-		filter.SpecialGroupID,
-		filter.SubBatchID,
-		filter.SubjectID,
-		filter.LifecycleState,
-		filter.Query,
-	)
+	listParams, countParams, err := buildListSessionsParams(viewer, filter)
 	if err != nil {
 		return ListSessionsResult{}, err
 	}
 
-	var fromPG, toPG pgtype.Timestamptz
-	if filter.From != nil {
-		fromPG = pgtype.Timestamptz{Time: filter.From.UTC(), Valid: true}
-	}
-	if filter.To != nil {
-		toPG = pgtype.Timestamptz{Time: filter.To.UTC(), Valid: true}
-	}
-
-	rows, err := s.queries.ListTeachingSessions(ctx, db.ListTeachingSessionsParams{
-		GroupType:       norm.groupType,
-		AcademicGroupID: norm.academicGroup,
-		SpecialGroupID:  norm.specialGroup,
-		SubBatchID:      norm.subBatch,
-		SubjectID:       norm.subject,
-		FromTs:          fromPG,
-		ToTs:            toPG,
-		LifecycleState:  norm.lifecycleState,
-		SearchLike:      norm.searchLike,
-		ViewerRole:      string(viewer.ActiveRole),
-		ViewerID:        pgUUID(viewer.PersonID),
-		PageOffset:      int32(filter.Offset),
-		PageLimit:       int32(limit),
-	})
+	rows, err := s.queries.ListTeachingSessions(ctx, listParams)
 	if err != nil {
 		return ListSessionsResult{}, fmt.Errorf("list teaching sessions: %w", err)
 	}
 
-	totalCount := 0
-	if filter.Offset == 0 && len(rows) < limit {
-		totalCount = len(rows)
-	} else {
-		cnt, cntErr := s.queries.CountTeachingSessions(ctx, db.CountTeachingSessionsParams{
-			GroupType:       norm.groupType,
-			AcademicGroupID: norm.academicGroup,
-			SpecialGroupID:  norm.specialGroup,
-			SubBatchID:      norm.subBatch,
-			SubjectID:       norm.subject,
-			FromTs:          fromPG,
-			ToTs:            toPG,
-			LifecycleState:  norm.lifecycleState,
-			SearchLike:      norm.searchLike,
-			ViewerRole:      string(viewer.ActiveRole),
-			ViewerID:        pgUUID(viewer.PersonID),
-		})
+	totalCount := len(rows)
+	if listParams.PageOffset > 0 || len(rows) >= int(listParams.PageLimit) {
+		cnt, cntErr := s.queries.CountTeachingSessions(ctx, countParams)
 		if cntErr != nil {
 			return ListSessionsResult{}, fmt.Errorf("count teaching sessions: %w", cntErr)
 		}
@@ -402,8 +242,9 @@ func (s *Service) GetCalendarSummary(ctx context.Context, viewer auth.SessionPri
 		SubjectID:       norm.subject,
 		LifecycleState:  norm.lifecycleState,
 		SearchLike:      norm.searchLike,
+		IncludeContent:  filter.IncludeContent,
 		ViewerRole:      string(viewer.ActiveRole),
-		ViewerID:        pgUUID(viewer.PersonID),
+		ViewerID:        pgutil.UUID(viewer.PersonID),
 	})
 	if err != nil {
 		return CalendarSummaryResult{}, fmt.Errorf("get sessions calendar summary: %w", err)
@@ -432,7 +273,7 @@ func (s *Service) GetSessionBySlug(ctx context.Context, viewer auth.SessionPrinc
 
 // GetSessionByID resolves a TeachingSession by UUID and enforces read visibility and No Peeping.
 func (s *Service) GetSessionByID(ctx context.Context, viewer auth.SessionPrincipal, sessionID uuid.UUID) (SessionDetail, error) {
-	row, err := s.queries.GetTeachingSessionByID(ctx, pgUUID(sessionID))
+	row, err := s.queries.GetTeachingSessionByID(ctx, pgutil.UUID(sessionID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SessionDetail{}, notFoundError("Teaching session not found")
@@ -508,7 +349,7 @@ func (s *Service) loadSessionDetail(ctx context.Context, viewer auth.SessionPrin
 
 	sections := make([]MaterialSection, 0, len(secRows))
 	for _, sec := range secRows {
-		secID, sErr := uuidFromPG(sec.ID)
+		secID, sErr := pgutil.UUIDFromPG(sec.ID)
 		if sErr != nil {
 			return SessionDetail{}, fmt.Errorf("decode material section id: %w", sErr)
 		}
@@ -556,7 +397,7 @@ func (s *Service) UpdateSession(ctx context.Context, actor auth.SessionPrincipal
 		}); err != nil {
 			return fmt.Errorf("update teaching session title: %w", err)
 		}
-		sessionID, err = uuidFromPG(locked.ID)
+		sessionID, err = pgutil.UUIDFromPG(locked.ID)
 		return err
 	})
 	if err != nil {
@@ -586,7 +427,7 @@ func (s *Service) EndSession(ctx context.Context, actor auth.SessionPrincipal, s
 		if err := qtx.EndTeachingSession(ctx, locked.ID); err != nil {
 			return fmt.Errorf("end teaching session: %w", err)
 		}
-		sessionID, err = uuidFromPG(locked.ID)
+		sessionID, err = pgutil.UUIDFromPG(locked.ID)
 		return err
 	})
 	if err != nil {
@@ -641,106 +482,31 @@ func (s *Service) UpdateParticipants(ctx context.Context, actor auth.SessionPrin
 	var sessionID uuid.UUID
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		locked, err := s.lockSessionBySlug(ctx, qtx, slug)
+		locked, err := s.lockMutableParticipantsSessionTx(ctx, qtx, actor, slug)
 		if err != nil {
 			return err
 		}
-		if err := ensureParticipantsAccess(ctx, qtx, locked, actor); err != nil {
+		targetIDs, err := selectParticipantTargetIDs(locked.GroupType, academicIDs, specialIDs)
+		if err != nil {
 			return err
-		}
-		if locked.LifecycleState == LifecycleLocked {
-			return forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
-		}
-		if locked.SubBatchID.Valid {
-			return badRequestError(ErrCodeBadRequest, "Participants cannot be modified on a sub-batch session")
-		}
-
-		if len(academicIDs) > 0 && len(specialIDs) > 0 {
-			return badRequestError(ErrCodeGroupTypeMismatch, "Teaching session cannot mix ACADEMIC and SPECIAL groups")
-		}
-		if locked.GroupType == GroupTypeAcademic && len(specialIDs) > 0 {
-			return badRequestError(ErrCodeGroupTypeMismatch, "ACADEMIC session cannot include SPECIAL groups")
-		}
-		if locked.GroupType == GroupTypeSpecial && len(academicIDs) > 0 {
-			return badRequestError(ErrCodeGroupTypeMismatch, "SPECIAL session cannot include ACADEMIC groups")
-		}
-
-		targetIDs := academicIDs
-		if locked.GroupType == GroupTypeSpecial {
-			targetIDs = specialIDs
-		}
-		if len(targetIDs) == 0 {
-			return badRequestError(ErrCodeCannotRemoveLastGroup, "Teaching session must keep at least one participating group")
 		}
 
 		existingRows, err := qtx.ListSessionGroupIDs(ctx, locked.ID)
 		if err != nil {
 			return fmt.Errorf("list existing session groups: %w", err)
 		}
-		existingSet := make(map[uuid.UUID]struct{}, len(existingRows))
-		for _, er := range existingRows {
-			if er.AcademicGroupID.Valid {
-				if id, uErr := uuidFromPG(er.AcademicGroupID); uErr == nil {
-					existingSet[id] = struct{}{}
-				}
-			}
-			if er.SpecialGroupID.Valid {
-				if id, uErr := uuidFromPG(er.SpecialGroupID); uErr == nil {
-					existingSet[id] = struct{}{}
-				}
-			}
-		}
-
-		addedIDs := make([]uuid.UUID, 0)
-		for _, id := range targetIDs {
-			if _, ok := existingSet[id]; !ok {
-				addedIDs = append(addedIDs, id)
-			}
-		}
-
-		if len(addedIDs) > 0 {
-			addedPGIDs := toPGUUIDs(addedIDs)
-			var subjectPtr *uuid.UUID
-			if locked.SubjectID.Valid {
-				sid, sErr := uuidFromPG(locked.SubjectID)
-				if sErr != nil {
-					return fmt.Errorf("decode session subject_id: %w", sErr)
-				}
-				subjectPtr = &sid
-			}
-			if locked.GroupType == GroupTypeAcademic {
-				if err := validateAcademicSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, nil, &locked, s.loc.String()); err != nil {
-					return err
-				}
-			} else {
-				if err := validateSpecialSessionGroupsTx(ctx, qtx, actor, addedIDs, addedPGIDs, subjectPtr, &locked, s.loc.String()); err != nil {
-					return err
-				}
-			}
+		if err := validateAddedParticipantsTx(ctx, qtx, actor, locked, existingRows, targetIDs, s.loc.String()); err != nil {
+			return err
 		}
 
 		if err := qtx.DeleteSessionGroupsBySessionID(ctx, locked.ID); err != nil {
 			return fmt.Errorf("clear session groups: %w", err)
 		}
-		for _, gid := range targetIDs {
-			if locked.GroupType == GroupTypeAcademic {
-				if err := qtx.InsertSessionAcademicGroup(ctx, db.InsertSessionAcademicGroupParams{
-					SessionID:       locked.ID,
-					AcademicGroupID: pgUUID(gid),
-				}); err != nil {
-					return fmt.Errorf("insert session academic group: %w", err)
-				}
-			} else {
-				if err := qtx.InsertSessionSpecialGroup(ctx, db.InsertSessionSpecialGroupParams{
-					SessionID:      locked.ID,
-					SpecialGroupID: pgUUID(gid),
-				}); err != nil {
-					return fmt.Errorf("insert session special group: %w", err)
-				}
-			}
+		if err := insertSessionGroupsBatchTx(ctx, qtx, locked.ID, locked.GroupType, pgutil.UUIDSlice(targetIDs)); err != nil {
+			return err
 		}
 
-		sessionID, err = uuidFromPG(locked.ID)
+		sessionID, err = pgutil.UUIDFromPG(locked.ID)
 		return err
 	})
 	if err != nil {
@@ -754,34 +520,16 @@ func (s *Service) RemoveSessionGroup(ctx context.Context, actor auth.SessionPrin
 	var sessionID uuid.UUID
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
-		locked, err := s.lockSessionBySlug(ctx, qtx, slug)
+		locked, err := s.lockMutableParticipantsSessionTx(ctx, qtx, actor, slug)
 		if err != nil {
 			return err
-		}
-		if err := ensureParticipantsAccess(ctx, qtx, locked, actor); err != nil {
-			return err
-		}
-		if locked.LifecycleState == LifecycleLocked {
-			return forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
-		}
-		if locked.SubBatchID.Valid {
-			return badRequestError(ErrCodeBadRequest, "Participants cannot be modified on a sub-batch session")
 		}
 
 		existingRows, err := qtx.ListSessionGroupIDs(ctx, locked.ID)
 		if err != nil {
 			return fmt.Errorf("list session groups: %w", err)
 		}
-		found := false
-		for _, er := range existingRows {
-			if er.AcademicGroupID.Valid && uuid.UUID(er.AcademicGroupID.Bytes) == groupID {
-				found = true
-			}
-			if er.SpecialGroupID.Valid && uuid.UUID(er.SpecialGroupID.Bytes) == groupID {
-				found = true
-			}
-		}
-		if !found {
+		if !sessionGroupsContain(existingRows, groupID) {
 			return notFoundError("Group is not participating in this session")
 		}
 		if len(existingRows) <= 1 {
@@ -791,20 +539,20 @@ func (s *Service) RemoveSessionGroup(ctx context.Context, actor auth.SessionPrin
 		if locked.GroupType == GroupTypeAcademic {
 			if _, err := qtx.DeleteSessionAcademicGroup(ctx, db.DeleteSessionAcademicGroupParams{
 				SessionID:       locked.ID,
-				AcademicGroupID: pgUUID(groupID),
+				AcademicGroupID: pgutil.UUID(groupID),
 			}); err != nil {
 				return fmt.Errorf("remove session academic group: %w", err)
 			}
 		} else {
 			if _, err := qtx.DeleteSessionSpecialGroup(ctx, db.DeleteSessionSpecialGroupParams{
 				SessionID:      locked.ID,
-				SpecialGroupID: pgUUID(groupID),
+				SpecialGroupID: pgutil.UUID(groupID),
 			}); err != nil {
 				return fmt.Errorf("remove session special group: %w", err)
 			}
 		}
 
-		sessionID, err = uuidFromPG(locked.ID)
+		sessionID, err = pgutil.UUIDFromPG(locked.ID)
 		return err
 	})
 	if err != nil {
@@ -866,7 +614,7 @@ func (s *Service) UpdateTextBlock(ctx context.Context, actor auth.SessionPrincip
 			return err
 		}
 		updated, err = qtx.UpdateSessionTextBlockContent(ctx, db.UpdateSessionTextBlockContentParams{
-			ID:        pgUUID(blockID),
+			ID:        pgutil.UUID(blockID),
 			SessionID: locked.ID,
 			Content:   content,
 		})
@@ -900,35 +648,16 @@ func (s *Service) ReorderTextBlocks(ctx context.Context, actor auth.SessionPrinc
 		if err != nil {
 			return fmt.Errorf("list text blocks for reorder: %w", err)
 		}
-		if len(existing) != len(blockIDs) {
-			return badRequestError(ErrCodeBadRequest, "block_ids must contain all text blocks in the session")
-		}
-		existingSet := make(map[uuid.UUID]struct{}, len(existing))
-		for _, b := range existing {
-			id, idErr := uuidFromPG(b.ID)
-			if idErr != nil {
-				return fmt.Errorf("decode text block id: %w", idErr)
-			}
-			existingSet[id] = struct{}{}
-		}
-		seen := make(map[uuid.UUID]struct{}, len(blockIDs))
-		for _, id := range blockIDs {
-			if _, ok := existingSet[id]; !ok {
-				return badRequestError(ErrCodeBadRequest, "block_ids contains an unknown text block")
-			}
-			if _, dup := seen[id]; dup {
-				return badRequestError(ErrCodeBadRequest, "block_ids contains duplicate entries")
-			}
-			seen[id] = struct{}{}
+		if err := validateTextBlockReorderIDs(existing, blockIDs); err != nil {
+			return err
 		}
 
-		for idx, id := range blockIDs {
-			if err := qtx.UpdateSessionTextBlockPosition(ctx, db.UpdateSessionTextBlockPositionParams{
-				ID:        pgUUID(id),
+		if len(blockIDs) > 0 {
+			if err := qtx.ReorderSessionTextBlocksBatch(ctx, db.ReorderSessionTextBlocksBatchParams{
 				SessionID: locked.ID,
-				Position:  int32(idx + 1),
+				Ids:       pgutil.UUIDSlice(blockIDs),
 			}); err != nil {
-				return fmt.Errorf("reorder text block: %w", err)
+				return fmt.Errorf("reorder text blocks: %w", err)
 			}
 		}
 
@@ -964,7 +693,7 @@ func (s *Service) DeleteTextBlock(ctx context.Context, actor auth.SessionPrincip
 			return err
 		}
 		rowsAffected, err := qtx.DeleteSessionTextBlock(ctx, db.DeleteSessionTextBlockParams{
-			ID:        pgUUID(blockID),
+			ID:        pgutil.UUID(blockID),
 			SessionID: locked.ID,
 		})
 		if err != nil {
@@ -978,17 +707,16 @@ func (s *Service) DeleteTextBlock(ctx context.Context, actor auth.SessionPrincip
 		if err != nil {
 			return fmt.Errorf("list remaining text blocks: %w", err)
 		}
-		for idx, b := range remaining {
-			targetPos := int32(idx + 1)
-			if b.Position == targetPos {
-				continue
+		if len(remaining) > 0 {
+			remainingIDs := make([]pgtype.UUID, len(remaining))
+			for i, b := range remaining {
+				remainingIDs[i] = b.ID
 			}
-			if err := qtx.UpdateSessionTextBlockPosition(ctx, db.UpdateSessionTextBlockPositionParams{
-				ID:        b.ID,
+			if err := qtx.ReorderSessionTextBlocksBatch(ctx, db.ReorderSessionTextBlocksBatchParams{
 				SessionID: locked.ID,
-				Position:  targetPos,
+				Ids:       remainingIDs,
 			}); err != nil {
-				return fmt.Errorf("compact text block position: %w", err)
+				return fmt.Errorf("compact text block positions: %w", err)
 			}
 		}
 		return nil
@@ -1049,7 +777,7 @@ func (s *Service) RenameMaterialSection(ctx context.Context, actor auth.SessionP
 			return err
 		}
 		updated, err = qtx.RenameMaterialSection(ctx, db.RenameMaterialSectionParams{
-			ID:        pgUUID(sectionID),
+			ID:        pgutil.UUID(sectionID),
 			SessionID: locked.ID,
 			Name:      name,
 		})
@@ -1098,12 +826,12 @@ func (s *Service) DeleteMaterialSection(ctx context.Context, actor auth.SessionP
 		if err := ensureWriteAccessAndUnlocked(ctx, qtx, locked, actor); err != nil {
 			return err
 		}
-		objectKeys, err = qtx.ListSectionFileObjectKeys(ctx, pgUUID(sectionID))
+		objectKeys, err = qtx.ListSectionFileObjectKeys(ctx, pgutil.UUID(sectionID))
 		if err != nil {
 			return fmt.Errorf("list section file keys: %w", err)
 		}
 		rowsAffected, err := qtx.DeleteMaterialSection(ctx, db.DeleteMaterialSectionParams{
-			ID:        pgUUID(sectionID),
+			ID:        pgutil.UUID(sectionID),
 			SessionID: locked.ID,
 		})
 		if err != nil {
@@ -1155,14 +883,14 @@ func validateAcademicSessionGroupsTx(
 	if subjectID == nil || *subjectID == uuid.Nil {
 		return badRequestError(ErrCodeSubjectRequired, "subject_id is required for ACADEMIC sessions")
 	}
-	if _, err := qtx.GetSubjectByID(ctx, pgUUID(*subjectID)); err != nil {
+	if _, err := qtx.GetSubjectByID(ctx, pgutil.UUID(*subjectID)); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notFoundError("Subject not found")
 		}
 		return fmt.Errorf("load subject: %w", err)
 	}
 	mappedCount, err := qtx.CountSubjectMappingsForAcademicGroups(ctx, db.CountSubjectMappingsForAcademicGroupsParams{
-		SubjectID:        pgUUID(*subjectID),
+		SubjectID:        pgutil.UUID(*subjectID),
 		AcademicGroupIds: pgIDs,
 	})
 	if err != nil {
@@ -1172,44 +900,14 @@ func validateAcademicSessionGroupsTx(
 		return badRequestError(ErrCodeSubjectNotMapped, "Subject must be mapped to every participating academic group")
 	}
 
-	var subBatchPG pgtype.UUID
-	if subBatchID != nil && *subBatchID != uuid.Nil {
-		if len(groupIDs) != 1 {
-			return badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
-		}
-		sb, sbErr := qtx.GetAcademicSubBatchByID(ctx, pgUUID(*subBatchID))
-		if sbErr != nil {
-			if errors.Is(sbErr, pgx.ErrNoRows) {
-				return notFoundError("Sub-batch not found")
-			}
-			return fmt.Errorf("load academic sub-batch: %w", sbErr)
-		}
-		sbGroupID, gErr := uuidFromPG(sb.AcademicGroupID)
-		if gErr != nil {
-			return fmt.Errorf("decode sub-batch academic_group_id: %w", gErr)
-		}
-		if sbGroupID != groupIDs[0] {
-			return badRequestError(ErrCodeBadRequest, "Sub-batch does not belong to the participating academic group")
-		}
-		subBatchPG = pgUUID(*subBatchID)
+	subBatchPG, err := validateSessionSubBatchTx(ctx, qtx, groupIDs, subBatchID)
+	if err != nil {
+		return err
 	}
 
-	checkLive := excludeSession == nil || !excludeSession.EndedAt.Valid
-	if checkLive {
-		var excludePG pgtype.UUID
-		if excludeSession != nil {
-			excludePG = excludeSession.ID
-		}
-		liveCount, err := qtx.CountLiveSessionsForAcademicGroups(ctx, db.CountLiveSessionsForAcademicGroupsParams{
-			AcademicGroupIds: pgIDs,
-			ExcludeSessionID: excludePG,
-			SubBatchID:       subBatchPG,
-		})
-		if err != nil {
-			return fmt.Errorf("check live academic sessions: %w", err)
-		}
-		if liveCount > 0 {
-			return conflictError(ErrCodeGroupAlreadyLive, "One or more participating academic groups already have a LIVE session")
+	if excludeSession == nil || !excludeSession.EndedAt.Valid {
+		if err := ensureNoLiveAcademicSessionConflictTx(ctx, qtx, pgIDs, subBatchPG, excludeSession); err != nil {
+			return err
 		}
 	}
 
@@ -1218,7 +916,7 @@ func validateAcademicSessionGroupsTx(
 		return nil
 	case auth.RoleGuestInstructor:
 		allocCount, err := qtx.CountActiveAcademicInstructorAllocationsForGroups(ctx, db.CountActiveAcademicInstructorAllocationsForGroupsParams{
-			InstructorID:     pgUUID(actor.PersonID),
+			InstructorID:     pgutil.UUID(actor.PersonID),
 			AcademicGroupIds: pgIDs,
 		})
 		if err != nil {
@@ -1260,7 +958,7 @@ func validateSpecialSessionGroupsTx(
 	}
 
 	if subjectID != nil && *subjectID != uuid.Nil {
-		if _, err := qtx.GetSubjectByID(ctx, pgUUID(*subjectID)); err != nil {
+		if _, err := qtx.GetSubjectByID(ctx, pgutil.UUID(*subjectID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Subject not found")
 			}
@@ -1291,7 +989,7 @@ func validateSpecialSessionGroupsTx(
 		return nil
 	case auth.RoleFaculty, auth.RoleGuestInstructor:
 		allocCount, err := qtx.CountActiveSpecialInstructorAllocationsForGroups(ctx, db.CountActiveSpecialInstructorAllocationsForGroupsParams{
-			InstructorID:    pgUUID(actor.PersonID),
+			InstructorID:    pgutil.UUID(actor.PersonID),
 			SpecialGroupIds: pgIDs,
 		})
 		if err != nil {
@@ -1307,7 +1005,7 @@ func validateSpecialSessionGroupsTx(
 }
 
 func (s *Service) resolveSessionBySlug(ctx context.Context, q *db.Queries, slug string) (db.GetTeachingSessionByAnchorIDRow, error) {
-	if anchorID, ok := extractTrailingAnchorID(slug); ok {
+	if anchorID, ok := slugutil.ExtractTrailingAnchorID(slug); ok {
 		row, err := q.GetTeachingSessionByAnchorID(ctx, anchorID)
 		if err == nil {
 			return row, nil
@@ -1317,7 +1015,7 @@ func (s *Service) resolveSessionBySlug(ctx context.Context, q *db.Queries, slug 
 		}
 	}
 	if parsedID, parseErr := uuid.Parse(strings.TrimSpace(slug)); parseErr == nil {
-		row, err := q.GetTeachingSessionByID(ctx, pgUUID(parsedID))
+		row, err := q.GetTeachingSessionByID(ctx, pgutil.UUID(parsedID))
 		if err == nil {
 			return db.GetTeachingSessionByAnchorIDRow(row), nil
 		}
@@ -1391,7 +1089,7 @@ func (s *Service) loadGroupsBySessionIDs(ctx context.Context, q *db.Queries, ses
 	}
 	levels := make([]academic.HierarchyLevel, 0, len(levelRows))
 	for _, lr := range levelRows {
-		lid, lErr := uuidFromPG(lr.ID)
+		lid, lErr := pgutil.UUIDFromPG(lr.ID)
 		if lErr != nil {
 			return nil, fmt.Errorf("decode hierarchy level id: %w", lErr)
 		}
@@ -1412,33 +1110,18 @@ func (s *Service) loadGroupsBySessionIDs(ctx context.Context, q *db.Queries, ses
 
 	out := make(map[uuid.UUID][]GroupSummary)
 	for _, gr := range groupRows {
-		sid, sErr := uuidFromPG(gr.SessionID)
+		sid, sErr := pgutil.UUIDFromPG(gr.SessionID)
 		if sErr != nil {
 			return nil, fmt.Errorf("decode session_id: %w", sErr)
 		}
-		gid, gErr := uuidFromPG(gr.GroupID)
+		gid, gErr := pgutil.UUIDFromPG(gr.GroupID)
 		if gErr != nil {
 			return nil, fmt.Errorf("decode group_id: %w", gErr)
 		}
 
-		var name, slug string
-		if gr.GroupType == GroupTypeAcademic {
-			tiers := make(map[string]*string)
-			if len(gr.Tiers) > 0 {
-				if uErr := json.Unmarshal(gr.Tiers, &tiers); uErr != nil {
-					return nil, fmt.Errorf("decode academic group tiers: %w", uErr)
-				}
-			}
-			name = academic.FormatGroupLabel(levels, tiers)
-			if name == "" && gr.CanonicalKey != nil {
-				name = *gr.CanonicalKey
-			}
-			slug = academic.FormatGroupSlug(levels, tiers, gr.AnchorID)
-		} else {
-			if gr.SpecialGroupName != nil {
-				name = *gr.SpecialGroupName
-			}
-			slug = academic.FormatSpecialGroupSlug(name, gr.AnchorID)
+		name, slug, fmtErr := formatSessionGroupNameSlug(levels, gr)
+		if fmtErr != nil {
+			return nil, fmtErr
 		}
 
 		out[sid] = append(out[sid], GroupSummary{
@@ -1472,28 +1155,6 @@ func mapStorageError(err error) error {
 	return err
 }
 
-func slugifySegment(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	s = nonSlugRe.ReplaceAllString(s, "-")
-	return strings.Trim(s, "-")
-}
-
-func generateAnchorID() (string, error) {
-	buf := make([]byte, 8)
-	for i := range buf {
-		n, err := rand.Int(rand.Reader, anchorMaxRand)
-		if err != nil {
-			return "", fmt.Errorf("generate random anchor_id: %w", err)
-		}
-		buf[i] = anchorAlphabet[n.Int64()]
-	}
-	return string(buf), nil
-}
-
-func extractTrailingAnchorID(slug string) (string, bool) {
-	return academic.ExtractTrailingAnchorID(slug)
-}
-
 func dedupeAndSortUUIDs(in []uuid.UUID) []uuid.UUID {
 	seen := make(map[uuid.UUID]struct{}, len(in))
 	out := make([]uuid.UUID, 0, len(in))
@@ -1513,36 +1174,12 @@ func dedupeAndSortUUIDs(in []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-func toPGUUIDs(ids []uuid.UUID) []pgtype.UUID {
-	out := make([]pgtype.UUID, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, pgUUID(id))
-	}
-	return out
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
-func uuidFromPG(id pgtype.UUID) (uuid.UUID, error) {
-	if !id.Valid {
-		return uuid.Nil, errors.New("null uuid")
-	}
-	return uuid.UUID(id.Bytes), nil
-}
-
 func isUniqueViolation(err error, constraintName string) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return constraintName == "" || pgErr.ConstraintName == constraintName
-	}
-	return false
+	return pgutil.IsUniqueConstraint(err, constraintName)
 }
 
 func escapeLikePattern(raw string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + replacer.Replace(raw) + "%"
+	return "%" + pgutil.EscapeLike(raw) + "%"
 }
 
 func toSessionSummary(
@@ -1556,17 +1193,17 @@ func toSessionSummary(
 	instructorName, lifecycleState string,
 	startedAt, endedAt, editableUntil, createdAt, updatedAt pgtype.Timestamptz,
 ) (SessionSummary, error) {
-	id, err := uuidFromPG(pgID)
+	id, err := pgutil.UUIDFromPG(pgID)
 	if err != nil {
 		return SessionSummary{}, fmt.Errorf("decode session id: %w", err)
 	}
-	instructorID, err := uuidFromPG(pgInstructorID)
+	instructorID, err := pgutil.UUIDFromPG(pgInstructorID)
 	if err != nil {
 		return SessionSummary{}, fmt.Errorf("decode instructor id: %w", err)
 	}
 	var subjectID *uuid.UUID
 	if pgSubjectID.Valid {
-		sid, sErr := uuidFromPG(pgSubjectID)
+		sid, sErr := pgutil.UUIDFromPG(pgSubjectID)
 		if sErr != nil {
 			return SessionSummary{}, fmt.Errorf("decode subject id: %w", sErr)
 		}
@@ -1574,7 +1211,7 @@ func toSessionSummary(
 	}
 	var subBatch *SubBatchRef
 	if pgSubBatchID.Valid && subBatchName != nil {
-		sbID, sbErr := uuidFromPG(pgSubBatchID)
+		sbID, sbErr := pgutil.UUIDFromPG(pgSubBatchID)
 		if sbErr != nil {
 			return SessionSummary{}, fmt.Errorf("decode sub_batch id: %w", sbErr)
 		}
@@ -1596,7 +1233,7 @@ func toSessionSummary(
 	return SessionSummary{
 		ID:             id,
 		AnchorID:       anchorID,
-		Slug:           FormatSessionSlug(title, anchorID),
+		Slug:           formatSessionSlug(title, anchorID),
 		Title:          title,
 		GroupType:      groupType,
 		SubjectID:      subjectID,
@@ -1615,11 +1252,11 @@ func toSessionSummary(
 }
 
 func toTextBlock(r db.SessionTextBlock) (TextBlock, error) {
-	id, err := uuidFromPG(r.ID)
+	id, err := pgutil.UUIDFromPG(r.ID)
 	if err != nil {
 		return TextBlock{}, fmt.Errorf("decode text block id: %w", err)
 	}
-	sessID, err := uuidFromPG(r.SessionID)
+	sessID, err := pgutil.UUIDFromPG(r.SessionID)
 	if err != nil {
 		return TextBlock{}, fmt.Errorf("decode text block session_id: %w", err)
 	}
@@ -1634,11 +1271,11 @@ func toTextBlock(r db.SessionTextBlock) (TextBlock, error) {
 }
 
 func toMaterialSection(r db.MaterialSection, files []storage.FileObject) (MaterialSection, error) {
-	id, err := uuidFromPG(r.ID)
+	id, err := pgutil.UUIDFromPG(r.ID)
 	if err != nil {
 		return MaterialSection{}, fmt.Errorf("decode material section id: %w", err)
 	}
-	sessID, err := uuidFromPG(r.SessionID)
+	sessID, err := pgutil.UUIDFromPG(r.SessionID)
 	if err != nil {
 		return MaterialSection{}, fmt.Errorf("decode material section session_id: %w", err)
 	}
@@ -1650,4 +1287,403 @@ func toMaterialSection(r db.MaterialSection, files []storage.FileObject) (Materi
 		CreatedAt: r.CreatedAt.Time.UTC(),
 		UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}, nil
+}
+
+type normalizedCreateSession struct {
+	title     string
+	groupType string
+	targetIDs []uuid.UUID
+}
+
+func validateCreateSessionInput(input CreateSessionInput) (normalizedCreateSession, error) {
+	title := strings.TrimSpace(input.Title)
+	if title == "" {
+		return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "Session title is required")
+	}
+
+	groupType := strings.ToUpper(strings.TrimSpace(input.GroupType))
+	if groupType != GroupTypeAcademic && groupType != GroupTypeSpecial {
+		return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "group_type must be ACADEMIC or SPECIAL")
+	}
+
+	academicIDs := dedupeAndSortUUIDs(input.AcademicGroupIDs)
+	specialIDs := dedupeAndSortUUIDs(input.SpecialGroupIDs)
+	targetIDs, err := selectParticipantTargetIDs(groupType, academicIDs, specialIDs)
+	if err != nil {
+		if apiErr, ok := apperr.As(err); ok && apiErr.Code == ErrCodeCannotRemoveLastGroup {
+			return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "At least one participating group is required")
+		}
+		return normalizedCreateSession{}, err
+	}
+
+	if groupType == GroupTypeAcademic && (input.SubjectID == nil || *input.SubjectID == uuid.Nil) {
+		return normalizedCreateSession{}, badRequestError(ErrCodeSubjectRequired, "subject_id is required for ACADEMIC sessions")
+	}
+	if input.SubBatchID != nil {
+		if *input.SubBatchID == uuid.Nil {
+			return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "sub_batch_id must be a valid UUID")
+		}
+		if groupType != GroupTypeAcademic {
+			return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "sub_batch_id is only allowed on ACADEMIC sessions")
+		}
+		if len(academicIDs) != 1 {
+			return normalizedCreateSession{}, badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
+		}
+	}
+
+	return normalizedCreateSession{
+		title:     title,
+		groupType: groupType,
+		targetIDs: targetIDs,
+	}, nil
+}
+
+func selectParticipantTargetIDs(groupType string, academicIDs, specialIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(academicIDs) > 0 && len(specialIDs) > 0 {
+		return nil, badRequestError(ErrCodeGroupTypeMismatch, "Teaching session cannot mix ACADEMIC and SPECIAL groups")
+	}
+	if groupType == GroupTypeAcademic && len(specialIDs) > 0 {
+		return nil, badRequestError(ErrCodeGroupTypeMismatch, "ACADEMIC session cannot include SPECIAL groups")
+	}
+	if groupType == GroupTypeSpecial && len(academicIDs) > 0 {
+		return nil, badRequestError(ErrCodeGroupTypeMismatch, "SPECIAL session cannot include ACADEMIC groups")
+	}
+	targetIDs := academicIDs
+	if groupType == GroupTypeSpecial {
+		targetIDs = specialIDs
+	}
+	if len(targetIDs) == 0 {
+		return nil, badRequestError(ErrCodeCannotRemoveLastGroup, "Teaching session must keep at least one participating group")
+	}
+	return targetIDs, nil
+}
+
+func validateSessionGroupsForTypeTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	actor auth.SessionPrincipal,
+	groupType string,
+	groupIDs []uuid.UUID,
+	pgIDs []pgtype.UUID,
+	subjectID *uuid.UUID,
+	subBatchID *uuid.UUID,
+	excludeSession *db.GetTeachingSessionForUpdateRow,
+	institutionTZ string,
+) error {
+	if groupType == GroupTypeAcademic {
+		return validateAcademicSessionGroupsTx(ctx, qtx, actor, groupIDs, pgIDs, subjectID, subBatchID, excludeSession, institutionTZ)
+	}
+	return validateSpecialSessionGroupsTx(ctx, qtx, actor, groupIDs, pgIDs, subjectID, excludeSession, institutionTZ)
+}
+
+func insertTeachingSessionWithGroupsTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	instructorID uuid.UUID,
+	norm normalizedCreateSession,
+	subjectID, subBatchID *uuid.UUID,
+	pgIDs []pgtype.UUID,
+) (uuid.UUID, error) {
+	var subjectPG pgtype.UUID
+	if subjectID != nil && *subjectID != uuid.Nil {
+		subjectPG = pgutil.UUID(*subjectID)
+	}
+	var subBatchPG pgtype.UUID
+	if subBatchID != nil && *subBatchID != uuid.Nil {
+		subBatchPG = pgutil.UUID(*subBatchID)
+	}
+
+	for range 5 {
+		anchorID, genErr := slugutil.GenerateAnchorID()
+		if genErr != nil {
+			return uuid.Nil, genErr
+		}
+		row, insErr := qtx.CreateTeachingSession(ctx, db.CreateTeachingSessionParams{
+			AnchorID:     anchorID,
+			Title:        norm.title,
+			GroupType:    norm.groupType,
+			SubjectID:    subjectPG,
+			SubBatchID:   subBatchPG,
+			InstructorID: pgutil.UUID(instructorID),
+		})
+		if insErr != nil {
+			if isUniqueViolation(insErr, "teaching_sessions_anchor_id_key") {
+				continue
+			}
+			return uuid.Nil, fmt.Errorf("create teaching session: %w", insErr)
+		}
+		sessionID, idErr := pgutil.UUIDFromPG(row.ID)
+		if idErr != nil {
+			return uuid.Nil, fmt.Errorf("decode session id: %w", idErr)
+		}
+		if err := insertSessionGroupsBatchTx(ctx, qtx, row.ID, norm.groupType, pgIDs); err != nil {
+			return uuid.Nil, err
+		}
+		return sessionID, nil
+	}
+	return uuid.Nil, errors.New("failed to generate unique teaching session anchor_id")
+}
+
+func insertSessionGroupsBatchTx(ctx context.Context, qtx *db.Queries, sessionID pgtype.UUID, groupType string, pgIDs []pgtype.UUID) error {
+	if groupType == GroupTypeAcademic {
+		if err := qtx.InsertSessionAcademicGroupsBatch(ctx, db.InsertSessionAcademicGroupsBatchParams{
+			SessionID:        sessionID,
+			AcademicGroupIds: pgIDs,
+		}); err != nil {
+			return fmt.Errorf("insert session academic groups: %w", err)
+		}
+		return nil
+	}
+	if err := qtx.InsertSessionSpecialGroupsBatch(ctx, db.InsertSessionSpecialGroupsBatchParams{
+		SessionID:       sessionID,
+		SpecialGroupIds: pgIDs,
+	}); err != nil {
+		return fmt.Errorf("insert session special groups: %w", err)
+	}
+	return nil
+}
+
+func buildListSessionsParams(viewer auth.SessionPrincipal, filter ListSessionsFilter) (db.ListTeachingSessionsParams, db.CountTeachingSessionsParams, error) {
+	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
+		return db.ListTeachingSessionsParams{}, db.CountTeachingSessionsParams{}, badRequestError(ErrCodeBadRequest, "from must not be after to")
+	}
+	if filter.Limit < 0 || filter.Limit > 200 {
+		return db.ListTeachingSessionsParams{}, db.CountTeachingSessionsParams{}, badRequestError(ErrCodeBadRequest, "limit must be between 1 and 200")
+	}
+	if filter.Offset < 0 || filter.Offset > math.MaxInt32 {
+		return db.ListTeachingSessionsParams{}, db.CountTeachingSessionsParams{}, badRequestError(ErrCodeBadRequest, "offset must be between 0 and 2147483647")
+	}
+	limit := filter.Limit
+	if limit == 0 {
+		limit = 100
+	}
+
+	norm, err := normalizeSessionFilters(
+		filter.GroupType,
+		filter.AcademicGroupID,
+		filter.SpecialGroupID,
+		filter.SubBatchID,
+		filter.SubjectID,
+		filter.LifecycleState,
+		filter.Query,
+	)
+	if err != nil {
+		return db.ListTeachingSessionsParams{}, db.CountTeachingSessionsParams{}, err
+	}
+
+	var fromPG, toPG pgtype.Timestamptz
+	if filter.From != nil {
+		fromPG = pgtype.Timestamptz{Time: filter.From.UTC(), Valid: true}
+	}
+	if filter.To != nil {
+		toPG = pgtype.Timestamptz{Time: filter.To.UTC(), Valid: true}
+	}
+
+	viewerRole := string(viewer.ActiveRole)
+	viewerID := pgutil.UUID(viewer.PersonID)
+	listParams := db.ListTeachingSessionsParams{
+		GroupType:       norm.groupType,
+		AcademicGroupID: norm.academicGroup,
+		SpecialGroupID:  norm.specialGroup,
+		SubBatchID:      norm.subBatch,
+		SubjectID:       norm.subject,
+		FromTs:          fromPG,
+		ToTs:            toPG,
+		LifecycleState:  norm.lifecycleState,
+		SearchLike:      norm.searchLike,
+		IncludeContent:  filter.IncludeContent,
+		ViewerRole:      viewerRole,
+		ViewerID:        viewerID,
+		PageOffset:      int32(filter.Offset),
+		PageLimit:       int32(limit),
+	}
+	countParams := db.CountTeachingSessionsParams{
+		GroupType:       norm.groupType,
+		AcademicGroupID: norm.academicGroup,
+		SpecialGroupID:  norm.specialGroup,
+		SubBatchID:      norm.subBatch,
+		SubjectID:       norm.subject,
+		FromTs:          fromPG,
+		ToTs:            toPG,
+		LifecycleState:  norm.lifecycleState,
+		SearchLike:      norm.searchLike,
+		IncludeContent:  filter.IncludeContent,
+		ViewerRole:      viewerRole,
+		ViewerID:        viewerID,
+	}
+	return listParams, countParams, nil
+}
+
+func (s *Service) lockMutableParticipantsSessionTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	actor auth.SessionPrincipal,
+	slug string,
+) (db.GetTeachingSessionForUpdateRow, error) {
+	locked, err := s.lockSessionBySlug(ctx, qtx, slug)
+	if err != nil {
+		return db.GetTeachingSessionForUpdateRow{}, err
+	}
+	if err := ensureParticipantsAccess(ctx, qtx, locked, actor); err != nil {
+		return db.GetTeachingSessionForUpdateRow{}, err
+	}
+	if locked.LifecycleState == LifecycleLocked {
+		return db.GetTeachingSessionForUpdateRow{}, forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")
+	}
+	if locked.SubBatchID.Valid {
+		return db.GetTeachingSessionForUpdateRow{}, badRequestError(ErrCodeBadRequest, "Participants cannot be modified on a sub-batch session")
+	}
+	return locked, nil
+}
+
+func validateAddedParticipantsTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	actor auth.SessionPrincipal,
+	locked db.GetTeachingSessionForUpdateRow,
+	existingRows []db.ListSessionGroupIDsRow,
+	targetIDs []uuid.UUID,
+	institutionTZ string,
+) error {
+	existingSet := make(map[uuid.UUID]struct{}, len(existingRows))
+	for _, er := range existingRows {
+		if er.AcademicGroupID.Valid {
+			if id, uErr := pgutil.UUIDFromPG(er.AcademicGroupID); uErr == nil {
+				existingSet[id] = struct{}{}
+			}
+		}
+		if er.SpecialGroupID.Valid {
+			if id, uErr := pgutil.UUIDFromPG(er.SpecialGroupID); uErr == nil {
+				existingSet[id] = struct{}{}
+			}
+		}
+	}
+
+	addedIDs := make([]uuid.UUID, 0)
+	for _, id := range targetIDs {
+		if _, ok := existingSet[id]; !ok {
+			addedIDs = append(addedIDs, id)
+		}
+	}
+	if len(addedIDs) == 0 {
+		return nil
+	}
+
+	var subjectPtr *uuid.UUID
+	if locked.SubjectID.Valid {
+		sid, sErr := pgutil.UUIDFromPG(locked.SubjectID)
+		if sErr != nil {
+			return fmt.Errorf("decode session subject_id: %w", sErr)
+		}
+		subjectPtr = &sid
+	}
+	return validateSessionGroupsForTypeTx(ctx, qtx, actor, locked.GroupType, addedIDs, pgutil.UUIDSlice(addedIDs), subjectPtr, nil, &locked, institutionTZ)
+}
+
+func sessionGroupsContain(existingRows []db.ListSessionGroupIDsRow, groupID uuid.UUID) bool {
+	for _, er := range existingRows {
+		if er.AcademicGroupID.Valid && uuid.UUID(er.AcademicGroupID.Bytes) == groupID {
+			return true
+		}
+		if er.SpecialGroupID.Valid && uuid.UUID(er.SpecialGroupID.Bytes) == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+func validateTextBlockReorderIDs(existing []db.SessionTextBlock, blockIDs []uuid.UUID) error {
+	if len(existing) != len(blockIDs) {
+		return badRequestError(ErrCodeBadRequest, "block_ids must contain all text blocks in the session")
+	}
+	existingSet := make(map[uuid.UUID]struct{}, len(existing))
+	for _, b := range existing {
+		id, idErr := pgutil.UUIDFromPG(b.ID)
+		if idErr != nil {
+			return fmt.Errorf("decode text block id: %w", idErr)
+		}
+		existingSet[id] = struct{}{}
+	}
+	seen := make(map[uuid.UUID]struct{}, len(blockIDs))
+	for _, id := range blockIDs {
+		if _, ok := existingSet[id]; !ok {
+			return badRequestError(ErrCodeBadRequest, "block_ids contains an unknown text block")
+		}
+		if _, dup := seen[id]; dup {
+			return badRequestError(ErrCodeBadRequest, "block_ids contains duplicate entries")
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+func validateSessionSubBatchTx(ctx context.Context, qtx *db.Queries, groupIDs []uuid.UUID, subBatchID *uuid.UUID) (pgtype.UUID, error) {
+	if subBatchID == nil || *subBatchID == uuid.Nil {
+		return pgtype.UUID{}, nil
+	}
+	if len(groupIDs) != 1 {
+		return pgtype.UUID{}, badRequestError(ErrCodeBadRequest, "sub_batch_id requires exactly one participating academic group")
+	}
+	sb, sbErr := qtx.GetAcademicSubBatchByID(ctx, pgutil.UUID(*subBatchID))
+	if sbErr != nil {
+		if errors.Is(sbErr, pgx.ErrNoRows) {
+			return pgtype.UUID{}, notFoundError("Sub-batch not found")
+		}
+		return pgtype.UUID{}, fmt.Errorf("load academic sub-batch: %w", sbErr)
+	}
+	sbGroupID, gErr := pgutil.UUIDFromPG(sb.AcademicGroupID)
+	if gErr != nil {
+		return pgtype.UUID{}, fmt.Errorf("decode sub-batch academic_group_id: %w", gErr)
+	}
+	if sbGroupID != groupIDs[0] {
+		return pgtype.UUID{}, badRequestError(ErrCodeBadRequest, "Sub-batch does not belong to the participating academic group")
+	}
+	return pgutil.UUID(*subBatchID), nil
+}
+
+func formatSessionGroupNameSlug(levels []academic.HierarchyLevel, gr db.ListSessionGroupsBySessionIDsRow) (string, string, error) {
+	if gr.GroupType != GroupTypeAcademic {
+		var name string
+		if gr.SpecialGroupName != nil {
+			name = *gr.SpecialGroupName
+		}
+		return name, academic.FormatSpecialGroupSlug(name, gr.AnchorID), nil
+	}
+
+	tiers := make(map[string]*string)
+	if len(gr.Tiers) > 0 {
+		if uErr := json.Unmarshal(gr.Tiers, &tiers); uErr != nil {
+			return "", "", fmt.Errorf("decode academic group tiers: %w", uErr)
+		}
+	}
+	name := academic.FormatGroupLabel(levels, tiers)
+	if name == "" && gr.CanonicalKey != nil {
+		name = *gr.CanonicalKey
+	}
+	return name, academic.FormatGroupSlug(levels, tiers, gr.AnchorID), nil
+}
+
+func ensureNoLiveAcademicSessionConflictTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	pgIDs []pgtype.UUID,
+	subBatchPG pgtype.UUID,
+	excludeSession *db.GetTeachingSessionForUpdateRow,
+) error {
+	var excludePG pgtype.UUID
+	if excludeSession != nil {
+		excludePG = excludeSession.ID
+	}
+	liveCount, err := qtx.CountLiveSessionsForAcademicGroups(ctx, db.CountLiveSessionsForAcademicGroupsParams{
+		AcademicGroupIds: pgIDs,
+		ExcludeSessionID: excludePG,
+		SubBatchID:       subBatchPG,
+	})
+	if err != nil {
+		return fmt.Errorf("check live academic sessions: %w", err)
+	}
+	if liveCount > 0 {
+		return conflictError(ErrCodeGroupAlreadyLive, "One or more participating academic groups already have a LIVE session")
+	}
+	return nil
 }

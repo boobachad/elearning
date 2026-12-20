@@ -205,6 +205,12 @@ All text-to-background pairings enforce WCAG 2.1 AA (`>= 4.5:1` for normal text;
 - **Special Group Tag (`status-teal-*`):** `#0f5257` text on `#e3f2f3` surface for `SPECIAL` group indicators and `In basket` tags.
 - **Error / Destructive (`status-red-*`):** `#9e1c1c` text on `#fdecec` surface with `#d83933` border for preflight blockers, inline validation errors, `DEACTIVATED` status, and destructive button fills (`#9e1c1c` with `#ffffff` text).
 
+### Dark Mode (`:root[data-theme="dark"]`)
+- **True Neutral Charcoal Surfaces:** `canvas` `#0a0a0a`, `rail-surface` `#0f0f0f`, `rail-hover` `#1a1a1a`, `canvas-well` `#111111`, `surface` `#141414`, `surface-muted` `#1f1f1f`, `surface-tint` `#222222`.
+- **High-Contrast Ink & Neutral Accent:** `ink-strong` `#ededed`, `ink-body` `#c4c4c4`, `ink-muted` `#8a8a8a`, `primary` `#ededed`, `primary-hover` `#d4d4d4`, `primary-soft` `#262626`, `border-hairline` `rgba(255, 255, 255, 0.09)`, `border-strong` `rgba(255, 255, 255, 0.16)`, `border-control` `#666666`.
+- **Semantic Status (Dark):** green `#4ade80` on `#0f2419` (`#256f46`), amber `#f5b95b` on `#261d0f` (`#9a6518`), slate `#a3a3a3` on `#1f1f1f` (`#525252`), teal `#5eead4` on `#102424`, red `#f87171` on `#291314` (`#9e3232`).
+- **No-FOUC Initialization:** `web/public/theme-init.js` applies `data-theme` and `<meta name="theme-color">` synchronously before first paint under strict `script-src 'self'` CSP.
+
 ### Named Rules
 - **The WCAG Grade Contrast Rule.** Never place low-contrast taupe, bright orange, or yellow text on white or warm paper grounds; all text pairs must pass `>= 4.5:1` and control boundaries `>= 3:1`.
 - **The True One-Accent Rule.** Use `primary` (`#164e87`) exclusively for interactive actions, active selection, and focus outlines. Do not introduce secondary decorative brand hues; reserve green/amber/red/teal strictly for semantic system states.
@@ -222,12 +228,12 @@ All font files are self-hosted WOFF2 assets in `web/public/fonts/` (`font-src 's
 - **Editorial Session Title (`display`):** `Newsreader`, `500`, `clamp(1.5rem, 1.25rem + 1vw, 1.875rem)`, `1.2` line-height, `-0.025em` tracking (`ink-strong`). Used exclusively on `SessionDetailPage`.
 - **Page Headline (`headline`):** `Public Sans`, `600`, `1.5rem` (`24px`), `1.25` line-height, `-0.025em` tracking (`ink-strong`).
 - **Section Title (`title`):** `Public Sans`, `600`, `1.125rem` (`18px`) for Launchpad headers, timeline groups, and modal titles; `1rem` (`16px`) for cards and drawer headers.
-- **Prose / GFM Text Block (`body`):** `Public Sans`, `400`, `1rem` (`16px`), `1.68` line-height, constrained to `max-w-[68ch]` centered inside reading sheets.
+- **Prose / GFM Text Block (`body`):** `Public Sans`, `400`, `1rem` (`16px`), `1.68` line-height, constrained to `max-w-[65ch]` centered inside reading sheets.
 - **UI Controls & Table Cells (`ui`):** `Public Sans`, `400`/`500`, `0.875rem` (`14px`), `1.428` line-height.
 - **Labels, Eyebrows & Metadata (`label`):** `Public Sans`, `500`/`600`, `0.75rem` (`12px`), `1.333` line-height (`ink-muted`), `tabular-nums`. Section eyebrows apply `uppercase tracking-[0.08em]`.
 
 ### Named Rules
-- **The Prose Measure & Zero-CLS Rule.** GFM Text Blocks never stretch across full `1280px` containers; constrain readable prose to `max-w-[68ch]` and pair every self-hosted font with metric-override fallback descriptors.
+- **The Prose Measure & Zero-CLS Rule.** GFM Text Blocks never stretch across full `1280px` containers; constrain readable prose to `max-w-[65ch]` and pair every self-hosted font with metric-override fallback descriptors.
 - **The Tabular & No-Ligature Rule.** Every numeric countdown, file size, and badge counter declares `tabular-nums`, and every monospace identifier declares `font-variant-ligatures: none` so characters never jitter or merge.
 
 ## Layout
@@ -247,7 +253,7 @@ Built on a unified inverted-L institutional shell over `#f7f6f2` canvas:
 - **Main Content Container:** `max-w-7xl` (`1280px`) centered with `p-4 md:p-6` padding and `space-y-6` rhythm.
 - **Launchpad (`/`):** Asymmetric 12-column grid (`8` cols primary: Live/Editable priority inset card + Date-Badged Recent Sessions timeline; `4` cols secondary: compact role-scoped Workspace directory + active cohort counts).
 - **2-Column Split Workspace (`/groups`):** Virtualized `@tanstack/react-table` (`flex-1 min-w-0`) with `Compact (36px)` | `Comfortable (44px)` density toggle alongside sticky `340px` right `SelectionBasket` (`lg:w-[340px] sticky top-20`).
-- **Session Workspace (`/sessions/{slug}`):** Sticky sub-navigation bar (`Notes | Materials | Groups` + live state/action dock) above a wide `#ffffff` reading sheet (`rounded-lg`, `p-6 md:p-10`) framing the `max-w-[68ch]` GFM timeline and flat `MaterialSection` accordions.
+- **Session Workspace (`/sessions/{slug}`):** Sticky sub-navigation bar (`Notes | Materials | Groups` + live state/action dock) above a wide `#ffffff` reading sheet (`rounded-lg`, `p-6 md:p-10`) framing the `max-w-[65ch]` GFM timeline and flat `MaterialSection` accordions.
 
 ## Elevation & Depth
 
@@ -256,12 +262,12 @@ Built on a unified inverted-L institutional shell over `#f7f6f2` canvas:
 ### Shadow Vocabulary
 - **Resting Containers:** `none` — cards, tables, and reading sheets sit cleanly on `#f7f6f2` or `#efede7` bounded by `1px solid var(--color-border-hairline)`.
 - **Interactive Control (`shadow-control`):** `0 1px 2px rgba(26, 28, 30, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85)` — applied to secondary buttons, active segmented pills, active rail items, and toggle controls.
-- **Primary Action (`shadow-primary`):** `0 1px 2px rgba(15, 58, 102, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16)` — applied to primary and destructive buttons alongside a tactile `active:scale-[0.985]` press transform.
+- **Primary Action (`shadow-primary`):** `0 1px 2px rgba(15, 58, 102, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16)` — applied to primary and destructive buttons alongside a tactile `active:scale-[0.97]` (`160ms var(--ease-out)`) press transform.
 - **Floating Overlay (`shadow-popover`):** `0 8px 24px -4px rgba(26, 28, 30, 0.12), 0 2px 6px -1px rgba(26, 28, 30, 0.06)` — applied strictly to dropdown menus (`TopBar`, `All tiers` filter popover), combobox listboxes, `⌘K` Command Palette, `<dialog>` modals, slide-over drawers, and sticky mobile bars.
 
 ### Motion & Perceived Latency
-- **GPU-Only Micro-Motion:** Animate strictly `transform` and `opacity` (`120ms–160ms`, `cubic-bezier(0.2, 0, 0, 1)`). Never animate `width`, `height`, `top`, `left`, or `box-shadow` (use CSS Grid `grid-template-rows: 0fr -> 1fr` for accordions).
-- **Progressive View Transitions:** Wrap tab switches (`Notes | Materials | Groups`) and route transitions in feature-detected `document.startViewTransition()` (`120ms` cross-fade), bypassed automatically under `prefers-reduced-motion: reduce`.
+- **GPU-Only Micro-Motion & Custom Curves:** Animate strictly `transform` and `opacity` using `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` (entrances/press feedback, `150ms–200ms`), `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)` (in-place state morphs), and `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)` (slide-over sheets, `250ms`). Never use `ease-in` or `scale(0)` on UI, and never animate `width`, `height`, `top`, `left`, or `box-shadow` (use CSS Grid `grid-template-rows: 0fr -> 1fr` for accordions).
+- **Zero-Animation High-Frequency & Keyboard Actions:** Keyboard chords (`G H`, `G G`, `G S`, `G P`), Command Palette (`⌘K`) navigation, sidebar rail width toggles (`[`), and persistent `LIVE` dots do not animate—keeping 100+/day actions instantaneous and zero-jitter.
 - **Delayed Skeleton Threshold (`150ms`):** Suppress loading skeletons until pending fetches exceed `150ms` so cached or prefetched transitions never flicker.
 
 ### Named Rules

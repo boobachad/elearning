@@ -1,6 +1,8 @@
 import type { Role, SessionLifecycleState } from "../api/client";
 
-export const ALL_ROLES: readonly Role[] = [
+export const MIN_PASSWORD_LENGTH = 12;
+
+const ALL_ROLES: readonly Role[] = [
   "ADMIN",
   "MANAGEMENT",
   "FACULTY",
@@ -10,29 +12,38 @@ export const ALL_ROLES: readonly Role[] = [
 
 const ELEVATED_ROLES: ReadonlySet<Role> = new Set(["ADMIN", "MANAGEMENT"]);
 
-/** Returns true when activeRole grants people governance access (/manage/people). */
+function assertNeverRole(role: never): never {
+  throw new Error(`Unhandled role: ${String(role)}`);
+}
+
+/** Returns true when activeRole grants people governance access (/people). */
 export function canManagePeople(activeRole: Role): boolean {
-  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+  return ELEVATED_ROLES.has(activeRole);
 }
 
 /** Returns true when activeRole grants academic hierarchy, group, subject, and placement management. */
 export function canManageAcademic(activeRole: Role): boolean {
-  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+  return ELEVATED_ROLES.has(activeRole);
 }
 
 /** Returns true when activeRole can start a teaching session. */
 export function canStartSession(activeRole: Role): boolean {
-  return (
-    activeRole === "ADMIN" ||
-    activeRole === "MANAGEMENT" ||
-    activeRole === "FACULTY" ||
-    activeRole === "GUEST_INSTRUCTOR"
-  );
+  switch (activeRole) {
+    case "ADMIN":
+    case "MANAGEMENT":
+    case "FACULTY":
+    case "GUEST_INSTRUCTOR":
+      return true;
+    case "STUDENT":
+      return false;
+    default:
+      return assertNeverRole(activeRole);
+  }
 }
 
 /** Returns true when activeRole can inspect all teaching sessions regardless of instructor. */
 export function canInspectAllSessions(activeRole: Role): boolean {
-  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+  return ELEVATED_ROLES.has(activeRole);
 }
 
 /** Returns true when viewer may open and read session content (enforces No Peeping on peer instructor timelines). */
@@ -41,14 +52,17 @@ export function canViewSessionContent(
   instructorId: string,
   viewerId: string,
 ): boolean {
-  if (
-    activeRole === "ADMIN" ||
-    activeRole === "MANAGEMENT" ||
-    activeRole === "STUDENT"
-  ) {
-    return true;
+  switch (activeRole) {
+    case "ADMIN":
+    case "MANAGEMENT":
+    case "STUDENT":
+      return true;
+    case "FACULTY":
+    case "GUEST_INSTRUCTOR":
+      return instructorId === viewerId;
+    default:
+      return assertNeverRole(activeRole);
   }
-  return instructorId === viewerId;
 }
 
 /** Returns true when viewer may mutate a non-locked teaching session's blocks, files, or metadata. */
@@ -61,23 +75,33 @@ export function canMutateSessionContent(
   if (lifecycleState === "LOCKED") {
     return false;
   }
-  if (activeRole === "ADMIN" || activeRole === "MANAGEMENT") {
-    return true;
+  switch (activeRole) {
+    case "ADMIN":
+    case "MANAGEMENT":
+      return true;
+    case "FACULTY":
+    case "GUEST_INSTRUCTOR":
+      return instructorId === viewerId;
+    case "STUDENT":
+      return false;
+    default:
+      return assertNeverRole(activeRole);
   }
-  if (activeRole === "FACULTY" || activeRole === "GUEST_INSTRUCTOR") {
-    return instructorId === viewerId;
-  }
-  return false;
 }
 
 /** Returns true when activeRole can browse the global Subjects directory (/subjects). */
 export function canViewSubjects(activeRole: Role): boolean {
-  return (
-    activeRole === "ADMIN" ||
-    activeRole === "MANAGEMENT" ||
-    activeRole === "FACULTY" ||
-    activeRole === "STUDENT"
-  );
+  switch (activeRole) {
+    case "ADMIN":
+    case "MANAGEMENT":
+    case "FACULTY":
+    case "STUDENT":
+      return true;
+    case "GUEST_INSTRUCTOR":
+      return false;
+    default:
+      return assertNeverRole(activeRole);
+  }
 }
 
 /** Returns true when activeRole can unlink Google SSO identities. */
@@ -87,18 +111,23 @@ export function canUnlinkGoogle(activeRole: Role): boolean {
 
 /** Returns true when activeRole grants read access to append-only audit logs (/audit-logs). */
 export function canReadAuditLogs(activeRole: Role): boolean {
-  return activeRole === "ADMIN" || activeRole === "MANAGEMENT";
+  return ELEVATED_ROLES.has(activeRole);
 }
 
 /** Returns roles that actorRole is permitted to assign or revoke under vertical hierarchy. */
 export function assignableRolesForActor(actorRole: Role): Role[] {
-  if (actorRole === "ADMIN") {
-    return [...ALL_ROLES];
+  switch (actorRole) {
+    case "ADMIN":
+      return [...ALL_ROLES];
+    case "MANAGEMENT":
+      return ["FACULTY", "GUEST_INSTRUCTOR", "STUDENT"];
+    case "FACULTY":
+    case "GUEST_INSTRUCTOR":
+    case "STUDENT":
+      return [];
+    default:
+      return assertNeverRole(actorRole);
   }
-  if (actorRole === "MANAGEMENT") {
-    return ["FACULTY", "GUEST_INSTRUCTOR", "STUDENT"];
-  }
-  return [];
 }
 
 /** Returns true when actorRole may mutate targetRoles (MANAGEMENT cannot touch elevated accounts). */
@@ -106,13 +135,18 @@ export function canMutatePerson(
   actorRole: Role,
   targetRoles: readonly Role[],
 ): boolean {
-  if (actorRole === "ADMIN") {
-    return true;
+  switch (actorRole) {
+    case "ADMIN":
+      return true;
+    case "MANAGEMENT":
+      return !targetRoles.some((role) => ELEVATED_ROLES.has(role));
+    case "FACULTY":
+    case "GUEST_INSTRUCTOR":
+    case "STUDENT":
+      return false;
+    default:
+      return assertNeverRole(actorRole);
   }
-  if (actorRole === "MANAGEMENT") {
-    return !targetRoles.some((role) => ELEVATED_ROLES.has(role));
-  }
-  return false;
 }
 
 /** Returns true when role requires a student enrollment_number affiliation. */

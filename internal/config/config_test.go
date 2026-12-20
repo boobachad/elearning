@@ -11,12 +11,30 @@ import (
 
 func setRequiredEnv(t *testing.T) {
 	t.Helper()
+	// Clear optional env vars so parent shell environment never pollutes defaults.
+	for _, k := range []string{
+		"PORT",
+		"S3_REGION",
+		"S3_USE_SSL",
+		"S3_PUBLIC_ENDPOINT",
+		"S3_PUBLIC_USE_SSL",
+		"S3_BUCKET_LOOKUP",
+		"SESSION_COOKIE_SECURE",
+		"SESSION_IDLE_TTL",
+		"SESSION_MAX_TTL",
+		"INSTITUTION_TIMEZONE",
+		"LOG_LEVEL",
+		"MAX_UPLOAD_BYTES",
+		"TRUSTED_PROXIES",
+	} {
+		t.Setenv(k, "")
+	}
 	t.Setenv("DATABASE_URL", "postgres://elearn:pass@localhost:5432/elearn?sslmode=disable")
 	t.Setenv("GOOGLE_CLIENT_ID", "client-id.apps.googleusercontent.com")
 	t.Setenv("S3_ENDPOINT", "localhost:9000")
 	t.Setenv("S3_BUCKET", "elearn")
-	t.Setenv("S3_ACCESS_KEY", "minioadmin")
-	t.Setenv("S3_SECRET_KEY", "minioadmin_dev_password")
+	t.Setenv("S3_ACCESS_KEY", "seaweedadmin")
+	t.Setenv("S3_SECRET_KEY", "seaweedadmin_dev_password")
 }
 
 func TestLoadSuccessWithDefaults(t *testing.T) {
@@ -57,12 +75,34 @@ func TestLoadSuccessWithDefaults(t *testing.T) {
 	if cfg.InstitutionLocation == nil || cfg.InstitutionLocation.String() != "UTC" {
 		t.Fatalf("expected default InstitutionLocation UTC, got %v", cfg.InstitutionLocation)
 	}
+	if cfg.S3BucketLookup != config.S3BucketLookupAuto {
+		t.Fatalf("expected default S3BucketLookup auto, got %q", cfg.S3BucketLookup)
+	}
+	if cfg.MaxUploadBytes != 200*1024*1024 {
+		t.Fatalf("expected default MaxUploadBytes 200 MiB, got %d", cfg.MaxUploadBytes)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("expected empty default TrustedProxies, got %v", cfg.TrustedProxies)
+	}
+}
+
+func TestLoadAllowsEmptyGoogleClientID(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setRequiredEnv(t)
+	t.Setenv("GOOGLE_CLIENT_ID", "   ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected empty GOOGLE_CLIENT_ID to succeed, got %v", err)
+	}
+	if cfg.GoogleClientID != "" {
+		t.Fatalf("expected trimmed empty GoogleClientID, got %q", cfg.GoogleClientID)
+	}
 }
 
 func TestLoadFailsOnMissingRequiredEnv(t *testing.T) {
 	required := []string{
 		"DATABASE_URL",
-		"GOOGLE_CLIENT_ID",
 		"S3_ENDPOINT",
 		"S3_BUCKET",
 		"S3_ACCESS_KEY",
@@ -88,6 +128,7 @@ func TestLoadParsesDotEnvAndFailsOnMalformedDotEnv(t *testing.T) {
 	t.Chdir(dir)
 
 	// Clear env vars so values come from .env.
+	setRequiredEnv(t)
 	for _, k := range []string{"DATABASE_URL", "GOOGLE_CLIENT_ID", "S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY"} {
 		t.Setenv(k, "")
 	}
@@ -181,5 +222,39 @@ func TestLoadRejectsInvalidTypedValues(t *testing.T) {
 	}
 	if cfg.S3Endpoint != "seaweedfs:8333" || cfg.S3PublicEndpoint != "127.0.0.1:8333" || !cfg.S3PublicUseSSL {
 		t.Fatalf("unexpected S3 public config: %+v", cfg)
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("S3_PUBLIC_ENDPOINT", "")
+	t.Setenv("S3_PUBLIC_USE_SSL", "")
+	t.Setenv("INSTITUTION_TIMEZONE", "UTC")
+	t.Setenv("S3_BUCKET_LOOKUP", "invalid")
+	if _, err := config.Load(); err == nil {
+		t.Fatalf("expected invalid S3_BUCKET_LOOKUP to fail")
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("S3_BUCKET_LOOKUP", "PATH")
+	t.Setenv("MAX_UPLOAD_BYTES", "10485760")
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.5")
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatalf("expected valid S3_BUCKET_LOOKUP/MAX_UPLOAD_BYTES/TRUSTED_PROXIES, got %v", err)
+	}
+	if cfg.S3BucketLookup != config.S3BucketLookupPath || cfg.MaxUploadBytes != 10485760 || len(cfg.TrustedProxies) != 2 {
+		t.Fatalf("unexpected parsed security/upload config: %+v", cfg)
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("MAX_UPLOAD_BYTES", "0")
+	if _, err := config.Load(); err == nil {
+		t.Fatalf("expected MAX_UPLOAD_BYTES=0 to fail")
+	}
+
+	setRequiredEnv(t)
+	t.Setenv("MAX_UPLOAD_BYTES", "")
+	t.Setenv("TRUSTED_PROXIES", "not-an-ip")
+	if _, err := config.Load(); err == nil {
+		t.Fatalf("expected invalid TRUSTED_PROXIES to fail")
 	}
 }

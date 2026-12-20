@@ -1,34 +1,23 @@
 import { Clock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { formatTimestamp } from "@/lib/date";
 
-export interface CountdownClockProps {
-  mode: "elapsed" | "remaining";
-  startedAt?: string | null;
-  editableUntil?: string | null;
-  variant?: "compact" | "banner";
-}
+export type CountdownClockProps =
+  | {
+      mode: "elapsed";
+      startedAt: string;
+      variant?: "compact" | "banner";
+      serverOffsetMs?: number;
+    }
+  | {
+      mode: "remaining";
+      editableUntil: string | null;
+      variant?: "compact" | "banner";
+      serverOffsetMs?: number;
+      onExpire?: () => void;
+    };
 
-function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) {
-    return "—";
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatElapsed(
-  startedAt: string | null | undefined,
-  nowMs: number,
-): string {
+function formatElapsed(startedAt: string, nowMs: number): string {
   if (!startedAt) {
     return "—";
   }
@@ -46,10 +35,7 @@ function formatElapsed(
   return `${hours}:${minutes}:${seconds}`;
 }
 
-function formatRemaining(
-  editableUntil: string | null | undefined,
-  nowMs: number,
-): string {
+function formatRemaining(editableUntil: string | null, nowMs: number): string {
   if (!editableUntil) {
     return "window expired";
   }
@@ -74,38 +60,102 @@ function formatRemaining(
   return `${seconds}s remaining`;
 }
 
-/** Isolated 1-second timer leaf for LIVE elapsed and ENDED 24h edit countdowns. */
-export function CountdownClock({
-  mode,
-  startedAt,
-  editableUntil,
-  variant = "compact",
-}: CountdownClockProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+/** Isolated 1-second timer leaf for LIVE elapsed and ENDED 24h edit countdowns with visibility/online re-sync and expiry callback. */
+export function CountdownClock(props: CountdownClockProps) {
+  const { mode, variant = "compact", serverOffsetMs = 0 } = props;
+  const startedAt = mode === "elapsed" ? props.startedAt : undefined;
+  const editableUntil = mode === "remaining" ? props.editableUntil : undefined;
+  const onExpire = mode === "remaining" ? props.onExpire : undefined;
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+  const expiredFiredRef = useRef(false);
+
+  const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
 
   useEffect(() => {
+    expiredFiredRef.current = false;
+    const readNow = () => Date.now() + serverOffsetMs;
+
+    if (mode === "elapsed") {
+      if (!startedAt || Number.isNaN(Date.parse(startedAt))) {
+        return;
+      }
+      const syncNow = () => setNowMs(readNow());
+      const timer = window.setInterval(syncNow, 1000);
+      const handleVisibility = () => {
+        if (document.visibilityState === "visible") {
+          syncNow();
+        }
+      };
+      document.addEventListener("visibilitychange", handleVisibility);
+      window.addEventListener("online", syncNow);
+      return () => {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", handleVisibility);
+        window.removeEventListener("online", syncNow);
+      };
+    }
+
+    const targetMs = editableUntil ? Date.parse(editableUntil) : Number.NaN;
+    if (Number.isNaN(targetMs)) {
+      return;
+    }
+
+    const checkTick = (): boolean => {
+      const nextNow = readNow();
+      setNowMs(nextNow);
+      if (nextNow >= targetMs) {
+        if (!expiredFiredRef.current) {
+          expiredFiredRef.current = true;
+          onExpireRef.current?.();
+        }
+        return true;
+      }
+      return false;
+    };
+
+    if (checkTick()) {
+      return;
+    }
+
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (checkTick()) {
+        window.clearInterval(timer);
+      }
     }, 1000);
+
+    const handleResync = () => {
+      if (document.visibilityState === "hidden") {
+        return;
+      }
+      if (checkTick()) {
+        window.clearInterval(timer);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResync);
+    window.addEventListener("online", handleResync);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleResync);
+      window.removeEventListener("online", handleResync);
     };
-  }, []);
+  }, [mode, startedAt, editableUntil, serverOffsetMs]);
 
   if (mode === "elapsed") {
     return (
       <span className="mono-id inline-flex items-center gap-1 rounded-xs border border-status-green-border/40 bg-status-green-soft px-2 py-0.5 text-xs font-medium text-status-green-text tabular-nums">
         <Clock className="h-3 w-3" aria-hidden="true" />
-        <span>{formatElapsed(startedAt, nowMs)}</span>
+        <span>{formatElapsed(props.startedAt, nowMs)}</span>
       </span>
     );
   }
 
-  const remaining = formatRemaining(editableUntil, nowMs);
+  const remaining = formatRemaining(props.editableUntil, nowMs);
   if (variant === "banner") {
     return (
       <span className="tabular-nums">
-        Editable until {formatTimestamp(editableUntil)} ({remaining}).
+        Editable until {formatTimestamp(props.editableUntil)} ({remaining}).
       </span>
     );
   }

@@ -30,7 +30,7 @@ var (
 	sharedEndpoint string
 	sharedAccess   string
 	sharedSecret   string
-	sharedErr      error
+	errShared      error
 )
 
 // Endpoint returns an S3-compatible endpoint, credentials, and an isolated bucket name for the test.
@@ -52,7 +52,7 @@ func Endpoint(t *testing.T, bucketPrefix string) (endpoint, accessKey, secretKey
 		req := testcontainers.ContainerRequest{
 			Image:        DefaultImage,
 			ExposedPorts: []string{"8333/tcp"},
-			Cmd:          []string{"mini", "-dir=/data", "-admin.allowInsecureBind=false"},
+			Cmd:          []string{"mini", "-dir=/data", "-admin.allowInsecureBind=false", "-webdav=false"},
 			Env: map[string]string{
 				"AWS_ACCESS_KEY_ID":     DefaultAccessKey,
 				"AWS_SECRET_ACCESS_KEY": DefaultSecretKey,
@@ -67,18 +67,18 @@ func Endpoint(t *testing.T, bucketPrefix string) (endpoint, accessKey, secretKey
 			Started:          true,
 		})
 		if err != nil {
-			sharedErr = fmt.Errorf("start seaweedfs container: %w", err)
+			errShared = fmt.Errorf("start seaweedfs container: %w", err)
 			return
 		}
 
 		host, err := ctr.Host(ctx)
 		if err != nil {
-			sharedErr = fmt.Errorf("resolve seaweedfs host: %w", err)
+			errShared = fmt.Errorf("resolve seaweedfs host: %w", err)
 			return
 		}
 		mappedPort, err := ctr.MappedPort(ctx, "8333/tcp")
 		if err != nil {
-			sharedErr = fmt.Errorf("resolve seaweedfs S3 port: %w", err)
+			errShared = fmt.Errorf("resolve seaweedfs S3 port: %w", err)
 			return
 		}
 
@@ -87,8 +87,8 @@ func Endpoint(t *testing.T, bucketPrefix string) (endpoint, accessKey, secretKey
 		sharedSecret = DefaultSecretKey
 	})
 
-	if sharedErr != nil {
-		t.Fatalf("initialize test s3 endpoint: %v", sharedErr)
+	if errShared != nil {
+		t.Fatalf("initialize test s3 endpoint: %v", errShared)
 	}
 
 	prefix := strings.TrimSpace(bucketPrefix)

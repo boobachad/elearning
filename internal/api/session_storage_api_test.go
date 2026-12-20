@@ -6,94 +6,23 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/config"
-	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
-	"github.com/boobachad/elearning/internal/storage/s3test"
-	"github.com/boobachad/elearning/web"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/api/idtoken"
 )
-
-func newSessionStorageTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool, string) {
-	t.Helper()
-	ctx := context.Background()
-	pool := pgtest.NewPool(t)
-	s3Endpoint, accessKey, secretKey, bucket := s3test.Endpoint(t, "apitest")
-
-	minioClient, err := storage.NewMinIOClient(config.Config{
-		S3Endpoint:  s3Endpoint,
-		S3Bucket:    bucket,
-		S3AccessKey: accessKey,
-		S3SecretKey: secretKey,
-		S3Region:    "us-east-1",
-		S3UseSSL:    false,
-	})
-	if err != nil {
-		t.Fatalf("NewMinIOClient: %v", err)
-	}
-	storageSvc := storage.NewService(pool, minioClient, bucket)
-	if err := storageSvc.EnsureBucket(ctx); err != nil {
-		t.Fatalf("EnsureBucket: %v", err)
-	}
-	sessionSvc := session.NewService(pool, storageSvc, time.UTC)
-
-	authSvc := auth.NewService(pool, auth.Config{
-		GoogleClientID: "test-google-client",
-		SessionIdleTTL: 14 * 24 * time.Hour,
-		SessionMaxTTL:  30 * 24 * time.Hour,
-	})
-	authSvc.ValidateIDToken = func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
-		emails := map[string]struct{ sub, email string }{
-			"admin-tok":   {sub: "sub-admin", email: "admin@example.edu"},
-			"faculty-tok": {sub: "sub-faculty", email: "faculty@example.edu"},
-			"peer-tok":    {sub: "sub-peer", email: "peer@example.edu"},
-			"student-tok": {sub: "sub-student", email: "student@example.edu"},
-		}
-		if entry, ok := emails[token]; ok {
-			return &idtoken.Payload{
-				Subject: entry.sub,
-				Claims:  map[string]any{"email": entry.email, "email_verified": true},
-			}, nil
-		}
-		return nil, errors.New("bad token")
-	}
-
-	router := api.NewRouter(api.RouterOptions{
-		Pool:                pool,
-		WebFS:               web.DistFS,
-		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
-		InstitutionLocation: time.UTC,
-		S3Endpoint:          s3Endpoint,
-		S3UseSSL:            false,
-		AuthService:         authSvc,
-		PersonService:       person.NewService(pool, time.UTC),
-		AcademicService:     academic.NewService(pool, time.UTC),
-		StorageService:      storageSvc,
-		SessionService:      sessionSvc,
-	})
-
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
-	return srv, pool, s3Endpoint
-}
 
 func apiSHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -165,7 +94,10 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr2 := person.NewService(pool, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
 	facEmp := "FAC-API-1"
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Faculty Author", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &facEmp,
@@ -181,7 +113,7 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 	enr := "ENR-API-1"
 	stu, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Student Viewer", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr,
-	});
+	})
 	if err != nil {
 		t.Fatalf("create student: %v", err)
 	}
@@ -396,7 +328,10 @@ func TestSessionsPaginationAndCalendarSummaryHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr3 := person.NewService(pool, time.UTC)
+	if svcErr3 != nil {
+		panic(svcErr3)
+	}
 	facEmp := "FAC-CAL-1"
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Faculty Cal", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &facEmp,
@@ -540,7 +475,10 @@ func TestSubBatchSessionsParallelLiveLockAndTenureHTTP(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr4 := person.NewService(pool, time.UTC)
+	if svcErr4 != nil {
+		panic(svcErr4)
+	}
 	facEmp := "FAC-SB-API"
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Faculty SB", Email: "faculty-sb@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &facEmp,

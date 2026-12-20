@@ -1,9 +1,13 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ==========================================================================
-   newelearn v2 — Editorial Academic Ledger (Tailwind CSS v4)
+   eLearn — Calm Editorial LMS Workspace (Tailwind CSS v4)
    Strict CSP compliant (font-src 'self'), zero runtime CSS-in-JS,
-   zero-CLS metric-override fallbacks, and GPU-only micro-motion.
+   zero-CLS metric-override fallbacks, View Transitions API theme reveal,
+   and GPU-only Emil Kowalski micro-motion.
    ========================================================================== */
 
 /* 1. Self-Hosted Fonts (web/public/fonts/)
@@ -60,7 +64,7 @@
    -------------------------------------------------------------------------- */
 @font-face {
   font-family: "Public Sans Fallback";
-  src: local("Arial");
+  src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
   size-adjust: 102%;
   ascent-override: 92%;
   descent-override: 22%;
@@ -69,7 +73,7 @@
 
 @font-face {
   font-family: "Newsreader Fallback";
-  src: local("Georgia");
+  src: local("Georgia"), local("Liberation Serif"), local("DejaVu Serif");
   size-adjust: 93.88%;
   ascent-override: 78%;
   descent-override: 22%;
@@ -78,22 +82,23 @@
 
 @font-face {
   font-family: "JetBrains Mono Fallback";
-  src: local("Courier New");
+  src:
+    local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono");
   size-adjust: 99.98%;
   ascent-override: 102.02%;
   descent-override: 30%;
   line-gap-override: 0%;
 }
 
-/* 3. Tailwind v4 Design Tokens (1:1 parity with docs/DESIGN.md)
+/* 3. Tailwind v4 Design Tokens
    -------------------------------------------------------------------------- */
 @theme {
-  /* Primary Action (True One-Accent Restraint — WCAG AAA > 8:1 on white) */
+  /* Primary Action (Light mode — crisp institutional ink/navy) */
   --color-primary: #164e87;
   --color-primary-hover: #0f3a66;
   --color-primary-soft: #dce9f5;
 
-  /* Unified Warm Tonal Chrome, Paper & Ink */
+  /* Warm Paper Light Chrome & Ink */
   --color-rail-surface: #efede7;
   --color-rail-hover: #e6e3da;
   --color-canvas: #f7f6f2;
@@ -108,9 +113,10 @@
 
   /* Translucent Hairline & Visible Control Stroke (>= 3:1 non-text contrast) */
   --color-border-hairline: color-mix(in oklch, #1a1c1e 9%, transparent);
+  --color-border-strong: color-mix(in oklch, #1a1c1e 16%, transparent);
   --color-border-control: #6f747a;
 
-  /* Semantic Status Tokens (Two-Step Wash + High-Contrast Text + Border) */
+  /* Semantic Status Tokens */
   --color-status-green-text: #005a32;
   --color-status-green-soft: #e6f4ea;
   --color-status-green-border: #2e8540;
@@ -139,24 +145,141 @@
     "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, SFMono-Regular,
     Menlo, Monaco, Consolas, monospace;
 
-  /* Concentric Radius Scale (outer - padding = inner) */
+  /* Concentric Radius Scale */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 9999px;
 
-  /* Optical Micro-Elevation & Floating Overlays (Zero Resting Card Shadows) */
-  --shadow-control:
-    0 1px 2px rgba(26, 28, 30, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-primary:
-    0 1px 2px rgba(15, 58, 102, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --shadow-popover:
-    0 8px 24px -4px rgba(26, 28, 30, 0.12),
-    0 2px 6px -1px rgba(26, 28, 30, 0.06);
-
   /* Motion Curves (GPU-only transform/opacity) */
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@theme inline {
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-ink-body);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-ink-body);
+  --color-popover: var(--color-surface);
+  --color-popover-foreground: var(--color-ink-body);
+  --color-primary-foreground: var(--color-surface);
+  --color-secondary: var(--color-surface-muted);
+  --color-secondary-foreground: var(--color-ink-strong);
+  --color-muted: var(--color-surface-muted);
+  --color-muted-foreground: var(--color-ink-muted);
+  --color-accent: var(--color-surface-tint);
+  --color-accent-foreground: var(--color-ink-strong);
+  --color-destructive: var(--color-status-red-text);
+  --color-destructive-foreground: var(--color-surface);
+  --color-border: var(--color-border-hairline);
+  --color-input: var(--color-border-control);
+  --color-ring: var(--color-primary);
+}
+
+/* Runtime-reactive elevation variables (avoids Tailwind v4 static shadow inlining) */
+:root {
+  --elev-control: 0 1px 2px rgba(26, 28, 30, 0.05);
+  --elev-card:
+    0 1px 2px rgba(26, 28, 30, 0.03), 0 1px 1px rgba(26, 28, 30, 0.02);
+  --elev-card-hover:
+    0 4px 12px -2px rgba(26, 28, 30, 0.07), 0 1px 3px rgba(26, 28, 30, 0.04);
+  --elev-primary: 0 1px 2px rgba(15, 58, 102, 0.2);
+  --elev-popover:
+    0 8px 24px -4px rgba(26, 28, 30, 0.12),
+    0 2px 6px -1px rgba(26, 28, 30, 0.06);
+}
+
+/* True Neutral Charcoal Dark Mode (Geist / shadcn Neutral — zero blue cast, WCAG 2.1 AA) */
+:root[data-theme="dark"] {
+  --color-primary: #ededed;
+  --color-primary-hover: #d4d4d4;
+  --color-primary-soft: #262626;
+
+  --color-rail-surface: #0f0f0f;
+  --color-rail-hover: #1a1a1a;
+  --color-canvas: #0a0a0a;
+  --color-canvas-well: #111111;
+  --color-surface: #141414;
+  --color-surface-muted: #1f1f1f;
+  --color-surface-tint: #222222;
+
+  --color-ink-strong: #ededed;
+  --color-ink-body: #c4c4c4;
+  --color-ink-muted: #8a8a8a;
+
+  --color-border-hairline: rgba(255, 255, 255, 0.09);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+  --color-border-control: #666666;
+
+  --color-status-green-text: #4ade80;
+  --color-status-green-soft: #0f2419;
+  --color-status-green-border: #256f46;
+
+  --color-status-amber-text: #f5b95b;
+  --color-status-amber-soft: #261d0f;
+  --color-status-amber-border: #9a6518;
+
+  --color-status-slate-text: #a3a3a3;
+  --color-status-slate-soft: #1f1f1f;
+  --color-status-slate-border: #525252;
+
+  --color-status-teal-text: #5eead4;
+  --color-status-teal-soft: #102424;
+
+  --color-status-red-text: #f87171;
+  --color-status-red-soft: #291314;
+  --color-status-red-border: #9e3232;
+
+  --elev-control: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --elev-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --elev-card-hover: 0 6px 18px -4px rgba(0, 0, 0, 0.52);
+  --elev-primary: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --elev-popover:
+    0 14px 36px -6px rgba(0, 0, 0, 0.65), 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+}
+
+@layer utilities {
+  .shadow-control {
+    box-shadow: var(--elev-control);
+  }
+  .shadow-card {
+    box-shadow: var(--elev-card);
+  }
+  .shadow-primary {
+    box-shadow: var(--elev-primary);
+  }
+  .shadow-popover {
+    box-shadow: var(--elev-popover);
+  }
+}
+
+/* View Transitions API theme reveal: disable default root crossfade so the
+   origin-aware circular clip-path expands cleanly over the old frame. */
+:root[data-theme-transition="true"]::view-transition-old(root),
+:root[data-theme-transition="true"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-theme-transition="true"]::view-transition-old(root) {
+  z-index: 1;
+}
+
+:root[data-theme-transition="true"]::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* Fallback atomic theme swap when View Transitions API is unavailable or skipped. */
+:root.theme-switching,
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none;
+  animation-duration: 0s;
 }
 
 /* 4. Base Layer — Document Defaults, Accessibility & Native Dialogs
@@ -170,11 +293,9 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    color-scheme: light;
-  }
-
-  html {
+    color-scheme: light dark;
     scrollbar-gutter: stable;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -182,6 +303,38 @@
     background-color: var(--color-canvas);
     color: var(--color-ink-body);
     margin: 0;
+  }
+
+  @media (pointer: fine) {
+    html,
+    body {
+      overscroll-behavior: none;
+    }
+  }
+
+  /* Native-feeling touch controls: kill 300ms double-tap delay & accidental text selection */
+  button,
+  a,
+  [role="button"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"],
+  summary {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Prevent iOS Safari auto-zoom on inputs without disabling pinch-zoom */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 
   /* Universal Keyboard Focus Indicator (>= 3:1 contrast) */
@@ -203,28 +356,6 @@
     font-family: var(--font-mono);
     font-variant-ligatures: none;
   }
-
-  /* Native <dialog> Modals, Command Palette (Cmd+K) & Slide-Over Drawers */
-  dialog {
-    background-color: var(--color-surface);
-    color: var(--color-ink-body);
-    border: 1px solid var(--color-border-hairline);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-popover);
-    padding: 0;
-  }
-
-  dialog::backdrop {
-    background-color: color-mix(in oklch, #1a1c1e 38%, transparent);
-    backdrop-filter: blur(2px);
-  }
-
-  /* Progressive View Transitions (120ms calm cross-fade) */
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 120ms;
-    animation-timing-function: var(--ease-snappy);
-  }
 }
 
 /* 5. Component & Performance Primitives
@@ -233,18 +364,89 @@
   /* Tactile press feedback for primary & secondary buttons */
   .btn-tactile {
     transition:
-      background-color 140ms var(--ease-snappy),
-      border-color 140ms var(--ease-snappy),
-      transform 120ms var(--ease-snappy);
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out),
+      color 140ms var(--ease-out),
+      box-shadow 140ms var(--ease-out),
+      transform 160ms var(--ease-out);
   }
 
   .btn-tactile:active:not(:disabled) {
-    transform: scale(0.985);
+    transform: scale(0.97);
+  }
+
+  /* Contextual blur + scale + rotate icon morph for ThemeToggle */
+  .theme-icon-glyph {
+    transition:
+      opacity 220ms var(--ease-out),
+      transform 260ms var(--ease-out),
+      filter 220ms var(--ease-out);
+    will-change: transform, opacity, filter;
+  }
+
+  .theme-icon-sun[data-active="true"] {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: blur(0px);
+  }
+
+  .theme-icon-sun[data-active="false"] {
+    opacity: 0;
+    transform: scale(0.45) rotate(-45deg);
+    filter: blur(3px);
+  }
+
+  .theme-icon-moon[data-active="true"] {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: blur(0px);
+  }
+
+  .theme-icon-moon[data-active="false"] {
+    opacity: 0;
+    transform: scale(0.45) rotate(45deg);
+    filter: blur(3px);
+  }
+
+  /* Editorial workspace display titles (Newsreader) */
+  .page-title {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--color-ink-strong);
+  }
+
+  /* Subtle elevated card surfaces & touch-safe hover affordance */
+  .card-surface {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border-hairline);
+    border-radius: var(--radius-md);
+    box-shadow: var(--elev-card);
+  }
+
+  .card-interactive {
+    transition:
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      box-shadow 180ms var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .card-interactive:hover {
+      border-color: var(--color-border-strong);
+      box-shadow: var(--elev-card-hover);
+    }
+  }
+
+  /* Sidebar collapsible rail transition */
+  .sidebar-rail {
+    transition: width 200ms var(--ease-out);
   }
 
   /* Editorial Reading Sheet Prose (SessionDetailPage only) */
   .prose-ledger {
-    max-width: 68ch;
+    max-width: 65ch;
     color: var(--color-ink-body);
     font-size: 1rem;
     line-height: 1.68;
@@ -310,9 +512,9 @@
     line-height: 1.5;
   }
 
-  /* Uppercase non-interactive section eyebrows (True One-Accent Rule) */
+  /* Uppercase non-interactive section eyebrows */
   .eyebrow-label {
-    font-size: 0.75rem;
+    font-size: 0.6875rem;
     font-weight: 600;
     line-height: 1.333;
     letter-spacing: 0.08em;
@@ -320,11 +522,11 @@
     color: var(--color-ink-muted);
   }
 
-  /* GPU-friendly CSS Grid accordion transition (zero height animation) */
+  /* CSS Grid accordion transition */
   .accordion-grid {
     display: grid;
     grid-template-rows: 0fr;
-    transition: grid-template-rows 160ms var(--ease-snappy);
+    transition: grid-template-rows 180ms var(--ease-out);
   }
 
   .accordion-grid[data-open="true"] {
@@ -352,22 +554,76 @@
     font-variant-ligatures: none;
     font-variant-numeric: tabular-nums;
   }
+
+  .scrollbar-stable {
+    scrollbar-gutter: stable;
+  }
+
+  /* Syntax highlighting tokens */
+  .hljs {
+    color: var(--color-ink-body);
+    background: transparent;
+  }
+  .hljs-comment,
+  .hljs-quote {
+    color: var(--color-ink-muted);
+    font-style: italic;
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-meta .hljs-keyword {
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+  .hljs-string,
+  .hljs-doctag,
+  .hljs-regexp {
+    color: var(--color-status-green-text);
+  }
+  .hljs-number,
+  .hljs-literal,
+  .hljs-variable,
+  .hljs-template-variable,
+  .hljs-attr {
+    color: var(--color-status-amber-text);
+  }
+  .hljs-title,
+  .hljs-section,
+  .hljs-type,
+  .hljs-built_in {
+    color: var(--color-status-teal-text);
+    font-weight: 500;
+  }
+  .hljs-deletion {
+    color: var(--color-status-red-text);
+    background-color: var(--color-status-red-soft);
+  }
+  .hljs-addition {
+    color: var(--color-status-green-text);
+    background-color: var(--color-status-green-soft);
+  }
 }
 
-/* 6. Reduced Motion Safety (Honors OS Preference Globally — unlayered beats @layer)
+/* 6. Reduced Motion Safety
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
     transition-duration: 0.01ms;
-    scroll-behavior: auto;
   }
 
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none;
+  .btn-tactile:active:not(:disabled) {
+    transform: none;
+  }
+
+  .theme-icon-glyph {
+    filter: none;
   }
 }

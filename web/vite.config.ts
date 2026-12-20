@@ -19,11 +19,25 @@ const PDFJS_CONTENT_TYPES: Record<string, string> = {
   ".otf": "font/otf",
 };
 
+function readPdfjsVersion(pdfjsRoot: string): string {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(pdfjsRoot, "package.json"), "utf8"),
+  ) as { version?: string };
+  if (!pkg.version) {
+    throw new Error("Unable to resolve pdfjs-dist version from package.json");
+  }
+  return pkg.version;
+}
+
 function resolvePdfjsAssetPath(
   pdfjsRoot: string,
+  pdfjsVersion: string,
   requestPath: string,
 ): string | null {
-  const cleanRel = requestPath.replace(/^\/pdfjs\//, "");
+  const versionPrefix = `/pdfjs/${pdfjsVersion}/`;
+  const cleanRel = requestPath.startsWith(versionPrefix)
+    ? requestPath.slice(versionPrefix.length)
+    : requestPath.replace(/^\/pdfjs\//, "");
   if (!cleanRel || cleanRel.includes("\0")) {
     return null;
   }
@@ -55,7 +69,7 @@ function resolvePdfjsAssetPath(
   return candidate;
 }
 
-function pdfjsStaticAssetsPlugin(): Plugin {
+function pdfjsStaticAssetsPlugin(pdfjsVersion: string): Plugin {
   const webRoot = path.dirname(fileURLToPath(import.meta.url));
   const pdfjsRoot = path.resolve(webRoot, "node_modules/pdfjs-dist");
   let outDir = path.resolve(webRoot, "dist");
@@ -82,7 +96,11 @@ function pdfjsStaticAssetsPlugin(): Plugin {
           return;
         }
 
-        const filePath = resolvePdfjsAssetPath(pdfjsRoot, decodedPath);
+        const filePath = resolvePdfjsAssetPath(
+          pdfjsRoot,
+          pdfjsVersion,
+          decodedPath,
+        );
         if (!filePath || !fs.existsSync(filePath)) {
           res.statusCode = 404;
           res.end("Not found");
@@ -104,8 +122,8 @@ function pdfjsStaticAssetsPlugin(): Plugin {
         fs.createReadStream(filePath).pipe(res);
       });
     },
-    closeBundle() {
-      const targetDir = path.resolve(outDir, "pdfjs");
+    writeBundle() {
+      const targetDir = path.resolve(outDir, "pdfjs", pdfjsVersion);
       fs.mkdirSync(targetDir, { recursive: true });
       fs.copyFileSync(
         path.resolve(pdfjsRoot, "build/pdf.worker.min.mjs"),
@@ -120,19 +138,34 @@ function pdfjsStaticAssetsPlugin(): Plugin {
   };
 }
 
+const pdfjsVersion = readPdfjsVersion(
+  path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "node_modules/pdfjs-dist",
+  ),
+);
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
   const analyze = env.ANALYZE === "1";
 
   return {
+    resolve: {
+      alias: {
+        "@": path.resolve(path.dirname(fileURLToPath(import.meta.url)), "src"),
+      },
+    },
+    define: {
+      __PDFJS_VERSION__: JSON.stringify(pdfjsVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
-      pdfjsStaticAssetsPlugin(),
+      pdfjsStaticAssetsPlugin(pdfjsVersion),
       ...(analyze
         ? [
             visualizer({
-              filename: "dist/stats.html",
+              filename: "stats.html",
               gzipSize: true,
               brotliSize: true,
               open: false,
@@ -146,6 +179,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: "127.0.0.1",
       port: 5173,
+      strictPort: true,
       proxy: {
         "/api": "http://127.0.0.1:8080",
         "/health": "http://127.0.0.1:8080",
@@ -154,8 +188,11 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: "dist",
       emptyOutDir: true,
+      sourcemap: false,
       assetsInlineLimit: (filePath) =>
-        filePath.includes("worker") ? false : undefined,
+        filePath.includes("worker") || /\.(woff2?|ttf|otf|eot)$/i.test(filePath)
+          ? false
+          : undefined,
       rollupOptions: {
         output: {
           manualChunks: {

@@ -6,14 +6,19 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/boobachad/elearning/internal/apperr"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/csvutil"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 // GetAcademicGroupRoster resolves the academic group by slug, enforces visibility, and returns its roster.
@@ -30,23 +35,23 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 		return AcademicGroupRoster{}, err
 	}
 
-	rows, err := s.queries.GetAcademicGroupRoster(ctx, pgUUID(group.ID))
+	rows, err := s.queries.GetAcademicGroupRoster(ctx, pgutil.UUID(group.ID))
 	if err != nil {
 		return AcademicGroupRoster{}, fmt.Errorf("get academic group roster: %w", err)
 	}
 	members := make([]RosterMember, 0, len(rows))
 	for _, r := range rows {
-		memID, err := uuidFromPG(r.MembershipID)
+		memID, err := pgutil.UUIDFromPG(r.MembershipID)
 		if err != nil {
 			return AcademicGroupRoster{}, fmt.Errorf("decode membership id: %w", err)
 		}
-		stuID, err := uuidFromPG(r.StudentID)
+		stuID, err := pgutil.UUIDFromPG(r.StudentID)
 		if err != nil {
 			return AcademicGroupRoster{}, fmt.Errorf("decode student id: %w", err)
 		}
 		var subBatch *SubBatchRef
 		if r.SubBatchID.Valid && r.SubBatchName != nil {
-			sbID, sbErr := uuidFromPG(r.SubBatchID)
+			sbID, sbErr := pgutil.UUIDFromPG(r.SubBatchID)
 			if sbErr != nil {
 				return AcademicGroupRoster{}, fmt.Errorf("decode sub_batch id: %w", sbErr)
 			}
@@ -100,9 +105,9 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 		}
 
 		row, insErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
-			AcademicGroupID: pgUUID(groupID),
-			StudentID:       pgUUID(studentID),
-			StartedAt:       pgTimestamptz(startedAt),
+			AcademicGroupID: pgutil.UUID(groupID),
+			StudentID:       pgutil.UUID(studentID),
+			StartedAt:       pgutil.Timestamptz(startedAt),
 		})
 		if insErr != nil {
 			if isUniqueViolation(insErr, "uq_academic_group_memberships_active_student") {
@@ -116,11 +121,11 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 
 		if sbRef != nil {
 			if _, sbInsErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
-				AcademicGroupID:    pgUUID(groupID),
-				SubBatchID:         pgUUID(sbRef.ID),
+				AcademicGroupID:    pgutil.UUID(groupID),
+				SubBatchID:         pgutil.UUID(sbRef.ID),
 				ParentMembershipID: row.ID,
-				StudentID:          pgUUID(studentID),
-				StartedAt:          pgTimestamptz(startedAt),
+				StudentID:          pgutil.UUID(studentID),
+				StartedAt:          pgutil.Timestamptz(startedAt),
 			}); sbInsErr != nil {
 				return classifyPlacementConstraintError(fmt.Errorf("create initial sub-batch membership: %w", sbInsErr))
 			}
@@ -140,6 +145,41 @@ func (s *Service) CreateInitialPlacement(ctx context.Context, studentID, groupID
 	return placement, nil
 }
 
+func (s *Service) validatePlacementTargetAndLockActiveTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	studentID, targetGroupID uuid.UUID,
+	subBatchID *uuid.UUID,
+) (db.AcademicGroupMembership, uuid.UUID, *SubBatchRef, error) {
+	if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
+		return db.AcademicGroupMembership{}, uuid.Nil, nil, valErr
+	}
+	if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
+		return db.AcademicGroupMembership{}, uuid.Nil, nil, grpErr
+	}
+	var sbRef *SubBatchRef
+	if subBatchID != nil {
+		ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, targetGroupID, *subBatchID)
+		if sbErr != nil {
+			return db.AcademicGroupMembership{}, uuid.Nil, nil, sbErr
+		}
+		sbRef = &ref
+	}
+
+	active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgutil.UUID(studentID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.AcademicGroupMembership{}, uuid.Nil, nil, conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
+		}
+		return db.AcademicGroupMembership{}, uuid.Nil, nil, fmt.Errorf("lock active placement: %w", err)
+	}
+	currentGroupID, err := pgutil.UUIDFromPG(active.AcademicGroupID)
+	if err != nil {
+		return db.AcademicGroupMembership{}, uuid.Nil, nil, fmt.Errorf("decode current academic group id: %w", err)
+	}
+	return active, currentGroupID, sbRef, nil
+}
+
 // TransitionPlacement (Progression) atomically closes the student's active membership at effectiveAt
 // and opens a new membership in targetGroupID starting at effectiveAt.
 func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGroupID uuid.UUID, effectiveAt time.Time, subBatchID *uuid.UUID) (StudentPlacement, error) {
@@ -151,76 +191,40 @@ func (s *Service) TransitionPlacement(ctx context.Context, studentID, targetGrou
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
-			return valErr
-		}
-		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
-			return grpErr
-		}
-		var sbRef *SubBatchRef
-		if subBatchID != nil {
-			ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, targetGroupID, *subBatchID)
-			if sbErr != nil {
-				return sbErr
-			}
-			sbRef = &ref
-		}
-
-		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(studentID))
+		active, currentGroupID, sbRef, err := s.validatePlacementTargetAndLockActiveTx(ctx, qtx, studentID, targetGroupID, subBatchID)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
-			}
-			return fmt.Errorf("lock active placement: %w", err)
-		}
-
-		currentGroupID, err := uuidFromPG(active.AcademicGroupID)
-		if err != nil {
-			return fmt.Errorf("decode current academic group id: %w", err)
+			return err
 		}
 		if currentGroupID == targetGroupID {
 			return conflictError(ErrCodeAlreadyInTargetGroup, "Student is already placed in the target academic group")
 		}
-
 		if err := closeActiveChildSubBatchTx(ctx, qtx, active.ID, effectiveAt); err != nil {
 			return err
 		}
 
 		if _, closeErr := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
 			ID:      active.ID,
-			EndedAt: pgTimestamptz(effectiveAt),
+			EndedAt: pgutil.Timestamptz(effectiveAt),
 		}); closeErr != nil {
-			if isCheckViolation(closeErr) {
-				return badRequestError(ErrCodeInvalidPlacementInterval, "effective_at must be strictly after the current placement started_at")
-			}
-			if isExclusionViolation(closeErr) {
-				return conflictError(ErrCodePlacementOverlap, "Closed placement interval overlaps another membership")
-			}
-			return fmt.Errorf("close active placement: %w", closeErr)
+			return classifyPlacementConstraintError(fmt.Errorf("close active placement: %w", closeErr))
 		}
 
 		row, insErr := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
-			AcademicGroupID: pgUUID(targetGroupID),
-			StudentID:       pgUUID(studentID),
-			StartedAt:       pgTimestamptz(effectiveAt),
+			AcademicGroupID: pgutil.UUID(targetGroupID),
+			StudentID:       pgutil.UUID(studentID),
+			StartedAt:       pgutil.Timestamptz(effectiveAt),
 		})
 		if insErr != nil {
-			if isExclusionViolation(insErr) {
-				return conflictError(ErrCodePlacementOverlap, "New placement interval overlaps an existing academic group membership")
-			}
-			if isCheckViolation(insErr) {
-				return badRequestError(ErrCodeInvalidPlacementInterval, "Invalid placement interval")
-			}
-			return fmt.Errorf("open target placement: %w", insErr)
+			return classifyPlacementConstraintError(fmt.Errorf("open target placement: %w", insErr))
 		}
 
 		if sbRef != nil {
 			if _, sbInsErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
-				AcademicGroupID:    pgUUID(targetGroupID),
-				SubBatchID:         pgUUID(sbRef.ID),
+				AcademicGroupID:    pgutil.UUID(targetGroupID),
+				SubBatchID:         pgutil.UUID(sbRef.ID),
 				ParentMembershipID: row.ID,
-				StudentID:          pgUUID(studentID),
-				StartedAt:          pgTimestamptz(effectiveAt),
+				StudentID:          pgutil.UUID(studentID),
+				StartedAt:          pgutil.Timestamptz(effectiveAt),
 			}); sbInsErr != nil {
 				return classifyPlacementConstraintError(fmt.Errorf("open target sub-batch membership: %w", sbInsErr))
 			}
@@ -251,106 +255,20 @@ func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGrou
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if valErr := validatePersonHasActiveRole(ctx, qtx, studentID, auth.RoleStudent); valErr != nil {
-			return valErr
-		}
-		if grpErr := s.ensureTargetGroupOpen(ctx, qtx, targetGroupID); grpErr != nil {
-			return grpErr
-		}
-		var sbRef *SubBatchRef
-		if opts.SubBatchID != nil {
-			ref, sbErr := validateSubBatchInGroupTx(ctx, qtx, targetGroupID, *opts.SubBatchID)
-			if sbErr != nil {
-				return sbErr
-			}
-			sbRef = &ref
-		}
-
-		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(studentID))
+		active, currentGroupID, sbRef, err := s.validatePlacementTargetAndLockActiveTx(ctx, qtx, studentID, targetGroupID, opts.SubBatchID)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
-			}
-			return fmt.Errorf("lock active placement: %w", err)
-		}
-		currentGroupID, err := uuidFromPG(active.AcademicGroupID)
-		if err != nil {
-			return fmt.Errorf("decode current academic group id: %w", err)
+			return err
 		}
 
 		var row db.AcademicGroupMembership
 		if currentGroupID != targetGroupID {
-			// Delete child sub-batch rows before updating academic_group_id to satisfy composite FKs.
-			if delErr := qtx.DeleteAllSubBatchMembershipsByParentID(ctx, active.ID); delErr != nil {
-				return fmt.Errorf("clear child sub-batch memberships on group correction: %w", delErr)
-			}
-			updRow, updErr := qtx.CorrectStudentMembershipGroup(ctx, db.CorrectStudentMembershipGroupParams{
-				ID:              active.ID,
-				AcademicGroupID: pgUUID(targetGroupID),
-			})
-			if updErr != nil {
-				return fmt.Errorf("correct student placement: %w", updErr)
-			}
-			row = updRow
-			if sbRef != nil {
-				if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
-					AcademicGroupID:    pgUUID(targetGroupID),
-					SubBatchID:         pgUUID(sbRef.ID),
-					ParentMembershipID: row.ID,
-					StudentID:          pgUUID(studentID),
-					StartedAt:          row.StartedAt,
-				}); insErr != nil {
-					return classifyPlacementConstraintError(fmt.Errorf("create corrected sub-batch membership: %w", insErr))
-				}
-			}
+			row, err = correctPlacementCrossGroupTx(ctx, qtx, active, studentID, targetGroupID, sbRef)
 		} else {
 			row = active
-			switch {
-			case opts.ClearSubBatch:
-				if delErr := qtx.DeleteActiveSubBatchMembershipByParentID(ctx, active.ID); delErr != nil {
-					return fmt.Errorf("delete active sub-batch membership: %w", delErr)
-				}
-			case sbRef != nil:
-				_, updSBErr := qtx.UpdateActiveSubBatchMembershipSubBatch(ctx, db.UpdateActiveSubBatchMembershipSubBatchParams{
-					ParentMembershipID: active.ID,
-					SubBatchID:         pgUUID(sbRef.ID),
-				})
-				if updSBErr != nil {
-					if !errors.Is(updSBErr, pgx.ErrNoRows) {
-						return fmt.Errorf("swap active sub-batch membership: %w", updSBErr)
-					}
-					nextStart, nextErr := qtx.GetNextSubBatchStartedAtByParentID(ctx, db.GetNextSubBatchStartedAtByParentIDParams{
-						ParentMembershipID: active.ID,
-						Fallback:           active.StartedAt,
-					})
-					if nextErr != nil {
-						return fmt.Errorf("compute next sub-batch started_at: %w", nextErr)
-					}
-					if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
-						AcademicGroupID:    pgUUID(targetGroupID),
-						SubBatchID:         pgUUID(sbRef.ID),
-						ParentMembershipID: active.ID,
-						StudentID:          pgUUID(studentID),
-						StartedAt:          nextStart,
-					}); insErr != nil {
-						return classifyPlacementConstraintError(fmt.Errorf("insert corrected sub-batch membership: %w", insErr))
-					}
-				}
-			default:
-				existingSB, sbErr := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, active.ID)
-				if sbErr == nil {
-					existingID, idErr := uuidFromPG(existingSB.SubBatchID)
-					if idErr != nil {
-						return fmt.Errorf("decode existing sub_batch_id: %w", idErr)
-					}
-					sbRef = &SubBatchRef{
-						ID:   existingID,
-						Name: existingSB.SubBatchName,
-					}
-				} else if !errors.Is(sbErr, pgx.ErrNoRows) {
-					return fmt.Errorf("load active sub-batch membership: %w", sbErr)
-				}
-			}
+			sbRef, err = correctPlacementSameGroupTx(ctx, qtx, active, studentID, targetGroupID, opts, sbRef)
+		}
+		if err != nil {
+			return err
 		}
 
 		mapped, mapErr := toStudentPlacement(row)
@@ -367,6 +285,96 @@ func (s *Service) CorrectionPlacement(ctx context.Context, studentID, targetGrou
 	return placement, nil
 }
 
+func correctPlacementCrossGroupTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	active db.AcademicGroupMembership,
+	studentID, targetGroupID uuid.UUID,
+	sbRef *SubBatchRef,
+) (db.AcademicGroupMembership, error) {
+	// Delete child sub-batch rows before updating academic_group_id to satisfy composite FKs.
+	if delErr := qtx.DeleteAllSubBatchMembershipsByParentID(ctx, active.ID); delErr != nil {
+		return db.AcademicGroupMembership{}, fmt.Errorf("clear child sub-batch memberships on group correction: %w", delErr)
+	}
+	row, updErr := qtx.CorrectStudentMembershipGroup(ctx, db.CorrectStudentMembershipGroupParams{
+		ID:              active.ID,
+		AcademicGroupID: pgutil.UUID(targetGroupID),
+	})
+	if updErr != nil {
+		return db.AcademicGroupMembership{}, fmt.Errorf("correct student placement: %w", updErr)
+	}
+	if sbRef != nil {
+		if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+			AcademicGroupID:    pgutil.UUID(targetGroupID),
+			SubBatchID:         pgutil.UUID(sbRef.ID),
+			ParentMembershipID: row.ID,
+			StudentID:          pgutil.UUID(studentID),
+			StartedAt:          row.StartedAt,
+		}); insErr != nil {
+			return db.AcademicGroupMembership{}, classifyPlacementConstraintError(fmt.Errorf("create corrected sub-batch membership: %w", insErr))
+		}
+	}
+	return row, nil
+}
+
+func correctPlacementSameGroupTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	active db.AcademicGroupMembership,
+	studentID, targetGroupID uuid.UUID,
+	opts CorrectionPlacementOptions,
+	sbRef *SubBatchRef,
+) (*SubBatchRef, error) {
+	if opts.ClearSubBatch {
+		if delErr := qtx.DeleteActiveSubBatchMembershipByParentID(ctx, active.ID); delErr != nil {
+			return nil, fmt.Errorf("delete active sub-batch membership: %w", delErr)
+		}
+		return nil, nil
+	}
+	if sbRef != nil {
+		_, updSBErr := qtx.UpdateActiveSubBatchMembershipSubBatch(ctx, db.UpdateActiveSubBatchMembershipSubBatchParams{
+			ParentMembershipID: active.ID,
+			SubBatchID:         pgutil.UUID(sbRef.ID),
+		})
+		if updSBErr == nil {
+			return sbRef, nil
+		}
+		if !errors.Is(updSBErr, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("swap active sub-batch membership: %w", updSBErr)
+		}
+		nextStart, nextErr := qtx.GetNextSubBatchStartedAtByParentID(ctx, db.GetNextSubBatchStartedAtByParentIDParams{
+			ParentMembershipID: active.ID,
+			Fallback:           active.StartedAt,
+		})
+		if nextErr != nil {
+			return nil, fmt.Errorf("compute next sub-batch started_at: %w", nextErr)
+		}
+		if _, insErr := qtx.CreateSubBatchMembership(ctx, db.CreateSubBatchMembershipParams{
+			AcademicGroupID:    pgutil.UUID(targetGroupID),
+			SubBatchID:         pgutil.UUID(sbRef.ID),
+			ParentMembershipID: active.ID,
+			StudentID:          pgutil.UUID(studentID),
+			StartedAt:          nextStart,
+		}); insErr != nil {
+			return nil, classifyPlacementConstraintError(fmt.Errorf("insert corrected sub-batch membership: %w", insErr))
+		}
+		return sbRef, nil
+	}
+
+	existingSB, sbErr := qtx.GetActiveSubBatchMembershipByParentForUpdate(ctx, active.ID)
+	if errors.Is(sbErr, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if sbErr != nil {
+		return nil, fmt.Errorf("load active sub-batch membership: %w", sbErr)
+	}
+	existingID, idErr := pgutil.UUIDFromPG(existingSB.SubBatchID)
+	if idErr != nil {
+		return nil, fmt.Errorf("decode existing sub_batch_id: %w", idErr)
+	}
+	return &SubBatchRef{ID: existingID, Name: existingSB.SubBatchName}, nil
+}
+
 // ConcludePlacement closes the student's active membership at effectiveAt without opening a new group.
 func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, effectiveAt time.Time) (StudentPlacement, error) {
 	if effectiveAt.IsZero() {
@@ -381,7 +389,7 @@ func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, ef
 			return valErr
 		}
 
-		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgUUID(studentID))
+		active, err := qtx.GetActiveStudentMembershipForUpdate(ctx, pgutil.UUID(studentID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
@@ -395,7 +403,7 @@ func (s *Service) ConcludePlacement(ctx context.Context, studentID uuid.UUID, ef
 
 		row, closeErr := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
 			ID:      active.ID,
-			EndedAt: pgTimestamptz(effectiveAt),
+			EndedAt: pgutil.Timestamptz(effectiveAt),
 		})
 		if closeErr != nil {
 			if isCheckViolation(closeErr) {
@@ -433,7 +441,7 @@ func closeActiveChildSubBatchTx(ctx context.Context, qtx *db.Queries, parentMemb
 	}
 	if _, closeErr := qtx.CloseSubBatchMembershipByID(ctx, db.CloseSubBatchMembershipByIDParams{
 		ID:      child.ID,
-		EndedAt: pgTimestamptz(effectiveAt),
+		EndedAt: pgutil.Timestamptz(effectiveAt),
 	}); closeErr != nil {
 		if isCheckViolation(closeErr) {
 			return badRequestError(ErrCodeInvalidPlacementInterval, "effective_at must be strictly after the active sub-batch membership started_at")
@@ -445,7 +453,7 @@ func closeActiveChildSubBatchTx(ctx context.Context, qtx *db.Queries, parentMemb
 
 func (s *Service) ensureTargetGroupOpen(ctx context.Context, q *db.Queries, groupID uuid.UUID) error {
 	grp, err := q.GetAcademicGroupByID(ctx, db.GetAcademicGroupByIDParams{
-		ID:            pgUUID(groupID),
+		ID:            pgutil.UUID(groupID),
 		InstitutionTz: s.institutionTZ(),
 	})
 	if err != nil {
@@ -461,15 +469,15 @@ func (s *Service) ensureTargetGroupOpen(ctx context.Context, q *db.Queries, grou
 }
 
 func toStudentPlacement(row db.AcademicGroupMembership) (StudentPlacement, error) {
-	id, err := uuidFromPG(row.ID)
+	id, err := pgutil.UUIDFromPG(row.ID)
 	if err != nil {
 		return StudentPlacement{}, fmt.Errorf("decode placement id: %w", err)
 	}
-	groupID, err := uuidFromPG(row.AcademicGroupID)
+	groupID, err := pgutil.UUIDFromPG(row.AcademicGroupID)
 	if err != nil {
 		return StudentPlacement{}, fmt.Errorf("decode placement academic_group_id: %w", err)
 	}
-	studentID, err := uuidFromPG(row.StudentID)
+	studentID, err := pgutil.UUIDFromPG(row.StudentID)
 	if err != nil {
 		return StudentPlacement{}, fmt.Errorf("decode placement student_id: %w", err)
 	}
@@ -508,7 +516,7 @@ type resolvedPromoteTarget struct {
 	targetStatus       string
 	existingTarget     *AcademicGroup
 	errorCode          *string
-	blockingErr        *Error
+	blockingErr        *apperr.Error
 }
 
 type bulkPromotePlan struct {
@@ -573,34 +581,9 @@ func (s *Service) BulkPromoteCohorts(ctx context.Context, viewer auth.SessionPri
 		}
 	}
 
-	createdGroups := make([]AcademicGroup, 0, len(plan.autoCreate))
-	if len(plan.autoCreate) > 0 {
-		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-			if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
-				return fmt.Errorf("acquire hierarchy lock: %w", lockErr)
-			}
-			cfg, cfgErr := s.loadHierarchyConfig(ctx, s.queries.WithTx(tx))
-			if cfgErr != nil {
-				return cfgErr
-			}
-			for _, ac := range plan.autoCreate {
-				grp, created, ensErr := s.EnsureAcademicGroupByTiersTx(ctx, tx, cfg.Levels, ac.Tiers, ac.EffectiveFrom, ac.EffectiveTo)
-				if ensErr != nil {
-					return ensErr
-				}
-				if !created && grp.LifecycleState != LifecycleOpen {
-					return conflictError(ErrCodeGroupNotOpen, fmt.Sprintf("Target academic group %q must be OPEN", grp.Label))
-				}
-				targetByKey[ac.CanonicalKey] = grp
-				if created {
-					createdGroups = append(createdGroups, grp)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return BulkPromoteResult{}, err
-		}
+	createdGroups, err := s.autoCreatePromoteTargetsTx(ctx, plan.autoCreate, targetByKey)
+	if err != nil {
+		return BulkPromoteResult{}, err
 	}
 
 	for i := range plan.eligibleItems {
@@ -626,29 +609,86 @@ func (s *Service) BulkPromoteCohorts(ctx context.Context, viewer auth.SessionPri
 		for _, t := range plan.targets {
 			sourceIDs = append(sourceIDs, t.sourceGroup.ID)
 		}
-		var rowsAffected int64
-		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-			qtx := s.queries.WithTx(tx)
-			affected, closeErr := qtx.CloseAcademicGroupsEffectiveToBatch(ctx, db.CloseAcademicGroupsEffectiveToBatchParams{
-				InstitutionTz: s.institutionTZ(),
-				EffectiveTo:   pgDate(*plan.sourceCloseDate),
-				Ids:           pgUUIDSlice(sourceIDs),
-			})
-			if closeErr != nil {
-				return fmt.Errorf("close source academic groups: %w", closeErr)
-			}
-			rowsAffected = affected
-			return nil
-		})
+		closedSourceCount, err = s.closeSourceGroupsBatchTx(ctx, sourceIDs, *plan.sourceCloseDate)
 		if err != nil {
 			return BulkPromoteResult{}, err
 		}
-		closedSourceCount = int(rowsAffected)
 	}
 
+	return BulkPromoteResult{
+		PromotedCount:     promotedCount,
+		ExcludedCount:     plan.totals.Excluded,
+		FailedCount:       len(failures),
+		ClosedSourceCount: closedSourceCount,
+		CreatedGroups:     createdGroups,
+		TargetGroups:      collectUniquePromoteTargets(plan.targets, targetByKey),
+		Failures:          failures,
+	}, nil
+}
+
+func (s *Service) autoCreatePromoteTargetsTx(
+	ctx context.Context,
+	autoCreate []AutoCreateGroupPreview,
+	targetByKey map[string]AcademicGroup,
+) ([]AcademicGroup, error) {
+	createdGroups := make([]AcademicGroup, 0, len(autoCreate))
+	if len(autoCreate) == 0 {
+		return createdGroups, nil
+	}
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_hierarchy_levels'))`); lockErr != nil {
+			return fmt.Errorf("acquire hierarchy lock: %w", lockErr)
+		}
+		cfg, cfgErr := s.loadHierarchyConfig(ctx, s.queries.WithTx(tx))
+		if cfgErr != nil {
+			return cfgErr
+		}
+		for _, ac := range autoCreate {
+			grp, created, ensErr := s.EnsureAcademicGroupByTiersTx(ctx, tx, cfg.Levels, ac.Tiers, ac.EffectiveFrom, ac.EffectiveTo)
+			if ensErr != nil {
+				return ensErr
+			}
+			if !created && grp.LifecycleState != LifecycleOpen {
+				return conflictError(ErrCodeGroupNotOpen, fmt.Sprintf("Target academic group %q must be OPEN", grp.Label))
+			}
+			targetByKey[ac.CanonicalKey] = grp
+			if created {
+				createdGroups = append(createdGroups, grp)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return createdGroups, nil
+}
+
+func (s *Service) closeSourceGroupsBatchTx(ctx context.Context, sourceIDs []uuid.UUID, closeDate time.Time) (int, error) {
+	var rowsAffected int64
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		affected, closeErr := qtx.CloseAcademicGroupsEffectiveToBatch(ctx, db.CloseAcademicGroupsEffectiveToBatchParams{
+			InstitutionTz: s.institutionTZ(),
+			EffectiveTo:   pgutil.Date(closeDate),
+			Ids:           pgutil.UUIDSlice(sourceIDs),
+		})
+		if closeErr != nil {
+			return fmt.Errorf("close source academic groups: %w", closeErr)
+		}
+		rowsAffected = affected
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(rowsAffected), nil
+}
+
+func collectUniquePromoteTargets(targets []resolvedPromoteTarget, targetByKey map[string]AcademicGroup) []AcademicGroup {
 	seenTargets := make(map[uuid.UUID]struct{}, len(targetByKey))
 	targetGroups := make([]AcademicGroup, 0, len(targetByKey))
-	for _, t := range plan.targets {
+	for _, t := range targets {
 		grp, ok := targetByKey[t.targetCanonicalKey]
 		if !ok {
 			continue
@@ -659,16 +699,7 @@ func (s *Service) BulkPromoteCohorts(ctx context.Context, viewer auth.SessionPri
 		seenTargets[grp.ID] = struct{}{}
 		targetGroups = append(targetGroups, grp)
 	}
-
-	return BulkPromoteResult{
-		PromotedCount:     promotedCount,
-		ExcludedCount:     plan.totals.Excluded,
-		FailedCount:       len(failures),
-		ClosedSourceCount: closedSourceCount,
-		CreatedGroups:     createdGroups,
-		TargetGroups:      targetGroups,
-		Failures:          failures,
-	}, nil
+	return targetGroups
 }
 
 func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionPrincipal, input BulkPromoteInput) (*bulkPromotePlan, error) {
@@ -688,37 +719,71 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 		return nil, badRequestError(ErrCodeHierarchyNotConfigured, "Academic hierarchy levels must be configured")
 	}
 
-	levelKeys := make(map[string]struct{}, len(cfg.Levels))
-	for _, lvl := range cfg.Levels {
-		levelKeys[lvl.Key] = struct{}{}
+	normOverrides, mapTierKey, normMapValues, err := normalizePromoteTierRules(cfg.Levels, input.TierOverrides, input.TierValueMap)
+	if err != nil {
+		return nil, err
 	}
 
-	normOverrides := make(map[string]*string, len(input.TierOverrides))
-	for k, v := range input.TierOverrides {
-		lk := strings.ToLower(strings.TrimSpace(k))
-		if _, ok := levelKeys[lk]; !ok {
-			return nil, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q in tier_overrides", k))
-		}
-		if v == nil || strings.TrimSpace(*v) == "" || strings.EqualFold(strings.TrimSpace(*v), NoneTierSentinel) {
-			normOverrides[lk] = nil
-		} else {
-			trimmed := strings.TrimSpace(*v)
-			normOverrides[lk] = &trimmed
-		}
+	sourceByID, err := s.resolveSourceGroupsMap(ctx, viewer, sourceIDs)
+	if err != nil {
+		return nil, err
 	}
 
-	var mapTierKey string
-	normMapValues := make(map[string]string)
-	if input.TierValueMap != nil && strings.TrimSpace(input.TierValueMap.TierKey) != "" {
-		mapTierKey = strings.ToLower(strings.TrimSpace(input.TierValueMap.TierKey))
-		if _, ok := levelKeys[mapTierKey]; !ok {
-			return nil, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q in tier_value_map", input.TierValueMap.TierKey))
+	targetFrom, targetTo, sourceCloseDate := s.resolvePromoteDates(input)
+	targetRangeInvalid := targetTo != nil && targetTo.Before(targetFrom)
+
+	targets := make([]resolvedPromoteTarget, 0, len(sourceIDs))
+	candidateKeys := make([]string, 0, len(sourceIDs))
+	seenCandidateKeys := make(map[string]struct{}, len(sourceIDs))
+	for _, id := range sourceIDs {
+		t := resolvePromoteTarget(cfg.Levels, sourceByID[id], targetRangeInvalid, input.CloseSourceGroups, sourceCloseDate, mapTierKey, normMapValues, normOverrides)
+		if t.targetStatus != BulkPromoteTargetInvalid {
+			if _, seen := seenCandidateKeys[t.targetCanonicalKey]; !seen {
+				seenCandidateKeys[t.targetCanonicalKey] = struct{}{}
+				candidateKeys = append(candidateKeys, t.targetCanonicalKey)
+			}
 		}
-		for srcVal, dstVal := range input.TierValueMap.Mapping {
-			normMapValues[strings.ToLower(strings.TrimSpace(srcVal))] = strings.TrimSpace(dstVal)
-		}
+		targets = append(targets, t)
 	}
 
+	autoCreateList, err := s.classifyPromoteTargets(ctx, cfg.Levels, targets, candidateKeys, targetFrom, targetTo)
+	if err != nil {
+		return nil, err
+	}
+
+	membershipsByGrp, err := s.fetchActiveMembershipsByGroupIDs(ctx, sourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	excludedSet := makeUUIDSet(deduplicateUUIDs(input.ExcludedStudentIDs))
+	cohorts, ineligible, eligibleItems, ineligibleFailure, totals := partitionPromoteCohortMembers(targets, membershipsByGrp, excludedSet, input.EffectiveAt)
+
+	return &bulkPromotePlan{
+		levels:            cfg.Levels,
+		targets:           targets,
+		autoCreate:        autoCreateList,
+		targetEffFrom:     targetFrom,
+		targetEffTo:       targetTo,
+		sourceCloseDate:   sourceCloseDate,
+		membershipsByGrp:  membershipsByGrp,
+		excludedSet:       excludedSet,
+		cohorts:           cohorts,
+		ineligible:        ineligible,
+		eligibleItems:     eligibleItems,
+		ineligibleFailure: ineligibleFailure,
+		totals:            totals,
+	}, nil
+}
+
+func makeUUIDSet(ids []uuid.UUID) map[uuid.UUID]struct{} {
+	out := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+func (s *Service) resolveSourceGroupsMap(ctx context.Context, viewer auth.SessionPrincipal, sourceIDs []uuid.UUID) (map[uuid.UUID]AcademicGroup, error) {
 	resolved, err := s.ResolveAcademicGroupsByIDs(ctx, viewer, sourceIDs)
 	if err != nil {
 		return nil, err
@@ -730,7 +795,10 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 	for _, grp := range resolved.Items {
 		sourceByID[grp.ID] = grp
 	}
+	return sourceByID, nil
+}
 
+func (s *Service) resolvePromoteDates(input BulkPromoteInput) (time.Time, *time.Time, *time.Time) {
 	targetFrom := NormalizeDate(input.EffectiveAt.In(s.loc))
 	if input.TargetEffectiveFrom != nil {
 		targetFrom = NormalizeDate(*input.TargetEffectiveFrom)
@@ -740,8 +808,6 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 		d := NormalizeDate(*input.TargetEffectiveTo)
 		targetTo = &d
 	}
-	targetRangeInvalid := targetTo != nil && targetTo.Before(targetFrom)
-
 	var sourceCloseDate *time.Time
 	if input.CloseSourceGroups {
 		d := NormalizeDate(input.EffectiveAt.In(s.loc))
@@ -750,111 +816,139 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 		}
 		sourceCloseDate = &d
 	}
+	return targetFrom, targetTo, sourceCloseDate
+}
 
-	targets := make([]resolvedPromoteTarget, 0, len(sourceIDs))
-	candidateKeys := make([]string, 0, len(sourceIDs))
-	seenCandidateKeys := make(map[string]struct{}, len(sourceIDs))
-
-	for _, id := range sourceIDs {
-		src := sourceByID[id]
-		t := resolvedPromoteTarget{sourceGroup: src}
-
-		if targetRangeInvalid {
-			code := ErrCodeInvalidDateRange
-			t.targetStatus = BulkPromoteTargetInvalid
-			t.errorCode = &code
-			t.blockingErr = badRequestError(ErrCodeInvalidDateRange, "target_effective_to must be on or after target_effective_from")
-			targets = append(targets, t)
-			continue
-		}
-		if input.CloseSourceGroups && sourceCloseDate != nil && sourceCloseDate.Before(src.EffectiveFrom) {
-			code := ErrCodeInvalidDateRange
-			t.targetStatus = BulkPromoteTargetInvalid
-			t.errorCode = &code
-			t.blockingErr = badRequestError(ErrCodeInvalidDateRange, fmt.Sprintf("source_close_date cannot be before source group %q effective_from", src.Label))
-			targets = append(targets, t)
-			continue
-		}
-
-		rawTarget := make(map[string]*string, len(src.Tiers)+len(normOverrides))
-		for k, v := range src.Tiers {
-			if v != nil {
-				cp := *v
-				rawTarget[k] = &cp
-			} else {
-				rawTarget[k] = nil
-			}
-		}
-
-		mappingMissing := false
-		if mapTierKey != "" {
-			curValPtr := src.Tiers[mapTierKey]
-			if curValPtr == nil || strings.TrimSpace(*curValPtr) == "" {
-				mappingMissing = true
-			} else {
-				mapped, ok := normMapValues[strings.ToLower(strings.TrimSpace(*curValPtr))]
-				switch {
-				case !ok || mapped == "":
-					mappingMissing = true
-				case strings.EqualFold(mapped, NoneTierSentinel):
-					rawTarget[mapTierKey] = nil
-				default:
-					rawTarget[mapTierKey] = &mapped
-				}
-			}
-		}
-		if mappingMissing {
-			code := ErrCodeTargetMappingMissing
-			t.targetStatus = BulkPromoteTargetInvalid
-			t.errorCode = &code
-			t.blockingErr = badRequestError(ErrCodeTargetMappingMissing, fmt.Sprintf("Missing tier_value_map entry for cohort %q", src.Label))
-			targets = append(targets, t)
-			continue
-		}
-
-		for k, v := range normOverrides {
-			rawTarget[k] = v
-		}
-
-		tiersDisplay, _, canonicalKey, buildErr := BuildAcademicGroupTiers(cfg.Levels, rawTarget)
-		if buildErr != nil {
-			code := ErrCodeBadRequest
-			if domErr, ok := AsError(buildErr); ok {
-				code = domErr.Code
-				t.blockingErr = domErr
-			} else {
-				t.blockingErr = badRequestError(ErrCodeBadRequest, buildErr.Error())
-			}
-			t.targetStatus = BulkPromoteTargetInvalid
-			t.errorCode = &code
-			targets = append(targets, t)
-			continue
-		}
-
-		label := FormatGroupLabel(cfg.Levels, tiersDisplay)
-		if label == "" {
-			label = canonicalKey
-		}
-		t.targetTiers = tiersDisplay
-		t.targetCanonicalKey = canonicalKey
-		t.targetLabel = label
-
-		if canonicalKey == src.CanonicalKey {
-			code := ErrCodeAlreadyInTargetGroup
-			t.targetStatus = BulkPromoteTargetInvalid
-			t.errorCode = &code
-			t.blockingErr = conflictError(ErrCodeAlreadyInTargetGroup, fmt.Sprintf("Cohort %q resolves to the same target group", src.Label))
-			targets = append(targets, t)
-			continue
-		}
-
-		if _, seen := seenCandidateKeys[canonicalKey]; !seen {
-			seenCandidateKeys[canonicalKey] = struct{}{}
-			candidateKeys = append(candidateKeys, canonicalKey)
-		}
-		targets = append(targets, t)
+func normalizePromoteTierRules(
+	levels []HierarchyLevel,
+	overrides map[string]*string,
+	valueMap *TierValueMapRule,
+) (map[string]*string, string, map[string]string, error) {
+	levelKeys := make(map[string]struct{}, len(levels))
+	for _, lvl := range levels {
+		levelKeys[lvl.Key] = struct{}{}
 	}
 
+	normOverrides := make(map[string]*string, len(overrides))
+	for k, v := range overrides {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if _, ok := levelKeys[lk]; !ok {
+			return nil, "", nil, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q in tier_overrides", k))
+		}
+		if v == nil || strings.TrimSpace(*v) == "" || strings.EqualFold(strings.TrimSpace(*v), NoneTierSentinel) {
+			normOverrides[lk] = nil
+		} else {
+			trimmed := strings.TrimSpace(*v)
+			normOverrides[lk] = &trimmed
+		}
+	}
+
+	var mapTierKey string
+	normMapValues := make(map[string]string)
+	if valueMap != nil && strings.TrimSpace(valueMap.TierKey) != "" {
+		mapTierKey = strings.ToLower(strings.TrimSpace(valueMap.TierKey))
+		if _, ok := levelKeys[mapTierKey]; !ok {
+			return nil, "", nil, badRequestError(ErrCodeInvalidTierKey, fmt.Sprintf("Unknown tier key %q in tier_value_map", valueMap.TierKey))
+		}
+		for srcVal, dstVal := range valueMap.Mapping {
+			normMapValues[strings.ToLower(strings.TrimSpace(srcVal))] = strings.TrimSpace(dstVal)
+		}
+	}
+	return normOverrides, mapTierKey, normMapValues, nil
+}
+
+func resolvePromoteTarget(
+	levels []HierarchyLevel,
+	src AcademicGroup,
+	targetRangeInvalid bool,
+	closeSourceGroups bool,
+	sourceCloseDate *time.Time,
+	mapTierKey string,
+	normMapValues map[string]string,
+	normOverrides map[string]*string,
+) resolvedPromoteTarget {
+	t := resolvedPromoteTarget{sourceGroup: src}
+	fail := func(code string, domErr *apperr.Error) resolvedPromoteTarget {
+		t.targetStatus = BulkPromoteTargetInvalid
+		t.errorCode = &code
+		t.blockingErr = domErr
+		return t
+	}
+
+	if targetRangeInvalid {
+		return fail(ErrCodeInvalidDateRange, badRequestError(ErrCodeInvalidDateRange, "target_effective_to must be on or after target_effective_from"))
+	}
+	if closeSourceGroups && sourceCloseDate != nil && sourceCloseDate.Before(src.EffectiveFrom) {
+		return fail(ErrCodeInvalidDateRange, badRequestError(ErrCodeInvalidDateRange, fmt.Sprintf("source_close_date cannot be before source group %q effective_from", src.Label)))
+	}
+
+	rawTarget := cloneTierMap(src.Tiers, len(normOverrides))
+	if mapTierKey != "" {
+		if !applyTierValueMap(rawTarget, src.Tiers, mapTierKey, normMapValues) {
+			return fail(ErrCodeTargetMappingMissing, badRequestError(ErrCodeTargetMappingMissing, fmt.Sprintf("Missing tier_value_map entry for cohort %q", src.Label)))
+		}
+	}
+	maps.Copy(rawTarget, normOverrides)
+
+	tiersDisplay, _, canonicalKey, buildErr := BuildAcademicGroupTiers(levels, rawTarget)
+	if buildErr != nil {
+		if domErr, ok := apperr.As(buildErr); ok {
+			return fail(domErr.Code, domErr)
+		}
+		return fail(ErrCodeBadRequest, badRequestError(ErrCodeBadRequest, buildErr.Error()))
+	}
+
+	label := FormatGroupLabel(levels, tiersDisplay)
+	if label == "" {
+		label = canonicalKey
+	}
+	t.targetTiers = tiersDisplay
+	t.targetCanonicalKey = canonicalKey
+	t.targetLabel = label
+	if canonicalKey == src.CanonicalKey {
+		return fail(ErrCodeAlreadyInTargetGroup, conflictError(ErrCodeAlreadyInTargetGroup, fmt.Sprintf("Cohort %q resolves to the same target group", src.Label)))
+	}
+	return t
+}
+
+func cloneTierMap(src map[string]*string, extraCap int) map[string]*string {
+	out := make(map[string]*string, len(src)+extraCap)
+	for k, v := range src {
+		if v != nil {
+			cp := *v
+			out[k] = &cp
+		} else {
+			out[k] = nil
+		}
+	}
+	return out
+}
+
+func applyTierValueMap(rawTarget, srcTiers map[string]*string, mapTierKey string, normMapValues map[string]string) bool {
+	curValPtr := srcTiers[mapTierKey]
+	if curValPtr == nil || strings.TrimSpace(*curValPtr) == "" {
+		return false
+	}
+	mapped, ok := normMapValues[strings.ToLower(strings.TrimSpace(*curValPtr))]
+	if !ok || mapped == "" {
+		return false
+	}
+	if strings.EqualFold(mapped, NoneTierSentinel) {
+		rawTarget[mapTierKey] = nil
+		return true
+	}
+	rawTarget[mapTierKey] = &mapped
+	return true
+}
+
+func (s *Service) classifyPromoteTargets(
+	ctx context.Context,
+	levels []HierarchyLevel,
+	targets []resolvedPromoteTarget,
+	candidateKeys []string,
+	targetFrom time.Time,
+	targetTo *time.Time,
+) ([]AutoCreateGroupPreview, error) {
 	existingByKey := make(map[string]AcademicGroup, len(candidateKeys))
 	if len(candidateKeys) > 0 {
 		existingRows, lookupErr := s.queries.GetAcademicGroupsByCanonicalKeys(ctx, db.GetAcademicGroupsByCanonicalKeysParams{
@@ -865,7 +959,7 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 			return nil, fmt.Errorf("lookup target academic groups: %w", lookupErr)
 		}
 		for _, row := range existingRows {
-			grp, mapErr := ToAcademicGroup(cfg.Levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			grp, mapErr := ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return nil, mapErr
 			}
@@ -904,38 +998,40 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 			})
 		}
 	}
+	return autoCreateList, nil
+}
 
-	membershipsByGrp, err := s.fetchActiveMembershipsByGroupIDs(ctx, sourceIDs)
-	if err != nil {
-		return nil, err
+func checkPlacementIntervalIneligibility(m activeMembershipItem, effectiveAt time.Time) string {
+	if m.activeSubBatchStartedAt != nil && !effectiveAt.After(*m.activeSubBatchStartedAt) {
+		return "effective_at must be strictly after the active sub-batch membership started_at"
 	}
-
-	excludedSet := make(map[uuid.UUID]struct{}, len(input.ExcludedStudentIDs))
-	for _, sid := range deduplicateUUIDs(input.ExcludedStudentIDs) {
-		excludedSet[sid] = struct{}{}
+	if !effectiveAt.After(m.startedAt) {
+		return "effective_at must be strictly after the current placement started_at"
 	}
+	return ""
+}
 
+func partitionPromoteCohortMembers(
+	targets []resolvedPromoteTarget,
+	membershipsByGrp map[uuid.UUID][]activeMembershipItem,
+	excludedSet map[uuid.UUID]struct{},
+	effectiveAt time.Time,
+) ([]BulkPromoteCohortPreview, []BulkIneligibleStudent, []promoteEligibleItem, []BulkPlacementFailure, BulkOperationPreviewTotals) {
 	cohorts := make([]BulkPromoteCohortPreview, 0, len(targets))
 	ineligible := make([]BulkIneligibleStudent, 0)
 	eligibleItems := make([]promoteEligibleItem, 0)
 	ineligibleFailure := make([]BulkPlacementFailure, 0)
-	var totals BulkOperationPreviewTotals
-	totals.Cohorts = len(targets)
+	totals := BulkOperationPreviewTotals{Cohorts: len(targets)}
 
 	for _, t := range targets {
 		members := membershipsByGrp[t.sourceGroup.ID]
-		eligibleCount := 0
-		excludedCount := 0
+		eligibleCount, excludedCount := 0, 0
 		for _, m := range members {
 			if _, isExcl := excludedSet[m.studentID]; isExcl {
 				excludedCount++
 				continue
 			}
-			if !input.EffectiveAt.After(m.startedAt) || (m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt)) {
-				msg := "effective_at must be strictly after the current placement started_at"
-				if m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt) {
-					msg = "effective_at must be strictly after the active sub-batch membership started_at"
-				}
+			if msg := checkPlacementIntervalIneligibility(m, effectiveAt); msg != "" {
 				ineligible = append(ineligible, BulkIneligibleStudent{
 					StudentID:        m.studentID,
 					Name:             m.studentName,
@@ -962,11 +1058,9 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 				})
 			}
 		}
-
 		totals.Eligible += eligibleCount
 		totals.Excluded += excludedCount
 		totals.Ineligible += len(members) - eligibleCount - excludedCount
-
 		cohorts = append(cohorts, BulkPromoteCohortPreview{
 			SourceGroup:        t.sourceGroup,
 			TargetCanonicalKey: t.targetCanonicalKey,
@@ -978,72 +1072,17 @@ func (s *Service) buildBulkPromotePlan(ctx context.Context, viewer auth.SessionP
 			ErrorCode:          t.errorCode,
 		})
 	}
-
-	return &bulkPromotePlan{
-		levels:            cfg.Levels,
-		targets:           targets,
-		autoCreate:        autoCreateList,
-		targetEffFrom:     targetFrom,
-		targetEffTo:       targetTo,
-		sourceCloseDate:   sourceCloseDate,
-		membershipsByGrp:  membershipsByGrp,
-		excludedSet:       excludedSet,
-		cohorts:           cohorts,
-		ineligible:        ineligible,
-		eligibleItems:     eligibleItems,
-		ineligibleFailure: ineligibleFailure,
-		totals:            totals,
-	}, nil
+	return cohorts, ineligible, eligibleItems, ineligibleFailure, totals
 }
 
 func (s *Service) executePromoteChunked(ctx context.Context, items []promoteEligibleItem, effectiveAt time.Time) (int, []BulkPlacementFailure, error) {
 	promoted := 0
 	failures := make([]BulkPlacementFailure, 0)
-	effPG := pgTimestamptz(effectiveAt)
+	effPG := pgutil.Timestamptz(effectiveAt)
 
 	for start := 0; start < len(items); start += bulkPlacementChunkSize {
-		end := start + bulkPlacementChunkSize
-		if end > len(items) {
-			end = len(items)
-		}
-		chunk := items[start:end]
-
-		memIDs := make([]pgtype.UUID, len(chunk))
-		targetIDs := make([]pgtype.UUID, len(chunk))
-		studentIDs := make([]pgtype.UUID, len(chunk))
-		for i, item := range chunk {
-			memIDs[i] = pgUUID(item.membershipID)
-			targetIDs[i] = pgUUID(item.targetGroupID)
-			studentIDs[i] = pgUUID(item.studentID)
-		}
-
-		chunkErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-			qtx := s.queries.WithTx(tx)
-			closedIDs, err := qtx.CloseStudentMembershipsBatch(ctx, db.CloseStudentMembershipsBatchParams{
-				Ids:     memIDs,
-				EndedAt: effPG,
-			})
-			if err != nil {
-				return err
-			}
-			if len(closedIDs) != len(chunk) {
-				return errBatchChunkConflict
-			}
-			if err := qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
-				ParentMembershipIds: memIDs,
-				EndedAt:             effPG,
-			}); err != nil {
-				return err
-			}
-			if err := qtx.CreateStudentMembershipsBatch(ctx, db.CreateStudentMembershipsBatchParams{
-				AcademicGroupIds: targetIDs,
-				StudentIds:       studentIDs,
-				StartedAt:        effPG,
-			}); err != nil {
-				return err
-			}
-			return nil
-		})
+		chunk := items[start:min(start+bulkPlacementChunkSize, len(items))]
+		chunkErr := s.executePromoteChunkBatchTx(ctx, chunk, effPG)
 		if chunkErr == nil {
 			promoted += len(chunk)
 			continue
@@ -1052,47 +1091,111 @@ func (s *Service) executePromoteChunked(ctx context.Context, items []promoteElig
 			return promoted, failures, fmt.Errorf("bulk promote chunk: %w", chunkErr)
 		}
 
-		for _, item := range chunk {
-			rowErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-				qtx := s.queries.WithTx(tx)
-				if _, err := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
-					ID:      pgUUID(item.membershipID),
-					EndedAt: effPG,
-				}); err != nil {
-					if errors.Is(err, pgx.ErrNoRows) {
-						return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
-					}
-					return classifyPlacementConstraintError(err)
-				}
-				if err := closeActiveChildSubBatchTx(ctx, qtx, pgUUID(item.membershipID), effectiveAt); err != nil {
-					return err
-				}
-				if _, err := qtx.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
-					AcademicGroupID: pgUUID(item.targetGroupID),
-					StudentID:       pgUUID(item.studentID),
-					StartedAt:       effPG,
-				}); err != nil {
-					return classifyPlacementConstraintError(err)
-				}
-				return nil
-			})
-			if rowErr != nil {
-				if domErr, ok := AsError(rowErr); ok {
-					failures = append(failures, BulkPlacementFailure{
-						StudentID:        item.studentID,
-						EnrollmentNumber: item.enrollmentNumber,
-						ErrorCode:        domErr.Code,
-						ErrorMessage:     domErr.Message,
-					})
-					continue
-				}
-				return promoted, failures, fmt.Errorf("bulk promote row %s: %w", item.studentID, rowErr)
-			}
-			promoted++
+		chunkPromoted, chunkFailures, fbErr := s.executePromoteChunkFallbackTx(ctx, chunk, effectiveAt, effPG)
+		promoted += chunkPromoted
+		failures = append(failures, chunkFailures...)
+		if fbErr != nil {
+			return promoted, failures, fbErr
 		}
 	}
-
 	return promoted, failures, nil
+}
+
+func (s *Service) executePromoteChunkBatchTx(ctx context.Context, chunk []promoteEligibleItem, effPG pgtype.Timestamptz) error {
+	memIDs := make([]pgtype.UUID, len(chunk))
+	targetIDs := make([]pgtype.UUID, len(chunk))
+	studentIDs := make([]pgtype.UUID, len(chunk))
+	for i, item := range chunk {
+		memIDs[i] = pgutil.UUID(item.membershipID)
+		targetIDs[i] = pgutil.UUID(item.targetGroupID)
+		studentIDs[i] = pgutil.UUID(item.studentID)
+	}
+
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		closedIDs, err := qtx.CloseStudentMembershipsBatch(ctx, db.CloseStudentMembershipsBatchParams{
+			Ids:     memIDs,
+			EndedAt: effPG,
+		})
+		if err != nil {
+			return err
+		}
+		if len(closedIDs) != len(chunk) {
+			return errBatchChunkConflict
+		}
+		if err := qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
+			ParentMembershipIds: memIDs,
+			EndedAt:             effPG,
+		}); err != nil {
+			return err
+		}
+		return qtx.CreateStudentMembershipsBatch(ctx, db.CreateStudentMembershipsBatchParams{
+			AcademicGroupIds: targetIDs,
+			StudentIds:       studentIDs,
+			StartedAt:        effPG,
+		})
+	})
+}
+
+func (s *Service) executePromoteChunkFallbackTx(ctx context.Context, chunk []promoteEligibleItem, effectiveAt time.Time, effPG pgtype.Timestamptz) (int, []BulkPlacementFailure, error) {
+	promoted := 0
+	failures := make([]BulkPlacementFailure, 0)
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, item := range chunk {
+			rowErr := s.runPromoteRowSavepoint(ctx, tx, item, effectiveAt, effPG)
+			if rowErr == nil {
+				promoted++
+				continue
+			}
+			if domErr, ok := apperr.As(rowErr); ok {
+				failures = append(failures, BulkPlacementFailure{
+					StudentID:        item.studentID,
+					EnrollmentNumber: item.enrollmentNumber,
+					ErrorCode:        domErr.Code,
+					ErrorMessage:     domErr.Message,
+				})
+				continue
+			}
+			return fmt.Errorf("bulk promote row %s: %w", item.studentID, rowErr)
+		}
+		return nil
+	})
+	return promoted, failures, err
+}
+
+func (s *Service) runPromoteRowSavepoint(ctx context.Context, tx pgx.Tx, item promoteEligibleItem, effectiveAt time.Time, effPG pgtype.Timestamptz) error {
+	sp, spErr := tx.Begin(ctx)
+	if spErr != nil {
+		return fmt.Errorf("begin promote savepoint: %w", spErr)
+	}
+	qsp := s.queries.WithTx(sp)
+	if _, err := qsp.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
+		ID:      pgutil.UUID(item.membershipID),
+		EndedAt: effPG,
+	}); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
+		}
+		return classifyPlacementConstraintError(err)
+	}
+	if err := closeActiveChildSubBatchTx(ctx, qsp, pgutil.UUID(item.membershipID), effectiveAt); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	if _, err := qsp.CreateStudentMembership(ctx, db.CreateStudentMembershipParams{
+		AcademicGroupID: pgutil.UUID(item.targetGroupID),
+		StudentID:       pgutil.UUID(item.studentID),
+		StartedAt:       effPG,
+	}); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return classifyPlacementConstraintError(err)
+	}
+	if err := sp.Commit(ctx); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	return nil
 }
 
 // PreviewBulkConclude previews bulk conclusion of active student placements across selected groups.
@@ -1129,24 +1232,10 @@ func (s *Service) BulkConcludeCohorts(ctx context.Context, viewer auth.SessionPr
 
 	closedSourceCount := 0
 	if input.CloseSourceGroups && plan.sourceCloseDate != nil {
-		var rowsAffected int64
-		err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-			qtx := s.queries.WithTx(tx)
-			affected, closeErr := qtx.CloseAcademicGroupsEffectiveToBatch(ctx, db.CloseAcademicGroupsEffectiveToBatchParams{
-				InstitutionTz: s.institutionTZ(),
-				EffectiveTo:   pgDate(*plan.sourceCloseDate),
-				Ids:           pgUUIDSlice(plan.sourceIDs),
-			})
-			if closeErr != nil {
-				return fmt.Errorf("close source academic groups: %w", closeErr)
-			}
-			rowsAffected = affected
-			return nil
-		})
+		closedSourceCount, err = s.closeSourceGroupsBatchTx(ctx, plan.sourceIDs, *plan.sourceCloseDate)
 		if err != nil {
 			return BulkConcludeResult{}, err
 		}
-		closedSourceCount = int(rowsAffected)
 	}
 
 	return BulkConcludeResult{
@@ -1161,7 +1250,7 @@ func (s *Service) BulkConcludeCohorts(ctx context.Context, viewer auth.SessionPr
 type bulkConcludePlan struct {
 	sourceIDs         []uuid.UUID
 	sourceCloseDate   *time.Time
-	blockingErr       *Error
+	blockingErr       *apperr.Error
 	cohorts           []BulkConcludeCohortPreview
 	ineligible        []BulkIneligibleStudent
 	eligibleItems     []concludeEligibleItem
@@ -1184,16 +1273,9 @@ func (s *Service) buildBulkConcludePlan(ctx context.Context, viewer auth.Session
 		return nil, badRequestError(ErrCodeBadRequest, "effective_at is required")
 	}
 
-	resolved, err := s.ResolveAcademicGroupsByIDs(ctx, viewer, sourceIDs)
+	sourceByID, err := s.resolveSourceGroupsMap(ctx, viewer, sourceIDs)
 	if err != nil {
 		return nil, err
-	}
-	if len(resolved.MissingIDs) > 0 {
-		return nil, notFoundError("One or more source academic groups were not found")
-	}
-	sourceByID := make(map[uuid.UUID]AcademicGroup, len(resolved.Items))
-	for _, grp := range resolved.Items {
-		sourceByID[grp.ID] = grp
 	}
 
 	var sourceCloseDate *time.Time
@@ -1209,129 +1291,91 @@ func (s *Service) buildBulkConcludePlan(ctx context.Context, viewer auth.Session
 	if err != nil {
 		return nil, err
 	}
+	excludedSet := makeUUIDSet(deduplicateUUIDs(input.ExcludedStudentIDs))
 
-	excludedSet := make(map[uuid.UUID]struct{}, len(input.ExcludedStudentIDs))
-	for _, sid := range deduplicateUUIDs(input.ExcludedStudentIDs) {
-		excludedSet[sid] = struct{}{}
+	plan := &bulkConcludePlan{
+		sourceIDs:         sourceIDs,
+		sourceCloseDate:   sourceCloseDate,
+		cohorts:           make([]BulkConcludeCohortPreview, 0, len(sourceIDs)),
+		ineligible:        make([]BulkIneligibleStudent, 0),
+		eligibleItems:     make([]concludeEligibleItem, 0),
+		ineligibleFailure: make([]BulkPlacementFailure, 0),
+		totals:            BulkOperationPreviewTotals{Cohorts: len(sourceIDs)},
 	}
-
-	cohorts := make([]BulkConcludeCohortPreview, 0, len(sourceIDs))
-	ineligible := make([]BulkIneligibleStudent, 0)
-	eligibleItems := make([]concludeEligibleItem, 0)
-	ineligibleFailure := make([]BulkPlacementFailure, 0)
-	var blockingErr *Error
-	totals := BulkOperationPreviewTotals{Cohorts: len(sourceIDs)}
-
 	for _, gid := range sourceIDs {
 		src := sourceByID[gid]
 		var errCode *string
 		if input.CloseSourceGroups && sourceCloseDate != nil && sourceCloseDate.Before(src.EffectiveFrom) {
 			code := ErrCodeInvalidDateRange
 			errCode = &code
-			if blockingErr == nil {
-				blockingErr = badRequestError(ErrCodeInvalidDateRange, fmt.Sprintf("source_close_date cannot be before source group %q effective_from", src.Label))
+			if plan.blockingErr == nil {
+				plan.blockingErr = badRequestError(ErrCodeInvalidDateRange, fmt.Sprintf("source_close_date cannot be before source group %q effective_from", src.Label))
 			}
 		}
+		appendConcludeCohortToPlan(plan, gid, src, errCode, membershipsByGrp[gid], excludedSet, input.EffectiveAt)
+	}
+	return plan, nil
+}
 
-		members := membershipsByGrp[gid]
-		eligibleCount := 0
-		excludedCount := 0
-		for _, m := range members {
-			if _, isExcl := excludedSet[m.studentID]; isExcl {
-				excludedCount++
-				continue
-			}
-			if !input.EffectiveAt.After(m.startedAt) || (m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt)) {
-				msg := "effective_at must be strictly after the current placement started_at"
-				if m.activeSubBatchStartedAt != nil && !input.EffectiveAt.After(*m.activeSubBatchStartedAt) {
-					msg = "effective_at must be strictly after the active sub-batch membership started_at"
-				}
-				ineligible = append(ineligible, BulkIneligibleStudent{
-					StudentID:        m.studentID,
-					Name:             m.studentName,
-					EnrollmentNumber: m.enrollmentNumber,
-					SourceGroupID:    gid,
-					ErrorCode:        ErrCodeInvalidPlacementInterval,
-					ErrorMessage:     msg,
-				})
-				ineligibleFailure = append(ineligibleFailure, BulkPlacementFailure{
-					StudentID:        m.studentID,
-					EnrollmentNumber: m.enrollmentNumber,
-					ErrorCode:        ErrCodeInvalidPlacementInterval,
-					ErrorMessage:     msg,
-				})
-				continue
-			}
-			eligibleCount++
-			eligibleItems = append(eligibleItems, concludeEligibleItem{
-				membershipID:     m.membershipID,
-				studentID:        m.studentID,
-				enrollmentNumber: m.enrollmentNumber,
+func appendConcludeCohortToPlan(
+	plan *bulkConcludePlan,
+	gid uuid.UUID,
+	src AcademicGroup,
+	errCode *string,
+	members []activeMembershipItem,
+	excludedSet map[uuid.UUID]struct{},
+	effectiveAt time.Time,
+) {
+	eligibleCount, excludedCount := 0, 0
+	for _, m := range members {
+		if _, isExcl := excludedSet[m.studentID]; isExcl {
+			excludedCount++
+			continue
+		}
+		if msg := checkPlacementIntervalIneligibility(m, effectiveAt); msg != "" {
+			plan.ineligible = append(plan.ineligible, BulkIneligibleStudent{
+				StudentID:        m.studentID,
+				Name:             m.studentName,
+				EnrollmentNumber: m.enrollmentNumber,
+				SourceGroupID:    gid,
+				ErrorCode:        ErrCodeInvalidPlacementInterval,
+				ErrorMessage:     msg,
 			})
+			plan.ineligibleFailure = append(plan.ineligibleFailure, BulkPlacementFailure{
+				StudentID:        m.studentID,
+				EnrollmentNumber: m.enrollmentNumber,
+				ErrorCode:        ErrCodeInvalidPlacementInterval,
+				ErrorMessage:     msg,
+			})
+			continue
 		}
-
-		totals.Eligible += eligibleCount
-		totals.Excluded += excludedCount
-		totals.Ineligible += len(members) - eligibleCount - excludedCount
-
-		cohorts = append(cohorts, BulkConcludeCohortPreview{
-			SourceGroup:        src,
-			ActiveStudentCount: len(members),
-			EligibleCount:      eligibleCount,
-			ExcludedCount:      excludedCount,
-			ErrorCode:          errCode,
+		eligibleCount++
+		plan.eligibleItems = append(plan.eligibleItems, concludeEligibleItem{
+			membershipID:     m.membershipID,
+			studentID:        m.studentID,
+			enrollmentNumber: m.enrollmentNumber,
 		})
 	}
-
-	return &bulkConcludePlan{
-		sourceIDs:         sourceIDs,
-		sourceCloseDate:   sourceCloseDate,
-		blockingErr:       blockingErr,
-		cohorts:           cohorts,
-		ineligible:        ineligible,
-		eligibleItems:     eligibleItems,
-		ineligibleFailure: ineligibleFailure,
-		totals:            totals,
-	}, nil
+	plan.totals.Eligible += eligibleCount
+	plan.totals.Excluded += excludedCount
+	plan.totals.Ineligible += len(members) - eligibleCount - excludedCount
+	plan.cohorts = append(plan.cohorts, BulkConcludeCohortPreview{
+		SourceGroup:        src,
+		ActiveStudentCount: len(members),
+		EligibleCount:      eligibleCount,
+		ExcludedCount:      excludedCount,
+		ErrorCode:          errCode,
+	})
 }
 
 func (s *Service) executeConcludeChunked(ctx context.Context, items []concludeEligibleItem, effectiveAt time.Time) (int, []BulkPlacementFailure, error) {
 	concluded := 0
 	failures := make([]BulkPlacementFailure, 0)
-	effPG := pgTimestamptz(effectiveAt)
+	effPG := pgutil.Timestamptz(effectiveAt)
 
 	for start := 0; start < len(items); start += bulkPlacementChunkSize {
-		end := start + bulkPlacementChunkSize
-		if end > len(items) {
-			end = len(items)
-		}
-		chunk := items[start:end]
-
-		memIDs := make([]pgtype.UUID, len(chunk))
-		for i, item := range chunk {
-			memIDs[i] = pgUUID(item.membershipID)
-		}
-
-		chunkErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-			qtx := s.queries.WithTx(tx)
-			closedIDs, err := qtx.CloseStudentMembershipsBatch(ctx, db.CloseStudentMembershipsBatchParams{
-				Ids:     memIDs,
-				EndedAt: effPG,
-			})
-			if err != nil {
-				return err
-			}
-			if len(closedIDs) != len(chunk) {
-				return errBatchChunkConflict
-			}
-			if err := qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
-				ParentMembershipIds: memIDs,
-				EndedAt:             effPG,
-			}); err != nil {
-				return err
-			}
-			return nil
-		})
+		chunk := items[start:min(start+bulkPlacementChunkSize, len(items))]
+		chunkErr := s.executeConcludeChunkBatchTx(ctx, chunk, effPG)
 		if chunkErr == nil {
 			concluded += len(chunk)
 			continue
@@ -1340,40 +1384,91 @@ func (s *Service) executeConcludeChunked(ctx context.Context, items []concludeEl
 			return concluded, failures, fmt.Errorf("bulk conclude chunk: %w", chunkErr)
 		}
 
-		for _, item := range chunk {
-			rowErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-				qtx := s.queries.WithTx(tx)
-				if _, err := qtx.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
-					ID:      pgUUID(item.membershipID),
-					EndedAt: effPG,
-				}); err != nil {
-					if errors.Is(err, pgx.ErrNoRows) {
-						return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
-					}
-					return classifyPlacementConstraintError(err)
-				}
-				if err := closeActiveChildSubBatchTx(ctx, qtx, pgUUID(item.membershipID), effectiveAt); err != nil {
-					return err
-				}
-				return nil
-			})
-			if rowErr != nil {
-				if domErr, ok := AsError(rowErr); ok {
-					failures = append(failures, BulkPlacementFailure{
-						StudentID:        item.studentID,
-						EnrollmentNumber: item.enrollmentNumber,
-						ErrorCode:        domErr.Code,
-						ErrorMessage:     domErr.Message,
-					})
-					continue
-				}
-				return concluded, failures, fmt.Errorf("bulk conclude row %s: %w", item.studentID, rowErr)
-			}
-			concluded++
+		chunkConcluded, chunkFailures, fbErr := s.executeConcludeChunkFallbackTx(ctx, chunk, effectiveAt, effPG)
+		concluded += chunkConcluded
+		failures = append(failures, chunkFailures...)
+		if fbErr != nil {
+			return concluded, failures, fbErr
 		}
 	}
-
 	return concluded, failures, nil
+}
+
+func (s *Service) executeConcludeChunkBatchTx(ctx context.Context, chunk []concludeEligibleItem, effPG pgtype.Timestamptz) error {
+	memIDs := make([]pgtype.UUID, len(chunk))
+	for i, item := range chunk {
+		memIDs[i] = pgutil.UUID(item.membershipID)
+	}
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+		closedIDs, err := qtx.CloseStudentMembershipsBatch(ctx, db.CloseStudentMembershipsBatchParams{
+			Ids:     memIDs,
+			EndedAt: effPG,
+		})
+		if err != nil {
+			return err
+		}
+		if len(closedIDs) != len(chunk) {
+			return errBatchChunkConflict
+		}
+		return qtx.CloseSubBatchMembershipsByParentIDsBatch(ctx, db.CloseSubBatchMembershipsByParentIDsBatchParams{
+			ParentMembershipIds: memIDs,
+			EndedAt:             effPG,
+		})
+	})
+}
+
+func (s *Service) executeConcludeChunkFallbackTx(ctx context.Context, chunk []concludeEligibleItem, effectiveAt time.Time, effPG pgtype.Timestamptz) (int, []BulkPlacementFailure, error) {
+	concluded := 0
+	failures := make([]BulkPlacementFailure, 0)
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, item := range chunk {
+			rowErr := s.runConcludeRowSavepoint(ctx, tx, item, effectiveAt, effPG)
+			if rowErr == nil {
+				concluded++
+				continue
+			}
+			if domErr, ok := apperr.As(rowErr); ok {
+				failures = append(failures, BulkPlacementFailure{
+					StudentID:        item.studentID,
+					EnrollmentNumber: item.enrollmentNumber,
+					ErrorCode:        domErr.Code,
+					ErrorMessage:     domErr.Message,
+				})
+				continue
+			}
+			return fmt.Errorf("bulk conclude row %s: %w", item.studentID, rowErr)
+		}
+		return nil
+	})
+	return concluded, failures, err
+}
+
+func (s *Service) runConcludeRowSavepoint(ctx context.Context, tx pgx.Tx, item concludeEligibleItem, effectiveAt time.Time, effPG pgtype.Timestamptz) error {
+	sp, spErr := tx.Begin(ctx)
+	if spErr != nil {
+		return fmt.Errorf("begin conclude savepoint: %w", spErr)
+	}
+	qsp := s.queries.WithTx(sp)
+	if _, err := qsp.CloseStudentMembership(ctx, db.CloseStudentMembershipParams{
+		ID:      pgutil.UUID(item.membershipID),
+		EndedAt: effPG,
+	}); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return conflictError(ErrCodeNoActivePlacement, "Student does not have an active academic group placement")
+		}
+		return classifyPlacementConstraintError(err)
+	}
+	if err := closeActiveChildSubBatchTx(ctx, qsp, pgutil.UUID(item.membershipID), effectiveAt); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	return nil
 }
 
 // ExportRostersCSV generates a UTF-8 BOM, OWASP formula-safe PROGRESSION-ready CSV for the requested academic groups.
@@ -1395,7 +1490,7 @@ func (s *Service) ExportRostersCSV(ctx context.Context, viewer auth.SessionPrinc
 		return "", notFoundError("One or more academic groups were not found")
 	}
 
-	rows, err := s.queries.ListActiveRosterExportRowsByGroupIDs(ctx, pgUUIDSlice(uniqueIDs))
+	rows, err := s.queries.ListActiveRosterExportRowsByGroupIDs(ctx, pgutil.UUIDSlice(uniqueIDs))
 	if err != nil {
 		return "", fmt.Errorf("list active roster export rows: %w", err)
 	}
@@ -1407,7 +1502,7 @@ func (s *Service) ExportRostersCSV(ctx context.Context, viewer auth.SessionPrinc
 	headers := make([]string, 0, 7+len(cfg.Levels))
 	headers = append(headers, "enrollment_number", "email", "name")
 	for _, lvl := range cfg.Levels {
-		headers = append(headers, sanitizeCSVCell(lvl.Key))
+		headers = append(headers, csvutil.SanitizeCSVCell(lvl.Key))
 	}
 	headers = append(headers, "sub_batch", "effective_at", "effective_from", "effective_to")
 	if err := w.Write(headers); err != nil {
@@ -1421,18 +1516,18 @@ func (s *Service) ExportRostersCSV(ctx context.Context, viewer auth.SessionPrinc
 		}
 		record := make([]string, 0, len(headers))
 		record = append(record,
-			sanitizeCSVCell(r.EnrollmentNumber),
-			sanitizeCSVCell(r.Email),
-			sanitizeCSVCell(r.Name),
+			csvutil.SanitizeCSVCell(r.EnrollmentNumber),
+			csvutil.SanitizeCSVCell(r.Email),
+			csvutil.SanitizeCSVCell(r.Name),
 		)
 		for _, lvl := range cfg.Levels {
 			val := ""
 			if ptr := tiers[lvl.Key]; ptr != nil {
 				val = *ptr
 			}
-			record = append(record, sanitizeCSVCell(val))
+			record = append(record, csvutil.SanitizeCSVCell(val))
 		}
-		record = append(record, sanitizeCSVCell(r.SubBatchName), "", "", "")
+		record = append(record, csvutil.SanitizeCSVCell(r.SubBatchName), "", "", "")
 		if err := w.Write(record); err != nil {
 			return "", fmt.Errorf("write roster csv row: %w", err)
 		}
@@ -1467,21 +1562,21 @@ func (s *Service) ExportAcademicGroupRosterCSV(ctx context.Context, viewer auth.
 }
 
 func (s *Service) fetchActiveMembershipsByGroupIDs(ctx context.Context, groupIDs []uuid.UUID) (map[uuid.UUID][]activeMembershipItem, error) {
-	rows, err := s.queries.ListActiveMembershipsByGroupIDs(ctx, pgUUIDSlice(groupIDs))
+	rows, err := s.queries.ListActiveMembershipsByGroupIDs(ctx, pgutil.UUIDSlice(groupIDs))
 	if err != nil {
 		return nil, fmt.Errorf("list active memberships by group ids: %w", err)
 	}
 	byGrp := make(map[uuid.UUID][]activeMembershipItem, len(groupIDs))
 	for _, r := range rows {
-		memID, err := uuidFromPG(r.MembershipID)
+		memID, err := pgutil.UUIDFromPG(r.MembershipID)
 		if err != nil {
 			return nil, fmt.Errorf("decode membership id: %w", err)
 		}
-		grpID, err := uuidFromPG(r.AcademicGroupID)
+		grpID, err := pgutil.UUIDFromPG(r.AcademicGroupID)
 		if err != nil {
 			return nil, fmt.Errorf("decode academic_group_id: %w", err)
 		}
-		stuID, err := uuidFromPG(r.StudentID)
+		stuID, err := pgutil.UUIDFromPG(r.StudentID)
 		if err != nil {
 			return nil, fmt.Errorf("decode student_id: %w", err)
 		}
@@ -1515,25 +1610,6 @@ func classifyPlacementConstraintError(err error) error {
 	return err
 }
 
-func sanitizeCSVCell(cell string) string {
-	if cell == "" {
-		return ""
-	}
-	if isCSVFormulaTrigger(cell[0]) {
-		return "'" + cell
-	}
-	trimmedLeft := strings.TrimLeft(cell, " ")
-	if trimmedLeft != "" && isCSVFormulaTrigger(trimmedLeft[0]) {
-		return "'" + cell
-	}
-	return cell
-}
-
-func isCSVFormulaTrigger(b byte) bool {
-	switch b {
-	case '=', '+', '-', '@', '\t', '\r':
-		return true
-	default:
-		return false
-	}
-}
+// SanitizeCSVCell prefixes a single quote before leading OWASP CSV formula triggers
+// (=, +, -, @, \t, \r, \n, and full-width Unicode equivalents U+FF1D, U+FF0B, U+FF0D, U+FF20),
+// including when preceded by Unicode whitespace, to prevent spreadsheet formula injection on export.

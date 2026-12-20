@@ -1,15 +1,113 @@
 version: "2"
 
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gofumpt: {}
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/boobachad/elearning)
+      custom-order: true
+      no-inline-comments: true
+
 linters:
   default: standard
   enable:
     - bodyclose
+    - canonicalheader
+    - containedctx
+    - copyloopvar
+    - cyclop
     - depguard
+    - durationcheck
+    - errname
     - errorlint
+    - exhaustive
+    - fatcontext
+    - forbidigo
+    - gocognit
     - gocritic
+    - gosec
+    - intrange
+    - makezero
+    - mirror
     - misspell
+    - modernize
+    - nestif
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - perfsprint
+    - prealloc
+    - recvcheck
     - revive
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - tparallel
+    - unparam
+    - unqueryvet
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+  exclusions:
+    generated: strict
+    warn-unused: true
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      - path: '_test\.go$'
+        linters:
+          - gosec
+          - forbidigo
+          - unparam
+          - noctx
+          - cyclop
+          - gocognit
+          - nestif
+      - path: 'cmd/(server|seed|bootstrap-admin)/main\.go$'
+        linters:
+          - forbidigo
+      - path: 'internal/config/config\.go$'
+        linters:
+          - forbidigo
+      - path: 'internal/(db/pgtest|storage/s3test)/'
+        linters:
+          - forbidigo
   settings:
+    cyclop:
+      max-complexity: 20
+    gocognit:
+      min-complexity: 30
+    nestif:
+      min-complexity: 6
+    exhaustive:
+      default-signifies-exhaustive: true
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+    gosec:
+      excludes:
+        - G104
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^fmt\.Print(f|ln)?$'
+          msg: "Use structured log/slog instead of fmt.Print*."
+        - pattern: '^log\.(Print|Fatal|Panic)(f|ln)?$'
+          msg: "Use structured log/slog and return errors to main."
+        - pattern: '^http\.DefaultClient$|^http\.(Get|Post|PostForm|Head)$'
+          msg: "Use an explicit http.Client with bounded timeouts and context."
+        - pattern: '^os\.(Getenv|LookupEnv)$'
+          msg: "Read env vars only in internal/config (fail-fast centralized config)."
     depguard:
       rules:
         banned-libraries:
@@ -54,6 +152,15 @@ linters:
               desc: "migrations must not import internal/db."
             - pkg: "github.com/boobachad/elearning/internal/config"
               desc: "migrations must not import internal/config."
+        audit-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/audit/**"
+          deny:
+            - pkg: "github.com/go-chi/chi/v5"
+              desc: "internal/audit must remain decoupled from HTTP router libraries (chi)."
+            - pkg: "github.com/boobachad/elearning/internal/api"
+              desc: "internal/audit must not import internal/api."
         api-boundary:
           list-mode: lax
           files:

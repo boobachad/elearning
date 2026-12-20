@@ -2,32 +2,27 @@ package academic
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
+	"github.com/boobachad/elearning/internal/slugutil"
 )
 
-const anchorAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
-
-var (
-	tierKeyRegex  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	nonSlugRe     = regexp.MustCompile(`[^a-z0-9]+`)
-	anchorMaxRand = big.NewInt(int64(len(anchorAlphabet)))
-)
+var tierKeyRegex = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // Service manages configurable academic hierarchy, academic groups, student placements,
 // special groups, subjects, and instructor allocations.
@@ -80,7 +75,7 @@ func FormatGroupSlug(levels []HierarchyLevel, tiers map[string]*string, anchorID
 		if val == nil {
 			continue
 		}
-		seg := slugifySegment(*val)
+		seg := slugutil.Segment(*val)
 		if seg != "" {
 			parts = append(parts, seg)
 		}
@@ -91,61 +86,11 @@ func FormatGroupSlug(levels []HierarchyLevel, tiers map[string]*string, anchorID
 
 // FormatSpecialGroupSlug builds the deterministic canonical URL slug for a SpecialGroup.
 func FormatSpecialGroupSlug(name, anchorID string) string {
-	seg := slugifySegment(name)
+	seg := slugutil.Segment(name)
 	if seg == "" {
 		return anchorID
 	}
 	return seg + "-" + anchorID
-}
-
-func slugifySegment(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	s = nonSlugRe.ReplaceAllString(s, "-")
-	return strings.Trim(s, "-")
-}
-
-// GenerateAnchorID returns a cryptographically random 8-char alphanumeric anchor_id.
-func GenerateAnchorID() (string, error) {
-	buf := make([]byte, 8)
-	for i := range buf {
-		n, err := rand.Int(rand.Reader, anchorMaxRand)
-		if err != nil {
-			return "", fmt.Errorf("generate random anchor_id: %w", err)
-		}
-		buf[i] = anchorAlphabet[n.Int64()]
-	}
-	return string(buf), nil
-}
-
-// ExtractTrailingAnchorID extracts the trailing 8-char anchor_id from a canonical slug or raw anchor_id.
-func ExtractTrailingAnchorID(slug string) (string, bool) {
-	trimmed := strings.TrimSpace(slug)
-	if isAnchorCandidate(trimmed) {
-		return strings.ToLower(trimmed), true
-	}
-	if idx := strings.LastIndex(trimmed, "-"); idx >= 0 {
-		candidate := trimmed[idx+1:]
-		if isAnchorCandidate(candidate) {
-			return strings.ToLower(candidate), true
-		}
-	}
-	return "", false
-}
-
-func isAnchorCandidate(s string) bool {
-	if len(s) != 8 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isDigit := c >= '0' && c <= '9'
-		isLower := c >= 'a' && c <= 'z'
-		isUpper := c >= 'A' && c <= 'Z'
-		if !isDigit && !isLower && !isUpper {
-			return false
-		}
-	}
-	return true
 }
 
 // NormalizeDate truncates t to midnight UTC.
@@ -153,16 +98,11 @@ func NormalizeDate(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
-func pgDate(t time.Time) pgtype.Date {
-	d := NormalizeDate(t)
-	return pgtype.Date{Time: d, Valid: true}
-}
-
 func pgOptionalDate(t *time.Time) pgtype.Date {
 	if t == nil {
 		return pgtype.Date{Valid: false}
 	}
-	return pgDate(*t)
+	return pgutil.Date(*t)
 }
 
 func dateFromPG(d pgtype.Date) *time.Time {
@@ -171,29 +111,6 @@ func dateFromPG(d pgtype.Date) *time.Time {
 	}
 	t := NormalizeDate(d.Time)
 	return &t
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
-func pgUUIDSlice(ids []uuid.UUID) []pgtype.UUID {
-	out := make([]pgtype.UUID, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, pgUUID(id))
-	}
-	return out
-}
-
-func uuidFromPG(id pgtype.UUID) (uuid.UUID, error) {
-	if !id.Valid {
-		return uuid.Nil, errors.New("null uuid")
-	}
-	return uuid.UUID(id.Bytes), nil
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }
 
 func optionalTimestamptzFromPG(t pgtype.Timestamptz) *time.Time {
@@ -205,8 +122,7 @@ func optionalTimestamptzFromPG(t pgtype.Timestamptz) *time.Time {
 }
 
 func escapeLikePattern(s string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + replacer.Replace(s) + "%"
+	return "%" + pgutil.EscapeLike(s) + "%"
 }
 
 func trimOptionalString(v *string) *string {
@@ -255,11 +171,7 @@ func encodeCanonicalSegment(key, lowerVal string) string {
 }
 
 func isUniqueViolation(err error, constraintName string) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		return false
-	}
-	return constraintName == "" || pgErr.ConstraintName == constraintName
+	return pgutil.IsUniqueConstraint(err, constraintName)
 }
 
 func isExclusionViolation(err error) bool {
@@ -273,18 +185,11 @@ func isCheckViolation(err error) bool {
 }
 
 func validatePersonHasActiveRole(ctx context.Context, q *db.Queries, personID uuid.UUID, allowedRoles ...auth.Role) error {
-	details, err := q.GetPersonDetailsByID(ctx, pgUUID(personID))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return notFoundError("Person not found")
-		}
-		return fmt.Errorf("get person details: %w", err)
-	}
-	if details.AccountStatus != "ACTIVE" {
-		return badRequestError(ErrCodePersonDeactivated, "Person account is deactivated")
+	if err := validateActivePerson(ctx, q, personID); err != nil {
+		return err
 	}
 
-	rawRoles, err := q.ListPersonRoles(ctx, pgUUID(personID))
+	rawRoles, err := q.ListPersonRoles(ctx, pgutil.UUID(personID))
 	if err != nil {
 		return fmt.Errorf("list person roles: %w", err)
 	}
@@ -300,8 +205,42 @@ func validatePersonHasActiveRole(ctx context.Context, q *db.Queries, personID uu
 	return badRequestError(ErrCodeInvalidRole, "Person does not hold a required role for this operation")
 }
 
+func validatePersonsHaveActiveRole(ctx context.Context, q *db.Queries, personIDs []uuid.UUID, allowedRoles ...auth.Role) error {
+	uniqueIDs := deduplicateUUIDs(personIDs)
+	if len(uniqueIDs) == 0 {
+		return nil
+	}
+	rows, err := q.ListPersonsWithRolesByIDs(ctx, pgutil.UUIDSlice(uniqueIDs))
+	if err != nil {
+		return fmt.Errorf("list persons with roles: %w", err)
+	}
+	if len(rows) != len(uniqueIDs) {
+		return notFoundError("Person not found")
+	}
+	allowed := make(map[auth.Role]struct{}, len(allowedRoles))
+	for _, r := range allowedRoles {
+		allowed[r] = struct{}{}
+	}
+	for _, row := range rows {
+		if row.AccountStatus != "ACTIVE" {
+			return badRequestError(ErrCodePersonDeactivated, "Person account is deactivated")
+		}
+		hasRole := false
+		for _, r := range row.Roles {
+			if _, ok := allowed[auth.Role(r)]; ok {
+				hasRole = true
+				break
+			}
+		}
+		if !hasRole {
+			return badRequestError(ErrCodeInvalidRole, "Person does not hold a required role for this operation")
+		}
+	}
+	return nil
+}
+
 func validateActivePerson(ctx context.Context, q *db.Queries, personID uuid.UUID) error {
-	details, err := q.GetPersonDetailsByID(ctx, pgUUID(personID))
+	details, err := q.GetPersonDetailsByID(ctx, pgutil.UUID(personID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notFoundError("Person not found")

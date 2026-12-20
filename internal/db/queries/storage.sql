@@ -205,7 +205,8 @@ RETURNING
 -- name: MarkFileObjectFailed :exec
 UPDATE file_objects
 SET upload_status = 'FAILED'
-WHERE id = $1;
+WHERE id = $1
+  AND upload_status = 'PENDING';
 
 -- name: DeleteFileObjectByID :one
 DELETE FROM file_objects
@@ -238,8 +239,20 @@ WHERE upload_status = 'PENDING'
   AND created_at < $1
 ORDER BY created_at ASC;
 
--- name: MarkOrphanPendingFileFailed :exec
+-- name: MarkOrphanPendingFileFailed :execrows
 UPDATE file_objects
 SET upload_status = 'FAILED'
 WHERE id = $1
   AND upload_status = 'PENDING';
+
+-- name: PruneOldFailedFileObjects :execrows
+DELETE FROM file_objects
+WHERE upload_status = 'FAILED'
+  AND created_at < $1;
+
+-- name: MarkOrphanPendingFilesFailedBatch :many
+UPDATE file_objects
+SET upload_status = 'FAILED'
+WHERE id = ANY(sqlc.arg(ids)::uuid[])
+  AND upload_status = 'PENDING'
+RETURNING id, object_key;

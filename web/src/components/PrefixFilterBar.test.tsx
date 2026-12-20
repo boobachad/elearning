@@ -1,3 +1,4 @@
+import { NONE_TIER_VALUE } from "@/lib/academicGroups";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -8,11 +9,10 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  type AcademicHierarchyLevel,
-  type GroupLifecycleFilter,
-  NONE_TIER_VALUE,
-  type TierLevelOptions,
+import type {
+  AcademicHierarchyLevel,
+  GroupLifecycleFilter,
+  TierLevelOptions,
 } from "../api/client";
 import {
   PrefixFilterBar,
@@ -179,25 +179,23 @@ describe("PrefixFilterBar & Combobox", () => {
     render(<FilterBarHarness />);
 
     const branchInput = screen.getByRole("combobox", { name: "Branch" });
-    fireEvent.focus(branchInput);
-    fireEvent.keyDown(branchInput, { key: "ArrowDown" }); // Any
-    fireEvent.keyDown(branchInput, { key: "ArrowDown" }); // CSE
-    fireEvent.keyDown(branchInput, { key: "Enter" });
+    fireEvent.click(branchInput);
+    fireEvent.click(screen.getByRole("option", { name: "CSE" }));
 
-    expect(branchInput).toHaveValue("CSE");
+    expect(branchInput).toHaveTextContent("CSE");
     expect(screen.getByText("Branch: CSE")).toBeInTheDocument();
 
     const specInput = screen.getByRole("combobox", { name: "Specialization" });
     fireEvent.click(specInput);
     fireEvent.click(screen.getByRole("option", { name: "(None)" }));
 
-    expect(specInput).toHaveValue("(None)");
+    expect(specInput).toHaveTextContent("(None)");
     expect(screen.getByText("Specialization: (None)")).toBeInTheDocument();
 
     // Dismiss Branch chip while keeping Specialization: (None)
     fireEvent.click(screen.getByRole("button", { name: "Remove Branch: CSE" }));
     expect(screen.queryByText("Branch: CSE")).not.toBeInTheDocument();
-    expect(branchInput).toHaveValue("");
+    expect(branchInput).not.toHaveTextContent("CSE");
     expect(screen.getByText("Specialization: (None)")).toBeInTheDocument();
 
     // Selecting Any resets optional tier back to unset
@@ -206,7 +204,7 @@ describe("PrefixFilterBar & Combobox", () => {
     expect(
       screen.queryByText("Specialization: (None)"),
     ).not.toBeInTheDocument();
-    expect(specInput).toHaveValue("");
+    expect(specInput).not.toHaveTextContent("(None)");
   });
 
   it("preserves compatible lower-tier selections and clears incompatible ones on upper-tier change", () => {
@@ -325,7 +323,7 @@ describe("PrefixFilterBar & Combobox", () => {
       name: "Division",
     });
     fireEvent.click(divisionCombo);
-    fireEvent.click(within(dialog).getByRole("option", { name: "A" }));
+    fireEvent.click(screen.getByRole("option", { name: "A" }));
 
     expect(screen.getByText("Division: A")).toBeInTheDocument();
     expect(allTiersBtn).toHaveTextContent("1");

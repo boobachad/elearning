@@ -12,12 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/idtoken"
+
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 const tokenByteLength = 32
@@ -45,9 +47,12 @@ func (s *Service) GoogleClientID() string {
 	return strings.TrimSpace(s.cfg.GoogleClientID)
 }
 
-// EnsureGoogleCSRFCookie sets a non-empty g_csrf_token cookie when absent so GIS callback requests
-// carry a verifiable double-submit token to POST /api/v1/auth/google.
+// EnsureGoogleCSRFCookie sets a non-empty g_csrf_token cookie when Google SSO is configured
+// and the cookie is absent so GIS callback requests carry a verifiable double-submit token.
 func (s *Service) EnsureGoogleCSRFCookie(w http.ResponseWriter, r *http.Request) error {
+	if s.GoogleClientID() == "" {
+		return nil
+	}
 	if existing, err := r.Cookie(GoogleCSRFCookieName); err == nil && existing.Value != "" {
 		return nil
 	}
@@ -55,27 +60,19 @@ func (s *Service) EnsureGoogleCSRFCookie(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return fmt.Errorf("generate google csrf token: %w", err)
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     GoogleCSRFCookieName,
-		Value:    token,
-		Path:     "/",
-		MaxAge:   int((15 * time.Minute).Seconds()),
-		HttpOnly: false,
-		Secure:   s.cfg.SessionCookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.writeCookie(w, GoogleCSRFCookieName, token, int((15 * time.Minute).Seconds()), false)
 	return nil
 }
 
 // AuthenticateGoogle verifies g_csrf_token and the Google ID token, binds google_sub on first login,
 // enforces single-active-session semantics, and issues a new opaque session.
-func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF, bodyCSRF string, force bool) (IssuedSession, error) {
+func (s *Service) validateGoogleToken(ctx context.Context, credential, cookieCSRF, bodyCSRF string) (string, string, error) {
 	if cookieCSRF == "" || bodyCSRF == "" || len(cookieCSRF) != len(bodyCSRF) ||
 		subtle.ConstantTimeCompare([]byte(cookieCSRF), []byte(bodyCSRF)) != 1 {
-		return IssuedSession{}, forbiddenError(ErrCodeCSRFMismatch, "Google CSRF token mismatch")
+		return "", "", forbiddenError(ErrCodeCSRFMismatch, "Google CSRF token mismatch")
 	}
 	if strings.TrimSpace(credential) == "" || strings.TrimSpace(s.cfg.GoogleClientID) == "" {
-		return IssuedSession{}, unauthorizedError(ErrCodeInvalidIDToken, "Invalid Google ID token", nil)
+		return "", "", unauthorizedError(ErrCodeInvalidIDToken, "Invalid Google ID token", nil)
 	}
 
 	validator := s.ValidateIDToken
@@ -85,7 +82,7 @@ func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF
 
 	payload, err := validator(ctx, credential, s.cfg.GoogleClientID)
 	if err != nil || payload == nil {
-		return IssuedSession{}, unauthorizedError(ErrCodeInvalidIDToken, "Invalid Google ID token", err)
+		return "", "", unauthorizedError(ErrCodeInvalidIDToken, "Invalid Google ID token", err)
 	}
 
 	sub := strings.TrimSpace(payload.Subject)
@@ -93,7 +90,15 @@ func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF
 	email := strings.TrimSpace(rawEmail)
 	verified, verifiedOK := payload.Claims["email_verified"].(bool)
 	if sub == "" || !emailOK || email == "" || !verifiedOK || !verified {
-		return IssuedSession{}, unauthorizedError(ErrCodeInvalidIDToken, "Google token missing verified email", nil)
+		return "", "", unauthorizedError(ErrCodeInvalidIDToken, "Google token missing verified email", nil)
+	}
+	return sub, email, nil
+}
+
+func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF, bodyCSRF string, force bool) (IssuedSession, error) {
+	sub, email, err := s.validateGoogleToken(ctx, credential, cookieCSRF, bodyCSRF)
+	if err != nil {
+		return IssuedSession{}, err
 	}
 
 	var issued IssuedSession
@@ -138,7 +143,7 @@ func (s *Service) AuthenticateGoogle(ctx context.Context, credential, cookieCSRF
 func (s *Service) AuthenticatePassword(ctx context.Context, email, password string, force bool) (IssuedSession, error) {
 	trimmedEmail := strings.TrimSpace(email)
 	if trimmedEmail == "" || password == "" {
-		return IssuedSession{}, unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+		return IssuedSession{}, unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 	}
 
 	var issued IssuedSession
@@ -149,23 +154,23 @@ func (s *Service) AuthenticatePassword(ctx context.Context, email, password stri
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				if _, verifyErr := VerifyPassword(password, dummyArgon2Hash); verifyErr != nil {
-					return unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+					return unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 				}
-				return unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+				return unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 			}
 			return fmt.Errorf("lookup person by email: %w", err)
 		}
 
 		if person.PasswordHash == nil {
 			if _, verifyErr := VerifyPassword(password, dummyArgon2Hash); verifyErr != nil {
-				return unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+				return unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 			}
-			return unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+			return unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 		}
 
 		matched, verifyErr := VerifyPassword(password, *person.PasswordHash)
 		if verifyErr != nil || !matched {
-			return unauthorizedError(ErrCodeInvalidCredentials, "Invalid email or password", nil)
+			return unauthorizedError(ErrCodeInvalidLogin, "Invalid email or password", nil)
 		}
 
 		if person.AccountStatus != "ACTIVE" {
@@ -237,11 +242,11 @@ func (s *Service) issueSessionInTx(
 		return IssuedSession{}, fmt.Errorf("insert person session: %w", err)
 	}
 
-	sessionID, err := uuidFromPG(row.ID)
+	sessionID, err := pgutil.UUIDFromPG(row.ID)
 	if err != nil {
 		return IssuedSession{}, fmt.Errorf("decode session id: %w", err)
 	}
-	personID, err := uuidFromPG(row.PersonID)
+	personID, err := pgutil.UUIDFromPG(row.PersonID)
 	if err != nil {
 		return IssuedSession{}, fmt.Errorf("decode person id: %w", err)
 	}
@@ -277,22 +282,26 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (Session
 		return SessionPrincipal{}, fmt.Errorf("lookup active session: %w", err)
 	}
 
-	sessionID, err := uuidFromPG(row.SessionID)
+	sessionID, err := pgutil.UUIDFromPG(row.SessionID)
 	if err != nil {
 		return SessionPrincipal{}, fmt.Errorf("decode session id: %w", err)
 	}
-	personID, err := uuidFromPG(row.PersonID)
+	personID, err := pgutil.UUIDFromPG(row.PersonID)
 	if err != nil {
 		return SessionPrincipal{}, fmt.Errorf("decode person id: %w", err)
 	}
 
 	if time.Since(row.LastSeenAt.Time) >= s.cfg.ActivityTouchInterval {
-		if touchErr := s.queries.TouchPersonSession(ctx, db.TouchPersonSessionParams{
+		affected, touchErr := s.queries.TouchPersonSession(ctx, db.TouchPersonSessionParams{
 			ID:          row.SessionID,
 			IdleTtlSecs: s.cfg.SessionIdleTTL.Seconds(),
 			MaxTtlSecs:  s.cfg.SessionMaxTTL.Seconds(),
-		}); touchErr != nil {
+		})
+		if touchErr != nil {
 			return SessionPrincipal{}, fmt.Errorf("touch person session: %w", touchErr)
+		}
+		if affected == 0 {
+			return SessionPrincipal{}, unauthorizedError(ErrCodeUnauthorized, "Authentication required", nil)
 		}
 	}
 
@@ -310,7 +319,7 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (Session
 
 // Logout revokes the specified session idempotently.
 func (s *Service) Logout(ctx context.Context, sessionID uuid.UUID) error {
-	if err := s.queries.RevokeSessionByID(ctx, pgUUID(sessionID)); err != nil {
+	if err := s.queries.RevokeSessionByID(ctx, pgutil.UUID(sessionID)); err != nil {
 		return fmt.Errorf("revoke session: %w", err)
 	}
 	return nil
@@ -326,7 +335,7 @@ func (s *Service) SwitchContext(ctx context.Context, sessionID, personID uuid.UU
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		person, err := qtx.GetPersonByIDForUpdate(ctx, pgUUID(personID))
+		person, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(personID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return unauthorizedError(ErrCodeUnauthorized, "Authentication required", nil)
@@ -337,7 +346,7 @@ func (s *Service) SwitchContext(ctx context.Context, sessionID, personID uuid.UU
 			return unauthorizedError(ErrCodeAccountDeactivated, "Account is deactivated", nil)
 		}
 
-		granted, err := qtx.ListPersonRoles(ctx, pgUUID(personID))
+		granted, err := qtx.ListPersonRoles(ctx, pgutil.UUID(personID))
 		if err != nil {
 			return fmt.Errorf("list person roles: %w", err)
 		}
@@ -352,19 +361,26 @@ func (s *Service) SwitchContext(ctx context.Context, sessionID, personID uuid.UU
 			return forbiddenError(ErrCodeRoleNotGranted, "Requested role is not granted")
 		}
 
-		if err := qtx.UpdateSessionActiveRole(ctx, db.UpdateSessionActiveRoleParams{
-			ID:         pgUUID(sessionID),
+		sessRow, err := qtx.UpdateSessionActiveRole(ctx, db.UpdateSessionActiveRoleParams{
+			ID:         pgutil.UUID(sessionID),
 			ActiveRole: string(targetRole),
-		}); err != nil {
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return unauthorizedError(ErrCodeUnauthorized, "Authentication required", nil)
+			}
 			return fmt.Errorf("update session active_role: %w", err)
 		}
 
 		updated = SessionPrincipal{
-			SessionID:  sessionID,
-			PersonID:   personID,
-			ActiveRole: targetRole,
-			Name:       person.Name,
-			Email:      person.Email,
+			SessionID:     sessionID,
+			PersonID:      personID,
+			ActiveRole:    targetRole,
+			Name:          person.Name,
+			Email:         person.Email,
+			CreatedAt:     sessRow.CreatedAt.Time.UTC(),
+			LastSeenAt:    sessRow.LastSeenAt.Time.UTC(),
+			IdleExpiresAt: sessRow.IdleExpiresAt.Time.UTC(),
 		}
 		return nil
 	})
@@ -375,7 +391,7 @@ func (s *Service) SwitchContext(ctx context.Context, sessionID, personID uuid.UU
 }
 
 // UpdatePassword sets or updates the Argon2id password for an active authenticated person.
-func (s *Service) UpdatePassword(ctx context.Context, personID uuid.UUID, currentPassword *string, newPassword string) error {
+func (s *Service) UpdatePassword(ctx context.Context, personID uuid.UUID, newPassword string) error {
 	newHash, err := HashPassword(newPassword)
 	if err != nil {
 		return err
@@ -384,7 +400,7 @@ func (s *Service) UpdatePassword(ctx context.Context, personID uuid.UUID, curren
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		person, err := qtx.GetPersonByIDForUpdate(ctx, pgUUID(personID))
+		person, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(personID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return unauthorizedError(ErrCodeUnauthorized, "Authentication required", nil)
@@ -395,18 +411,8 @@ func (s *Service) UpdatePassword(ctx context.Context, personID uuid.UUID, curren
 			return unauthorizedError(ErrCodeAccountDeactivated, "Account is deactivated", nil)
 		}
 
-		if person.PasswordHash != nil {
-			if currentPassword == nil || *currentPassword == "" {
-				return badRequestError(ErrCodeCurrentPasswordRequired, "Current password is required")
-			}
-			matched, verifyErr := VerifyPassword(*currentPassword, *person.PasswordHash)
-			if verifyErr != nil || !matched {
-				return unauthorizedError(ErrCodeInvalidCredentials, "Current password is incorrect", nil)
-			}
-		}
-
 		if err := qtx.UpdatePersonPasswordHash(ctx, db.UpdatePersonPasswordHashParams{
-			ID:           pgUUID(personID),
+			ID:           pgutil.UUID(personID),
 			PasswordHash: &newHash,
 		}); err != nil {
 			return fmt.Errorf("update password hash: %w", err)
@@ -418,46 +424,29 @@ func (s *Service) UpdatePassword(ctx context.Context, personID uuid.UUID, curren
 // SetSessionCookies writes the HttpOnly session cookie and paired double-submit CSRF cookie.
 func (s *Service) SetSessionCookies(w http.ResponseWriter, issued IssuedSession) {
 	maxAge := int(s.cfg.SessionMaxTTL.Seconds())
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    issued.SessionToken,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   s.cfg.SessionCookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     CSRFCookieName,
-		Value:    issued.CSRFToken,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: false,
-		Secure:   s.cfg.SessionCookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.writeCookie(w, SessionCookieName, issued.SessionToken, maxAge, true)
+	s.writeCookie(w, CSRFCookieName, issued.CSRFToken, maxAge, false)
 }
 
 // ClearSessionCookies expires both session and CSRF cookies.
 func (s *Service) ClearSessionCookies(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    "",
+	s.writeCookie(w, SessionCookieName, "", -1, true)
+	s.writeCookie(w, CSRFCookieName, "", -1, false)
+}
+
+func (s *Service) writeCookie(w http.ResponseWriter, name, value string, maxAge int, httpOnly bool) {
+	c := &http.Cookie{
+		Name:     name,
+		Value:    value,
 		Path:     "/",
-		MaxAge:   -1,
+		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   s.cfg.SessionCookieSecure,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     CSRFCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: false,
-		Secure:   s.cfg.SessionCookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	})
+	}
+	c.Secure = s.cfg.SessionCookieSecure
+	c.HttpOnly = httpOnly
+	http.SetCookie(w, c)
 }
 
 func generateOpaqueToken() (string, error) {
@@ -466,15 +455,4 @@ func generateOpaqueToken() (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
-func uuidFromPG(id pgtype.UUID) (uuid.UUID, error) {
-	if !id.Valid {
-		return uuid.Nil, errors.New("null uuid")
-	}
-	return uuid.UUID(id.Bytes), nil
 }

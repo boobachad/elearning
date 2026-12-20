@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 // BootstrapAdmin idempotently upserts an ACTIVE Person by lower(email) and ensures the ADMIN role exists.
@@ -38,7 +40,10 @@ func BootstrapAdminWithPassword(ctx context.Context, pool *pgxpool.Pool, name, e
 		passwordHash = &hashed
 	}
 
-	svc := NewService(pool, time.UTC)
+	svc, err := NewService(pool, time.UTC)
+	if err != nil {
+		return PersonSummary{}, err
+	}
 	var summary PersonSummary
 	err = db.WithTx(ctx, pool, func(tx pgx.Tx) error {
 		qtx := svc.queries.WithTx(tx)
@@ -67,7 +72,7 @@ func BootstrapAdminWithPassword(ctx context.Context, pool *pgxpool.Pool, name, e
 			}
 		}
 
-		personID, err := uuidFromPG(personPGID)
+		personID, err := pgutil.UUIDFromPG(personPGID)
 		if err != nil {
 			return fmt.Errorf("decode admin id: %w", err)
 		}

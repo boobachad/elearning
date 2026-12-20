@@ -10,17 +10,10 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	pgxmigrate "github.com/golang-migrate/migrate/v4/database/pgx/v5"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	_ "github.com/jackc/pgx/v5/stdlib"
-)
-
-const (
-	defaultLockTimeout      = 30 * time.Second
-	defaultStatementTimeout = 30 * time.Second
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed *.sql
@@ -28,15 +21,33 @@ var FS embed.FS
 
 // Up applies all pending embedded SQL migrations to the target PostgreSQL database.
 func Up(ctx context.Context, databaseURL string) error {
-	return run(ctx, databaseURL, func(m *migrate.Migrate) error {
-		return m.Up()
+	return runWithURL(ctx, databaseURL, func(p *goose.Provider) error {
+		_, err := p.Up(ctx)
+		return err
 	})
+}
+
+// UpWithDB applies all pending embedded SQL migrations using an existing *sql.DB pool.
+// Callers retain ownership of db; UpWithDB does not close it.
+func UpWithDB(ctx context.Context, db *sql.DB) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p, err := newProvider(db, FS)
+	if err != nil {
+		return err
+	}
+	if _, err := p.Up(ctx); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // Down rolls back all applied embedded SQL migrations on the target PostgreSQL database.
 func Down(ctx context.Context, databaseURL string) error {
-	return run(ctx, databaseURL, func(m *migrate.Migrate) error {
-		return m.Down()
+	return runWithURL(ctx, databaseURL, func(p *goose.Provider) error {
+		_, err := p.DownTo(ctx, 0)
+		return err
 	})
 }
 
@@ -73,7 +84,7 @@ func Hash() (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func run(ctx context.Context, databaseURL string, action func(*migrate.Migrate) error) error {
+func runWithURL(ctx context.Context, databaseURL string, action func(*goose.Provider) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -86,52 +97,33 @@ func run(ctx context.Context, databaseURL string, action func(*migrate.Migrate) 
 		return errors.Join(fmt.Errorf("ping migration db: %w", err), db.Close())
 	}
 
-	dbDriver, err := pgxmigrate.WithInstance(db, &pgxmigrate.Config{
-		StatementTimeout: defaultStatementTimeout,
-	})
+	p, err := newProvider(db, FS)
 	if err != nil {
-		return errors.Join(fmt.Errorf("init pgx migration driver: %w", err), db.Close())
+		return errors.Join(err, db.Close())
 	}
 
-	srcDriver, err := iofs.New(FS, ".")
-	if err != nil {
-		return errors.Join(fmt.Errorf("init iofs migration source: %w", err), dbDriver.Close())
-	}
-
-	m, err := migrate.NewWithInstance("iofs", srcDriver, "pgx5", dbDriver)
-	if err != nil {
-		return errors.Join(fmt.Errorf("create migrator: %w", err), srcDriver.Close(), dbDriver.Close())
-	}
-	m.LockTimeout = defaultLockTimeout
-
-	done := make(chan struct{})
-	stopDone := make(chan struct{})
-	go func() {
-		defer close(stopDone)
-		select {
-		case <-ctx.Done():
-			select {
-			case m.GracefulStop <- true:
-			default:
-			}
-		case <-done:
-		}
-	}()
-
-	runErr := action(m)
-	close(done)
-	<-stopDone
-
-	if errors.Is(runErr, migrate.ErrNoChange) {
-		runErr = nil
-	}
-
-	srcErr, drvErr := m.Close()
-	if err := errors.Join(runErr, srcErr, drvErr); err != nil {
+	runErr := action(p)
+	closeErr := p.Close()
+	dbCloseErr := db.Close()
+	if err := errors.Join(runErr, closeErr, dbCloseErr); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	return ctx.Err()
+}
+
+func newProvider(db *sql.DB, fsys fs.FS) (*goose.Provider, error) {
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return nil, fmt.Errorf("create postgres session locker: %w", err)
 	}
-	return nil
+	p, err := goose.NewProvider(
+		goose.DialectPostgres,
+		db,
+		fsys,
+		goose.WithSessionLocker(locker),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create goose provider: %w", err)
+	}
+	return p, nil
 }

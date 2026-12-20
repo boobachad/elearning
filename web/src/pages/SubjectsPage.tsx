@@ -1,7 +1,19 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Pencil, Plus, Search, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   ApiRequestError,
   apiClient,
@@ -12,28 +24,6 @@ import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
 
-function modalDialogRef(dialog: HTMLDialogElement | null) {
-  if (!dialog) {
-    return;
-  }
-  if (!dialog.open) {
-    if (typeof dialog.showModal === "function") {
-      dialog.showModal();
-    } else {
-      dialog.setAttribute("open", "");
-    }
-  }
-  return () => {
-    if (dialog.open) {
-      if (typeof dialog.close === "function") {
-        dialog.close();
-      } else {
-        dialog.removeAttribute("open");
-      }
-    }
-  };
-}
-
 function CreateSubjectDialog({
   onClose,
   onSuccess,
@@ -43,22 +33,10 @@ function CreateSubjectDialog({
 }) {
   const [subjectCode, setSubjectCode] = useState("");
   const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMessage(null);
-
-    const code = subjectCode.trim();
-    const title = name.trim();
-    if (!code || !title) {
-      setErrorMessage("Subject code and title are required.");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
+  const createMutation = useMutation({
+    mutationFn: async ({ code, title }: { code: string; title: string }) => {
       const res = await apiClient.POST("/api/v1/subjects", {
         body: { subject_code: code, name: title },
       });
@@ -69,10 +47,14 @@ function CreateSubjectDialog({
           "Unable to create subject.",
         );
       }
-      toast.success(`Created ${res.data.subject_code}.`);
+      return res.data;
+    },
+    onSuccess: async (data) => {
+      toast.success(`Created ${data.subject_code}.`);
       await onSuccess();
       onClose();
-    } catch (err) {
+    },
+    onError: (err) => {
       if (
         err instanceof ApiRequestError &&
         err.code === "SUBJECT_NAME_MISMATCH"
@@ -87,106 +69,124 @@ function CreateSubjectDialog({
             : "Unable to create subject.",
         );
       }
-    } finally {
-      setSubmitting(false);
+    },
+  });
+
+  const submitting = createMutation.isPending;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    const code = subjectCode.trim();
+    const title = name.trim();
+    if (!code || !title) {
+      setErrorMessage("Subject code and title are required.");
+      return;
     }
+
+    createMutation.mutate({ code, title });
   };
 
   return (
-    <dialog
-      ref={modalDialogRef}
-      aria-labelledby="create-subject-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
+    <Dialog
+      open={true}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
       }}
-      className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
     >
-      <div className="space-y-4">
-        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
-          <h2
-            id="create-subject-title"
-            className="text-lg font-semibold text-ink-strong"
-          >
-            Create subject
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {errorMessage ? (
-          <AlertBanner variant="error" message={errorMessage} />
-        ) : null}
-
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="subject-code"
-              className="block text-sm font-medium text-ink-strong"
-            >
-              Subject code
-            </label>
-            <input
-              id="subject-code"
-              type="text"
-              required
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              value={subjectCode}
-              onChange={(event) => setSubjectCode(event.target.value)}
-              placeholder="CS301"
-              className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 font-mono text-sm text-ink-strong placeholder:text-ink-muted"
-            />
-            <p className="text-xs text-ink-muted">
-              Globally unique (case-insensitive).
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="subject-title"
-              className="block text-sm font-medium text-ink-strong"
-            >
-              Subject title
-            </label>
-            <input
-              id="subject-title"
-              type="text"
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Operating Systems"
-              className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
-            />
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+      <DialogContent
+        showCloseButton={false}
+        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+      >
+        <DialogDescription className="sr-only">
+          Add a new subject code and canonical title to the catalog.
+        </DialogDescription>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+            <DialogTitle className="text-lg font-semibold text-ink-strong">
+              Create subject
+            </DialogTitle>
             <button
               type="button"
-              disabled={submitting}
               onClick={onClose}
-              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+              aria-label="Close dialog"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
-            >
-              Save subject
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </form>
-      </div>
-    </dialog>
+
+          {errorMessage ? (
+            <AlertBanner variant="error" message={errorMessage} />
+          ) : null}
+
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="subject-code"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Subject code
+              </label>
+              <input
+                id="subject-code"
+                type="text"
+                required
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={subjectCode}
+                onChange={(event) => setSubjectCode(event.target.value)}
+                placeholder="CS301"
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 font-mono text-sm text-ink-strong placeholder:text-ink-muted"
+              />
+              <p className="text-xs text-ink-muted">
+                Globally unique (case-insensitive).
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="subject-title"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Subject title
+              </label>
+              <input
+                id="subject-title"
+                type="text"
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Operating Systems"
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={onClose}
+                className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+              >
+                Save subject
+              </button>
+            </div>
+          </form>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -200,21 +200,10 @@ function EditSubjectDialog({
   onSuccess: () => Promise<void>;
 }) {
   const [name, setName] = useState(subject.name);
-  const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMessage(null);
-
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMessage("Subject title is required.");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
+  const editMutation = useMutation({
+    mutationFn: async (trimmed: string) => {
       const res = await apiClient.PATCH("/api/v1/subjects/{id}", {
         params: { path: { id: subject.id } },
         body: { name: trimmed },
@@ -226,90 +215,111 @@ function EditSubjectDialog({
           "Unable to update subject title.",
         );
       }
-      toast.success(`Updated ${res.data.subject_code}.`);
+      return res.data;
+    },
+    onSuccess: async (data) => {
+      toast.success(`Updated ${data.subject_code}.`);
       await onSuccess();
       onClose();
-    } catch (err) {
+    },
+    onError: (err) => {
       setErrorMessage(
         err instanceof ApiRequestError
           ? err.message
           : "Unable to update subject title.",
       );
-    } finally {
-      setSubmitting(false);
+    },
+  });
+
+  const submitting = editMutation.isPending;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setErrorMessage("Subject title is required.");
+      return;
     }
+
+    editMutation.mutate(trimmed);
   };
 
   return (
-    <dialog
-      ref={modalDialogRef}
-      aria-labelledby="edit-subject-title-heading"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
+    <Dialog
+      open={true}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
       }}
-      className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
     >
-      <div className="space-y-4">
-        <div className="flex items-center justify-between border-b border-border-hairline pb-3">
-          <h2
-            id="edit-subject-title-heading"
-            className="text-lg font-semibold text-ink-strong"
-          >
-            Edit {subject.subject_code} title
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {errorMessage ? (
-          <AlertBanner variant="error" message={errorMessage} />
-        ) : null}
-
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="edit-subject-title"
-              className="block text-sm font-medium text-ink-strong"
-            >
-              Subject title
-            </label>
-            <input
-              id="edit-subject-title"
-              type="text"
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
-            />
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+      <DialogContent
+        showCloseButton={false}
+        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+      >
+        <DialogDescription className="sr-only">
+          Update the canonical title for subject {subject.subject_code}.
+        </DialogDescription>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+            <DialogTitle className="text-lg font-semibold text-ink-strong">
+              Edit {subject.subject_code} title
+            </DialogTitle>
             <button
               type="button"
-              disabled={submitting}
               onClick={onClose}
-              className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+              aria-label="Close dialog"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
-            >
-              Save title
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </form>
-      </div>
-    </dialog>
+
+          {errorMessage ? (
+            <AlertBanner variant="error" message={errorMessage} />
+          ) : null}
+
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-subject-title"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Subject title
+              </label>
+              <input
+                id="edit-subject-title"
+                type="text"
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={onClose}
+                className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+              >
+                Save title
+              </button>
+            </div>
+          </form>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -318,7 +328,19 @@ export function SubjectsPage() {
   const { person } = useAuth();
   const queryClient = useQueryClient();
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchQuery = searchParams.get("q") ?? "";
+  const setSearchQuery = (val: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (val) next.set("q", val);
+        else next.delete("q");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Subject | null>(null);
 
@@ -327,11 +349,12 @@ export function SubjectsPage() {
 
   const subjectsQuery = useQuery({
     queryKey: ["subjects", "list", trimmedSearch],
+    placeholderData: keepPreviousData,
     queryFn: async (): Promise<Subject[]> => {
       const res = await apiClient.GET("/api/v1/subjects", {
         params: {
           query: {
-            q: trimmedSearch || undefined,
+            ...(trimmedSearch ? { q: trimmedSearch } : {}),
           },
         },
       });
@@ -356,15 +379,13 @@ export function SubjectsPage() {
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-hairline pb-4">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
-          Subjects
-        </h1>
+        <h1 className="page-title text-2xl sm:text-3xl">Subjects</h1>
 
         {canManage ? (
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+            className="inline-flex h-9 items-center gap-2 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Create subject</span>
@@ -394,7 +415,7 @@ export function SubjectsPage() {
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search subject code or title"
-              className="h-10 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted"
+              className="h-9 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted"
             />
           </div>
         </div>
@@ -417,16 +438,29 @@ export function SubjectsPage() {
       >
         {subjectsQuery.isPending ? (
           <div className="space-y-3 p-4" aria-busy="true">
-            <div className="h-6 w-1/3 rounded-xs bg-surface-muted animate-pulse" />
-            <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse" />
+            <div className="h-6 w-1/3 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+            <div className="h-10 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
           </div>
         ) : subjects.length === 0 ? (
-          <p className="p-6 text-sm text-ink-muted">
-            No subjects match your current search.
-          </p>
+          <div className="flex flex-col items-start gap-3 p-6">
+            <p className="text-sm text-ink-muted">
+              {trimmedSearch
+                ? "No subjects match your current search."
+                : "No subjects have been added yet."}
+            </p>
+            {trimmedSearch ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                Clear search
+              </button>
+            ) : null}
+          </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full border-separate border-spacing-0 text-left text-sm">
               <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
                 <tr className="border-b border-border-hairline">
                   <th scope="col" className="px-4 py-3">

@@ -799,27 +799,6 @@ func (q *Queries) GetAcademicSubBatchByGroupAndNameLower(ctx context.Context, ar
 	return i, err
 }
 
-const getActiveStudentMembershipReadOnly = `-- name: GetActiveStudentMembershipReadOnly :one
-SELECT id, academic_group_id, student_id, started_at, ended_at, created_at
-FROM academic_group_memberships
-WHERE student_id = $1
-  AND ended_at IS NULL
-`
-
-func (q *Queries) GetActiveStudentMembershipReadOnly(ctx context.Context, studentID pgtype.UUID) (AcademicGroupMembership, error) {
-	row := q.db.QueryRow(ctx, getActiveStudentMembershipReadOnly, studentID)
-	var i AcademicGroupMembership
-	err := row.Scan(
-		&i.ID,
-		&i.AcademicGroupID,
-		&i.StudentID,
-		&i.StartedAt,
-		&i.EndedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const getActiveStudentMembershipsByStudentIDs = `-- name: GetActiveStudentMembershipsByStudentIDs :many
 SELECT
     agm.id,
@@ -882,24 +861,6 @@ func (q *Queries) GetActiveStudentMembershipsByStudentIDs(ctx context.Context, s
 	return items, nil
 }
 
-const getEmployeeAffiliationByEmployeeIDLower = `-- name: GetEmployeeAffiliationByEmployeeIDLower :one
-SELECT person_id, employee_id
-FROM employee_affiliations
-WHERE lower(employee_id) = lower($1)
-`
-
-type GetEmployeeAffiliationByEmployeeIDLowerRow struct {
-	PersonID   pgtype.UUID `json:"person_id"`
-	EmployeeID string      `json:"employee_id"`
-}
-
-func (q *Queries) GetEmployeeAffiliationByEmployeeIDLower(ctx context.Context, lower string) (GetEmployeeAffiliationByEmployeeIDLowerRow, error) {
-	row := q.db.QueryRow(ctx, getEmployeeAffiliationByEmployeeIDLower, lower)
-	var i GetEmployeeAffiliationByEmployeeIDLowerRow
-	err := row.Scan(&i.PersonID, &i.EmployeeID)
-	return i, err
-}
-
 const getEmployeeAffiliationsByEmployeeIDsLower = `-- name: GetEmployeeAffiliationsByEmployeeIDsLower :many
 SELECT person_id, employee_id
 FROM employee_affiliations
@@ -929,54 +890,6 @@ func (q *Queries) GetEmployeeAffiliationsByEmployeeIDsLower(ctx context.Context,
 		return nil, err
 	}
 	return items, nil
-}
-
-const getPersonDetailsByEmailLower = `-- name: GetPersonDetailsByEmailLower :one
-SELECT
-    p.id,
-    p.name,
-    p.email,
-    p.account_status,
-    sa.enrollment_number,
-    ea.employee_id,
-    COALESCE(
-        ARRAY(
-            SELECT pr.role
-            FROM person_roles pr
-            WHERE pr.person_id = p.id
-            ORDER BY pr.role ASC
-        ),
-        ARRAY[]::text[]
-    )::text[] AS roles
-FROM persons p
-LEFT JOIN student_affiliations sa ON sa.person_id = p.id
-LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
-WHERE lower(p.email) = lower($1)
-`
-
-type GetPersonDetailsByEmailLowerRow struct {
-	ID               pgtype.UUID `json:"id"`
-	Name             string      `json:"name"`
-	Email            string      `json:"email"`
-	AccountStatus    string      `json:"account_status"`
-	EnrollmentNumber *string     `json:"enrollment_number"`
-	EmployeeID       *string     `json:"employee_id"`
-	Roles            []string    `json:"roles"`
-}
-
-func (q *Queries) GetPersonDetailsByEmailLower(ctx context.Context, lower string) (GetPersonDetailsByEmailLowerRow, error) {
-	row := q.db.QueryRow(ctx, getPersonDetailsByEmailLower, lower)
-	var i GetPersonDetailsByEmailLowerRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Email,
-		&i.AccountStatus,
-		&i.EnrollmentNumber,
-		&i.EmployeeID,
-		&i.Roles,
-	)
-	return i, err
 }
 
 const getPersonDetailsByEmailsLower = `-- name: GetPersonDetailsByEmailsLower :many
@@ -1038,54 +951,6 @@ func (q *Queries) GetPersonDetailsByEmailsLower(ctx context.Context, emails []st
 		return nil, err
 	}
 	return items, nil
-}
-
-const getPersonDetailsByEnrollmentLower = `-- name: GetPersonDetailsByEnrollmentLower :one
-SELECT
-    p.id,
-    p.name,
-    p.email,
-    p.account_status,
-    sa.enrollment_number,
-    ea.employee_id,
-    COALESCE(
-        ARRAY(
-            SELECT pr.role
-            FROM person_roles pr
-            WHERE pr.person_id = p.id
-            ORDER BY pr.role ASC
-        ),
-        ARRAY[]::text[]
-    )::text[] AS roles
-FROM student_affiliations sa
-JOIN persons p ON p.id = sa.person_id
-LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
-WHERE lower(sa.enrollment_number) = lower($1)
-`
-
-type GetPersonDetailsByEnrollmentLowerRow struct {
-	ID               pgtype.UUID `json:"id"`
-	Name             string      `json:"name"`
-	Email            string      `json:"email"`
-	AccountStatus    string      `json:"account_status"`
-	EnrollmentNumber string      `json:"enrollment_number"`
-	EmployeeID       *string     `json:"employee_id"`
-	Roles            []string    `json:"roles"`
-}
-
-func (q *Queries) GetPersonDetailsByEnrollmentLower(ctx context.Context, lower string) (GetPersonDetailsByEnrollmentLowerRow, error) {
-	row := q.db.QueryRow(ctx, getPersonDetailsByEnrollmentLower, lower)
-	var i GetPersonDetailsByEnrollmentLowerRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Email,
-		&i.AccountStatus,
-		&i.EnrollmentNumber,
-		&i.EmployeeID,
-		&i.Roles,
-	)
-	return i, err
 }
 
 const getPersonDetailsByEnrollmentsLower = `-- name: GetPersonDetailsByEnrollmentsLower :many
@@ -1342,58 +1207,6 @@ func (q *Queries) GetSpecialGroupsByIDs(ctx context.Context, arg GetSpecialGroup
 		return nil, err
 	}
 	return items, nil
-}
-
-const getStudentAffiliationByEnrollmentLower = `-- name: GetStudentAffiliationByEnrollmentLower :one
-SELECT person_id, enrollment_number
-FROM student_affiliations
-WHERE lower(enrollment_number) = lower($1)
-`
-
-type GetStudentAffiliationByEnrollmentLowerRow struct {
-	PersonID         pgtype.UUID `json:"person_id"`
-	EnrollmentNumber string      `json:"enrollment_number"`
-}
-
-func (q *Queries) GetStudentAffiliationByEnrollmentLower(ctx context.Context, lower string) (GetStudentAffiliationByEnrollmentLowerRow, error) {
-	row := q.db.QueryRow(ctx, getStudentAffiliationByEnrollmentLower, lower)
-	var i GetStudentAffiliationByEnrollmentLowerRow
-	err := row.Scan(&i.PersonID, &i.EnrollmentNumber)
-	return i, err
-}
-
-const getStudentByEnrollmentForUpdate = `-- name: GetStudentByEnrollmentForUpdate :one
-SELECT
-    p.id,
-    p.name,
-    p.email,
-    p.account_status,
-    sa.enrollment_number
-FROM student_affiliations sa
-JOIN persons p ON p.id = sa.person_id
-WHERE lower(sa.enrollment_number) = lower($1)
-FOR UPDATE OF p
-`
-
-type GetStudentByEnrollmentForUpdateRow struct {
-	ID               pgtype.UUID `json:"id"`
-	Name             string      `json:"name"`
-	Email            string      `json:"email"`
-	AccountStatus    string      `json:"account_status"`
-	EnrollmentNumber string      `json:"enrollment_number"`
-}
-
-func (q *Queries) GetStudentByEnrollmentForUpdate(ctx context.Context, lower string) (GetStudentByEnrollmentForUpdateRow, error) {
-	row := q.db.QueryRow(ctx, getStudentByEnrollmentForUpdate, lower)
-	var i GetStudentByEnrollmentForUpdateRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Email,
-		&i.AccountStatus,
-		&i.EnrollmentNumber,
-	)
-	return i, err
 }
 
 const getSubjectsByCodesLower = `-- name: GetSubjectsByCodesLower :many

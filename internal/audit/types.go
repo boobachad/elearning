@@ -1,11 +1,12 @@
 package audit
 
 import (
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
 )
 
 const (
@@ -28,31 +29,11 @@ const (
 const ErrCodeBadRequest = "BAD_REQUEST"
 
 // Error represents a domain validation failure in audit queries.
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
-	}
-	return e.Code + ": " + e.Message
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = apperr.Error
 
 // AsError extracts an *audit.Error from err if present.
 func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+	return apperr.As(err)
 }
 
 func badRequestError(message string) *Error {

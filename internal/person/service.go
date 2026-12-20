@@ -5,18 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 // Service manages institutional Person records, affiliations, role grants, and uniform dashboards.
@@ -27,15 +30,15 @@ type Service struct {
 }
 
 // NewService constructs a concrete person Service backed by PostgreSQL and an explicit institution location.
-func NewService(pool *pgxpool.Pool, loc *time.Location) *Service {
+func NewService(pool *pgxpool.Pool, loc *time.Location) (*Service, error) {
 	if loc == nil {
-		panic("person.NewService: institution location is required")
+		return nil, errors.New("person.NewService: institution location is required")
 	}
 	return &Service{
 		pool:    pool,
 		queries: db.New(pool),
 		loc:     loc,
-	}
+	}, nil
 }
 
 // ListPeople returns the uniform people directory filtered by optional search query and account status.
@@ -45,26 +48,52 @@ func (s *Service) ListPeople(ctx context.Context, query, status string) ([]Perso
 
 // ListPeopleWithRole returns the uniform people directory filtered by optional search query, account status, and role.
 func (s *Service) ListPeopleWithRole(ctx context.Context, query, status, role string) ([]PersonSummary, error) {
+	res, err := s.ListPeoplePaged(ctx, ListPeopleFilter{
+		Query:  query,
+		Status: status,
+		Role:   role,
+		Limit:  500,
+		Offset: 0,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Items, nil
+}
+
+// ListPeoplePaged returns paginated people directory results filtered by query, account status, and role.
+func (s *Service) ListPeoplePaged(ctx context.Context, filter ListPeopleFilter) (ListPeopleResult, error) {
+	if filter.Limit < 0 || filter.Limit > 500 {
+		return ListPeopleResult{}, badRequestError(ErrCodeInvalidInput, "limit must be between 1 and 500")
+	}
+	if filter.Offset < 0 || filter.Offset > math.MaxInt32 {
+		return ListPeopleResult{}, badRequestError(ErrCodeInvalidInput, "offset must be between 0 and 2147483647")
+	}
+	limit := filter.Limit
+	if limit == 0 {
+		limit = 50
+	}
+
 	var statusArg *string
-	if trimmedStatus := strings.TrimSpace(status); trimmedStatus != "" {
+	if trimmedStatus := strings.TrimSpace(filter.Status); trimmedStatus != "" {
 		if trimmedStatus != "ACTIVE" && trimmedStatus != "DEACTIVATED" {
-			return nil, badRequestError(ErrCodeInvalidInput, "Invalid account status filter")
+			return ListPeopleResult{}, badRequestError(ErrCodeInvalidInput, "Invalid account status filter")
 		}
 		statusArg = &trimmedStatus
 	}
 
 	var roleArg *string
-	if trimmedRole := strings.TrimSpace(role); trimmedRole != "" {
+	if trimmedRole := strings.TrimSpace(filter.Role); trimmedRole != "" {
 		switch auth.Role(trimmedRole) {
 		case auth.RoleAdmin, auth.RoleManagement, auth.RoleFaculty, auth.RoleGuestInstructor, auth.RoleStudent:
 			roleArg = &trimmedRole
 		default:
-			return nil, badRequestError(ErrCodeInvalidInput, "Invalid role filter")
+			return ListPeopleResult{}, badRequestError(ErrCodeInvalidInput, "Invalid role filter")
 		}
 	}
 
 	var searchArg *string
-	if trimmedQuery := strings.TrimSpace(query); trimmedQuery != "" {
+	if trimmedQuery := strings.TrimSpace(filter.Query); trimmedQuery != "" {
 		pattern := escapeLikePattern(trimmedQuery)
 		searchArg = &pattern
 	}
@@ -73,16 +102,33 @@ func (s *Service) ListPeopleWithRole(ctx context.Context, query, status, role st
 		Status:     statusArg,
 		Role:       roleArg,
 		SearchLike: searchArg,
+		PageLimit:  int32(limit),
+		PageOffset: int32(filter.Offset),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list people directory: %w", err)
+		return ListPeopleResult{}, fmt.Errorf("list people directory: %w", err)
+	}
+
+	var totalCount int
+	if filter.Offset == 0 && len(rows) < limit {
+		totalCount = len(rows)
+	} else {
+		cnt, cntErr := s.queries.CountPeopleDirectory(ctx, db.CountPeopleDirectoryParams{
+			Status:     statusArg,
+			Role:       roleArg,
+			SearchLike: searchArg,
+		})
+		if cntErr != nil {
+			return ListPeopleResult{}, fmt.Errorf("count people directory: %w", cntErr)
+		}
+		totalCount = int(cnt)
 	}
 
 	out := make([]PersonSummary, 0, len(rows))
 	for _, row := range rows {
-		id, err := uuidFromPG(row.ID)
+		id, err := pgutil.UUIDFromPG(row.ID)
 		if err != nil {
-			return nil, fmt.Errorf("decode person id: %w", err)
+			return ListPeopleResult{}, fmt.Errorf("decode person id: %w", err)
 		}
 		roles := make([]auth.Role, 0, len(row.Roles))
 		for _, r := range row.Roles {
@@ -101,11 +147,21 @@ func (s *Service) ListPeopleWithRole(ctx context.Context, query, status, role st
 			CreatedAt:        row.CreatedAt.Time.UTC(),
 		})
 	}
-	return out, nil
+	return ListPeopleResult{
+		Items:      out,
+		TotalCount: totalCount,
+		Limit:      limit,
+		Offset:     filter.Offset,
+	}, nil
 }
 
 // GetPersonDashboard returns the uniform read-only dashboard for targetID.
 // SessionActivity is populated strictly when viewerID == targetID and left nil otherwise.
+// GetPersonSummary loads a single PersonSummary by ID.
+func (s *Service) GetPersonSummary(ctx context.Context, targetID uuid.UUID) (PersonSummary, error) {
+	return s.loadPersonSummary(ctx, s.queries, targetID)
+}
+
 func (s *Service) GetPersonDashboard(ctx context.Context, viewerID, targetID, currentSessionID uuid.UUID) (PersonDashboard, error) {
 	details, roles, err := s.loadPersonDetails(ctx, s.queries, targetID)
 	if err != nil {
@@ -188,40 +244,59 @@ func (s *Service) GetMe(ctx context.Context, session auth.SessionPrincipal) (Cur
 }
 
 // CreatePerson creates a new ACTIVE Person with optional affiliations and granted roles.
-func (s *Service) CreatePerson(ctx context.Context, actorRole auth.Role, input CreatePersonInput) (PersonSummary, error) {
+type normalizedCreatePerson struct {
+	name       string
+	email      string
+	roles      []auth.Role
+	enrollment *string
+	employeeID *string
+	phone      *string
+}
+
+func validateCreatePersonInput(actorRole auth.Role, input CreatePersonInput) (normalizedCreatePerson, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return PersonSummary{}, badRequestError(ErrCodeInvalidInput, "Name is required")
+		return normalizedCreatePerson{}, badRequestError(ErrCodeInvalidInput, "Name is required")
 	}
 	email, err := normalizeEmail(input.Email)
 	if err != nil {
-		return PersonSummary{}, err
+		return normalizedCreatePerson{}, err
 	}
 	roles, err := normalizeRoles(input.Roles)
 	if err != nil {
-		return PersonSummary{}, err
+		return normalizedCreatePerson{}, err
 	}
-
-	if actorRole == auth.RoleManagement {
-		for _, r := range roles {
-			if isElevatedRole(r) {
-				return PersonSummary{}, forbiddenError("MANAGEMENT cannot assign ADMIN or MANAGEMENT roles")
-			}
-		}
+	if actorRole == auth.RoleManagement && slices.ContainsFunc(roles, auth.IsElevatedRole) {
+		return normalizedCreatePerson{}, forbiddenError("MANAGEMENT cannot assign ADMIN or MANAGEMENT roles")
 	}
 
 	enrollment := trimOptionalString(input.EnrollmentNumber)
 	employeeID := trimOptionalString(input.EmployeeID)
-	phone := trimOptionalString(input.Phone)
-
 	for _, r := range roles {
 		if r == auth.RoleStudent && enrollment == nil {
-			return PersonSummary{}, badRequestError(ErrCodeAffiliationRequired, "Enrollment number is required for STUDENT role")
+			return normalizedCreatePerson{}, badRequestError(ErrCodeAffiliationRequired, "Enrollment number is required for STUDENT role")
 		}
 		if (r == auth.RoleFaculty || r == auth.RoleGuestInstructor) && employeeID == nil {
-			return PersonSummary{}, badRequestError(ErrCodeAffiliationRequired, "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role")
+			return normalizedCreatePerson{}, badRequestError(ErrCodeAffiliationRequired, "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role")
 		}
 	}
+	return normalizedCreatePerson{
+		name:       name,
+		email:      email,
+		roles:      roles,
+		enrollment: enrollment,
+		employeeID: employeeID,
+		phone:      trimOptionalString(input.Phone),
+	}, nil
+}
+
+func (s *Service) CreatePerson(ctx context.Context, actorRole auth.Role, input CreatePersonInput) (PersonSummary, error) {
+	norm, err := validateCreatePersonInput(actorRole, input)
+	if err != nil {
+		return PersonSummary{}, err
+	}
+	name, email, roles := norm.name, norm.email, norm.roles
+	enrollment, employeeID, phone := norm.enrollment, norm.employeeID, norm.phone
 
 	var created PersonSummary
 	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -263,7 +338,7 @@ func (s *Service) CreatePerson(ctx context.Context, actorRole auth.Role, input C
 			}
 		}
 
-		personID, idErr := uuidFromPG(row.ID)
+		personID, idErr := pgutil.UUIDFromPG(row.ID)
 		if idErr != nil {
 			return fmt.Errorf("decode created person id: %w", idErr)
 		}
@@ -291,25 +366,25 @@ func (s *Service) DeactivatePerson(ctx context.Context, actorID uuid.UUID, actor
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgUUID(targetID)); err != nil {
+		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(targetID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Person not found")
 			}
 			return fmt.Errorf("lock person: %w", err)
 		}
 
-		existingRoles, err := qtx.ListPersonRoles(ctx, pgUUID(targetID))
+		existingRoles, err := qtx.ListPersonRoles(ctx, pgutil.UUID(targetID))
 		if err != nil {
 			return fmt.Errorf("list person roles: %w", err)
 		}
-		if actorRole == auth.RoleManagement && hasElevatedRole(existingRoles) {
+		if actorRole == auth.RoleManagement && auth.HasElevatedRole(existingRoles) {
 			return forbiddenError("MANAGEMENT cannot deactivate ADMIN or MANAGEMENT accounts")
 		}
 
-		if err := qtx.DeactivatePersonRecord(ctx, pgUUID(targetID)); err != nil {
+		if err := qtx.DeactivatePersonRecord(ctx, pgutil.UUID(targetID)); err != nil {
 			return fmt.Errorf("deactivate person: %w", err)
 		}
-		if err := qtx.RevokeAllActiveSessionsForPerson(ctx, pgUUID(targetID)); err != nil {
+		if err := qtx.RevokeAllActiveSessionsForPerson(ctx, pgutil.UUID(targetID)); err != nil {
 			return fmt.Errorf("revoke active sessions: %w", err)
 		}
 
@@ -326,12 +401,125 @@ func (s *Service) DeactivatePerson(ctx context.Context, actorID uuid.UUID, actor
 	return updated, nil
 }
 
+// ReactivatePerson restores a DEACTIVATED Person account back to ACTIVE with hierarchy enforcement.
+func (s *Service) ReactivatePerson(ctx context.Context, actorRole auth.Role, targetID uuid.UUID) (PersonSummary, error) {
+	var updated PersonSummary
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(targetID)); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return notFoundError("Person not found")
+			}
+			return fmt.Errorf("lock person: %w", err)
+		}
+
+		existingRoles, err := qtx.ListPersonRoles(ctx, pgutil.UUID(targetID))
+		if err != nil {
+			return fmt.Errorf("list person roles: %w", err)
+		}
+		if actorRole == auth.RoleManagement && auth.HasElevatedRole(existingRoles) {
+			return forbiddenError("MANAGEMENT cannot reactivate ADMIN or MANAGEMENT accounts")
+		}
+
+		if err := qtx.ReactivatePersonRecord(ctx, pgutil.UUID(targetID)); err != nil {
+			return fmt.Errorf("reactivate person: %w", err)
+		}
+
+		summary, err := s.loadPersonSummary(ctx, qtx, targetID)
+		if err != nil {
+			return err
+		}
+		updated = summary
+		return nil
+	})
+	if err != nil {
+		return PersonSummary{}, err
+	}
+	return updated, nil
+}
+
+// UpdatePerson updates name, email, phone, and affiliations for targetID with vertical hierarchy checks.
+// Changing email clears any linked google_sub so a prior Google subject cannot authenticate under the new email.
+func (s *Service) UpdatePerson(ctx context.Context, actorRole auth.Role, targetID uuid.UUID, input UpdatePersonInput) (PersonSummary, error) {
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return PersonSummary{}, badRequestError(ErrCodeInvalidInput, "Name is required")
+	}
+	email, err := normalizeEmail(input.Email)
+	if err != nil {
+		return PersonSummary{}, err
+	}
+	phone := trimOptionalString(input.Phone)
+	enrollment := trimOptionalString(input.EnrollmentNumber)
+	employeeID := trimOptionalString(input.EmployeeID)
+
+	var updated PersonSummary
+	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		qtx := s.queries.WithTx(tx)
+
+		existing, lockErr := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(targetID))
+		if lockErr != nil {
+			if errors.Is(lockErr, pgx.ErrNoRows) {
+				return notFoundError("Person not found")
+			}
+			return fmt.Errorf("lock person: %w", lockErr)
+		}
+
+		existingRoles, rolesErr := qtx.ListPersonRoles(ctx, pgutil.UUID(targetID))
+		if rolesErr != nil {
+			return fmt.Errorf("list person roles: %w", rolesErr)
+		}
+		if actorRole == auth.RoleManagement && auth.HasElevatedRole(existingRoles) {
+			return forbiddenError("MANAGEMENT cannot update ADMIN or MANAGEMENT accounts")
+		}
+
+		hasStudent, hasEmployee := classifyAffiliationRoles(existingRoles)
+		if err := validateAffiliationRetention(hasStudent, hasEmployee, input, enrollment, employeeID); err != nil {
+			return err
+		}
+
+		emailChanged := !strings.EqualFold(existing.Email, email)
+		if updErr := qtx.UpdatePersonRecord(ctx, db.UpdatePersonRecordParams{
+			ID:                pgutil.UUID(targetID),
+			Name:              name,
+			Email:             email,
+			Phone:             phone,
+			UpdatePhone:       input.Phone != nil,
+			ClearGoogleSub:    emailChanged && existing.GoogleSub != nil,
+			ClearPasswordHash: emailChanged,
+		}); updErr != nil {
+			return mapPGConflict(updErr)
+		}
+		if emailChanged {
+			if revErr := qtx.RevokeAllActiveSessionsForPerson(ctx, pgutil.UUID(targetID)); revErr != nil {
+				return fmt.Errorf("revoke active sessions on email change: %w", revErr)
+			}
+		}
+
+		if err := upsertPersonAffiliationsTx(ctx, qtx, targetID, hasStudent, hasEmployee, enrollment, employeeID); err != nil {
+			return err
+		}
+
+		summary, loadErr := s.loadPersonSummary(ctx, qtx, targetID)
+		if loadErr != nil {
+			return loadErr
+		}
+		updated = summary
+		return nil
+	})
+	if err != nil {
+		return PersonSummary{}, err
+	}
+	return updated, nil
+}
+
 // AddRole grants input.Role to targetID, creating required student/employee affiliations if absent.
 func (s *Service) AddRole(ctx context.Context, actorRole auth.Role, targetID uuid.UUID, input AddRoleInput) (PersonSummary, error) {
 	if !input.Role.Valid() {
 		return PersonSummary{}, badRequestError(ErrCodeInvalidInput, "Invalid role")
 	}
-	if actorRole == auth.RoleManagement && isElevatedRole(input.Role) {
+	if actorRole == auth.RoleManagement && auth.IsElevatedRole(input.Role) {
 		return PersonSummary{}, forbiddenError("MANAGEMENT cannot assign ADMIN or MANAGEMENT roles")
 	}
 
@@ -342,55 +530,27 @@ func (s *Service) AddRole(ctx context.Context, actorRole auth.Role, targetID uui
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgUUID(targetID)); err != nil {
+		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(targetID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Person not found")
 			}
 			return fmt.Errorf("lock person: %w", err)
 		}
 
-		existingRoles, err := qtx.ListPersonRoles(ctx, pgUUID(targetID))
+		existingRoles, err := qtx.ListPersonRoles(ctx, pgutil.UUID(targetID))
 		if err != nil {
 			return fmt.Errorf("list person roles: %w", err)
 		}
-		if actorRole == auth.RoleManagement && hasElevatedRole(existingRoles) {
+		if actorRole == auth.RoleManagement && auth.HasElevatedRole(existingRoles) {
 			return forbiddenError("MANAGEMENT cannot modify ADMIN or MANAGEMENT accounts")
 		}
 
-		if input.Role == auth.RoleStudent {
-			if _, affErr := qtx.GetStudentAffiliationByPersonID(ctx, pgUUID(targetID)); errors.Is(affErr, pgx.ErrNoRows) {
-				if enrollment == nil {
-					return badRequestError(ErrCodeAffiliationRequired, "Enrollment number is required for STUDENT role")
-				}
-				if insErr := qtx.InsertStudentAffiliation(ctx, db.InsertStudentAffiliationParams{
-					PersonID:         pgUUID(targetID),
-					EnrollmentNumber: *enrollment,
-				}); insErr != nil {
-					return mapPGConflict(insErr)
-				}
-			} else if affErr != nil {
-				return fmt.Errorf("lookup student affiliation: %w", affErr)
-			}
-		}
-
-		if input.Role == auth.RoleFaculty || input.Role == auth.RoleGuestInstructor {
-			if _, affErr := qtx.GetEmployeeAffiliationByPersonID(ctx, pgUUID(targetID)); errors.Is(affErr, pgx.ErrNoRows) {
-				if employeeID == nil {
-					return badRequestError(ErrCodeAffiliationRequired, "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role")
-				}
-				if insErr := qtx.InsertEmployeeAffiliation(ctx, db.InsertEmployeeAffiliationParams{
-					PersonID:   pgUUID(targetID),
-					EmployeeID: *employeeID,
-				}); insErr != nil {
-					return mapPGConflict(insErr)
-				}
-			} else if affErr != nil {
-				return fmt.Errorf("lookup employee affiliation: %w", affErr)
-			}
+		if err := ensureAffiliationForRoleTx(ctx, qtx, targetID, input.Role, enrollment, employeeID); err != nil {
+			return err
 		}
 
 		if err := qtx.GrantPersonRole(ctx, db.GrantPersonRoleParams{
-			PersonID: pgUUID(targetID),
+			PersonID: pgutil.UUID(targetID),
 			Role:     string(input.Role),
 		}); err != nil {
 			return fmt.Errorf("grant role: %w", err)
@@ -414,7 +574,7 @@ func (s *Service) RemoveRole(ctx context.Context, actorRole auth.Role, targetID 
 	if !role.Valid() {
 		return PersonSummary{}, badRequestError(ErrCodeInvalidInput, "Invalid role")
 	}
-	if actorRole == auth.RoleManagement && isElevatedRole(role) {
+	if actorRole == auth.RoleManagement && auth.IsElevatedRole(role) {
 		return PersonSummary{}, forbiddenError("MANAGEMENT cannot revoke ADMIN or MANAGEMENT roles")
 	}
 
@@ -422,30 +582,30 @@ func (s *Service) RemoveRole(ctx context.Context, actorRole auth.Role, targetID 
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgUUID(targetID)); err != nil {
+		if _, err := qtx.GetPersonByIDForUpdate(ctx, pgutil.UUID(targetID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Person not found")
 			}
 			return fmt.Errorf("lock person: %w", err)
 		}
 
-		existingRoles, err := qtx.ListPersonRoles(ctx, pgUUID(targetID))
+		existingRoles, err := qtx.ListPersonRoles(ctx, pgutil.UUID(targetID))
 		if err != nil {
 			return fmt.Errorf("list person roles: %w", err)
 		}
-		if actorRole == auth.RoleManagement && hasElevatedRole(existingRoles) {
+		if actorRole == auth.RoleManagement && auth.HasElevatedRole(existingRoles) {
 			return forbiddenError("MANAGEMENT cannot modify ADMIN or MANAGEMENT accounts")
 		}
 
 		if err := qtx.RevokePersonRole(ctx, db.RevokePersonRoleParams{
-			PersonID: pgUUID(targetID),
+			PersonID: pgutil.UUID(targetID),
 			Role:     string(role),
 		}); err != nil {
 			return fmt.Errorf("revoke person role: %w", err)
 		}
 
 		if err := qtx.RevokeActiveSessionsByPersonAndRole(ctx, db.RevokeActiveSessionsByPersonAndRoleParams{
-			PersonID:   pgUUID(targetID),
+			PersonID:   pgutil.UUID(targetID),
 			ActiveRole: string(role),
 		}); err != nil {
 			return fmt.Errorf("revoke active sessions for role: %w", err)
@@ -470,7 +630,7 @@ func (s *Service) UnlinkGoogle(ctx context.Context, targetID uuid.UUID) (PersonS
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if _, err := qtx.UnlinkPersonGoogleSub(ctx, pgUUID(targetID)); err != nil {
+		if _, err := qtx.UnlinkPersonGoogleSub(ctx, pgutil.UUID(targetID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Person not found")
 			}
@@ -491,7 +651,7 @@ func (s *Service) UnlinkGoogle(ctx context.Context, targetID uuid.UUID) (PersonS
 }
 
 func (s *Service) loadPersonDetails(ctx context.Context, q *db.Queries, personID uuid.UUID) (db.GetPersonDetailsByIDRow, []auth.Role, error) {
-	details, err := q.GetPersonDetailsByID(ctx, pgUUID(personID))
+	details, err := q.GetPersonDetailsByID(ctx, pgutil.UUID(personID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return db.GetPersonDetailsByIDRow{}, nil, notFoundError("Person not found")
@@ -499,7 +659,7 @@ func (s *Service) loadPersonDetails(ctx context.Context, q *db.Queries, personID
 		return db.GetPersonDetailsByIDRow{}, nil, fmt.Errorf("get person details: %w", err)
 	}
 
-	rawRoles, err := q.ListPersonRoles(ctx, pgUUID(personID))
+	rawRoles, err := q.ListPersonRoles(ctx, pgutil.UUID(personID))
 	if err != nil {
 		return db.GetPersonDetailsByIDRow{}, nil, fmt.Errorf("list person roles: %w", err)
 	}
@@ -532,7 +692,7 @@ func (s *Service) loadPersonSummary(ctx context.Context, q *db.Queries, personID
 func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]AcademicGroupSummary, []SpecialGroupSummary, error) {
 	agRows, err := s.queries.ListPersonDashboardAcademicGroups(ctx, db.ListPersonDashboardAcademicGroupsParams{
 		InstitutionTz: s.loc.String(),
-		PersonID:      pgUUID(personID),
+		PersonID:      pgutil.UUID(personID),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list person academic groups: %w", err)
@@ -557,7 +717,7 @@ func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]A
 
 	academicGroups := make([]AcademicGroupSummary, 0, len(agRows))
 	for _, row := range agRows {
-		id, idErr := uuidFromPG(row.ID)
+		id, idErr := pgutil.UUIDFromPG(row.ID)
 		if idErr != nil {
 			return nil, nil, fmt.Errorf("decode academic group id: %w", idErr)
 		}
@@ -597,14 +757,14 @@ func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]A
 
 	sgRows, err := s.queries.ListPersonDashboardSpecialGroups(ctx, db.ListPersonDashboardSpecialGroupsParams{
 		InstitutionTz: s.loc.String(),
-		PersonID:      pgUUID(personID),
+		PersonID:      pgutil.UUID(personID),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list person special groups: %w", err)
 	}
 	specialGroups := make([]SpecialGroupSummary, 0, len(sgRows))
 	for _, row := range sgRows {
-		id, idErr := uuidFromPG(row.ID)
+		id, idErr := pgutil.UUIDFromPG(row.ID)
 		if idErr != nil {
 			return nil, nil, fmt.Errorf("decode special group id: %w", idErr)
 		}
@@ -620,13 +780,13 @@ func (s *Service) loadPersonGroups(ctx context.Context, personID uuid.UUID) ([]A
 }
 
 func (s *Service) loadSessionActivity(ctx context.Context, personID, currentSessionID uuid.UUID) ([]SessionActivityItem, error) {
-	rows, err := s.queries.ListPersonSessions(ctx, pgUUID(personID))
+	rows, err := s.queries.ListPersonSessions(ctx, pgutil.UUID(personID))
 	if err != nil {
 		return nil, fmt.Errorf("list person sessions: %w", err)
 	}
 	items := make([]SessionActivityItem, 0, len(rows))
 	for _, row := range rows {
-		id, err := uuidFromPG(row.ID)
+		id, err := pgutil.UUIDFromPG(row.ID)
 		if err != nil {
 			return nil, fmt.Errorf("decode session id: %w", err)
 		}
@@ -685,22 +845,8 @@ func trimOptionalString(v *string) *string {
 	return &trimmed
 }
 
-func isElevatedRole(r auth.Role) bool {
-	return r == auth.RoleAdmin || r == auth.RoleManagement
-}
-
-func hasElevatedRole(roles []string) bool {
-	for _, r := range roles {
-		if isElevatedRole(auth.Role(r)) {
-			return true
-		}
-	}
-	return false
-}
-
 func escapeLikePattern(s string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + replacer.Replace(s) + "%"
+	return "%" + pgutil.EscapeLike(s) + "%"
 }
 
 func mapPGConflict(err error) error {
@@ -720,13 +866,98 @@ func mapPGConflict(err error) error {
 	return fmt.Errorf("database write failed: %w", err)
 }
 
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
+func classifyAffiliationRoles(roles []string) (hasStudent, hasEmployee bool) {
+	for _, r := range roles {
+		switch auth.Role(r) {
+		case auth.RoleStudent:
+			hasStudent = true
+		case auth.RoleFaculty, auth.RoleGuestInstructor:
+			hasEmployee = true
+		case auth.RoleAdmin, auth.RoleManagement:
+		}
+	}
+	return hasStudent, hasEmployee
 }
 
-func uuidFromPG(id pgtype.UUID) (uuid.UUID, error) {
-	if !id.Valid {
-		return uuid.Nil, errors.New("null uuid")
+func validateAffiliationRetention(hasStudent, hasEmployee bool, input UpdatePersonInput, enrollment, employeeID *string) error {
+	if hasStudent && input.EnrollmentNumber != nil && enrollment == nil {
+		return badRequestError(ErrCodeAffiliationRequired, "Enrollment number cannot be cleared while STUDENT role is assigned")
 	}
-	return uuid.UUID(id.Bytes), nil
+	if hasEmployee && input.EmployeeID != nil && employeeID == nil {
+		return badRequestError(ErrCodeAffiliationRequired, "Employee ID cannot be cleared while FACULTY or GUEST_INSTRUCTOR role is assigned")
+	}
+	return nil
+}
+
+func upsertPersonAffiliationsTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	targetID uuid.UUID,
+	hasStudent, hasEmployee bool,
+	enrollment, employeeID *string,
+) error {
+	if enrollment != nil && hasStudent {
+		if affErr := qtx.UpsertStudentAffiliation(ctx, db.UpsertStudentAffiliationParams{
+			PersonID:         pgutil.UUID(targetID),
+			EnrollmentNumber: *enrollment,
+		}); affErr != nil {
+			return mapPGConflict(affErr)
+		}
+	}
+	if employeeID != nil && hasEmployee {
+		if affErr := qtx.UpsertEmployeeAffiliation(ctx, db.UpsertEmployeeAffiliationParams{
+			PersonID:   pgutil.UUID(targetID),
+			EmployeeID: *employeeID,
+		}); affErr != nil {
+			return mapPGConflict(affErr)
+		}
+	}
+	return nil
+}
+
+func ensureAffiliationForRoleTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	targetID uuid.UUID,
+	role auth.Role,
+	enrollment, employeeID *string,
+) error {
+	switch role {
+	case auth.RoleStudent:
+		_, affErr := qtx.GetStudentAffiliationByPersonID(ctx, pgutil.UUID(targetID))
+		if affErr == nil {
+			return nil
+		}
+		if !errors.Is(affErr, pgx.ErrNoRows) {
+			return fmt.Errorf("lookup student affiliation: %w", affErr)
+		}
+		if enrollment == nil {
+			return badRequestError(ErrCodeAffiliationRequired, "Enrollment number is required for STUDENT role")
+		}
+		if insErr := qtx.InsertStudentAffiliation(ctx, db.InsertStudentAffiliationParams{
+			PersonID:         pgutil.UUID(targetID),
+			EnrollmentNumber: *enrollment,
+		}); insErr != nil {
+			return mapPGConflict(insErr)
+		}
+	case auth.RoleFaculty, auth.RoleGuestInstructor:
+		_, affErr := qtx.GetEmployeeAffiliationByPersonID(ctx, pgutil.UUID(targetID))
+		if affErr == nil {
+			return nil
+		}
+		if !errors.Is(affErr, pgx.ErrNoRows) {
+			return fmt.Errorf("lookup employee affiliation: %w", affErr)
+		}
+		if employeeID == nil {
+			return badRequestError(ErrCodeAffiliationRequired, "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role")
+		}
+		if insErr := qtx.InsertEmployeeAffiliation(ctx, db.InsertEmployeeAffiliationParams{
+			PersonID:   pgutil.UUID(targetID),
+			EmployeeID: *employeeID,
+		}); insErr != nil {
+			return mapPGConflict(insErr)
+		}
+	case auth.RoleAdmin, auth.RoleManagement:
+	}
+	return nil
 }

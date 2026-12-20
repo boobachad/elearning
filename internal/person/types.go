@@ -1,76 +1,56 @@
 package person
 
 import (
-	"errors"
 	"net/http"
 	"time"
 
-	"github.com/boobachad/elearning/internal/auth"
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
+	"github.com/boobachad/elearning/internal/auth"
 )
 
 // Error codes returned by person management operations.
 const (
-	ErrCodePersonNotFound           = "PERSON_NOT_FOUND"
-	ErrCodeForbidden                = "FORBIDDEN"
-	ErrCodeEmailAlreadyExists       = "EMAIL_ALREADY_EXISTS"
-	ErrCodeEnrollmentAlreadyExists  = "ENROLLMENT_NUMBER_ALREADY_EXISTS"
-	ErrCodeEmployeeIDAlreadyExists  = "EMPLOYEE_ID_ALREADY_EXISTS"
-	ErrCodeAffiliationRequired      = "AFFILIATION_REQUIRED"
-	ErrCodeInvalidInput             = "BAD_REQUEST"
+	ErrCodePersonNotFound          = "PERSON_NOT_FOUND"
+	ErrCodeForbidden               = "FORBIDDEN"
+	ErrCodeEmailAlreadyExists      = "EMAIL_ALREADY_EXISTS"
+	ErrCodeEnrollmentAlreadyExists = "ENROLLMENT_NUMBER_ALREADY_EXISTS"
+	ErrCodeEmployeeIDAlreadyExists = "EMPLOYEE_ID_ALREADY_EXISTS"
+	ErrCodeAffiliationRequired     = "AFFILIATION_REQUIRED"
+	ErrCodeInvalidInput            = "BAD_REQUEST"
 )
 
 // Error represents a domain error in person operations mapped to an HTTP status.
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
-	}
-	return e.Code + ": " + e.Message
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = apperr.Error
 
 // AsError extracts a *person.Error from err if present.
 func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+	return apperr.As(err)
 }
 
-func newPersonError(status int, code, message string, cause error) *Error {
+func newPersonError(status int, code, message string) *Error {
 	return &Error{
 		Status:  status,
 		Code:    code,
 		Message: message,
-		Err:     cause,
 	}
 }
 
 func badRequestError(code, message string) *Error {
-	return newPersonError(http.StatusBadRequest, code, message, nil)
+	return newPersonError(http.StatusBadRequest, code, message)
 }
 
 func forbiddenError(message string) *Error {
-	return newPersonError(http.StatusForbidden, ErrCodeForbidden, message, nil)
+	return newPersonError(http.StatusForbidden, ErrCodeForbidden, message)
 }
 
 func notFoundError(message string) *Error {
-	return newPersonError(http.StatusNotFound, ErrCodePersonNotFound, message, nil)
+	return newPersonError(http.StatusNotFound, ErrCodePersonNotFound, message)
 }
 
 func conflictError(code, message string) *Error {
-	return newPersonError(http.StatusConflict, code, message, nil)
+	return newPersonError(http.StatusConflict, code, message)
 }
 
 // PersonSummary is the canonical directory and mutation response representation of a Person.
@@ -151,4 +131,30 @@ type AddRoleInput struct {
 	Role             auth.Role
 	EnrollmentNumber *string
 	EmployeeID       *string
+}
+
+// UpdatePersonInput carries validated inputs for updating a Person profile and affiliations.
+type UpdatePersonInput struct {
+	Name             string
+	Email            string
+	Phone            *string
+	EnrollmentNumber *string
+	EmployeeID       *string
+}
+
+// ListPeopleFilter carries pagination and filter parameters for the people directory.
+type ListPeopleFilter struct {
+	Query  string
+	Status string
+	Role   string
+	Limit  int
+	Offset int
+}
+
+// ListPeopleResult holds a paginated slice of PersonSummary and total matching count.
+type ListPeopleResult struct {
+	Items      []PersonSummary
+	TotalCount int
+	Limit      int
+	Offset     int
 }

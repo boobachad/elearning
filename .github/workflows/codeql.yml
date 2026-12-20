@@ -19,6 +19,7 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -28,12 +29,26 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         if: matrix.language == 'go'
         with:
           go-version-file: go.mod
           cache: true
+
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.language == 'go'
+        with:
+          bun-version: "1.4.5"
+
+      - name: Build embedded SPA for go:embed
+        if: matrix.language == 'go'
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
 
       - uses: github/codeql-action/init@v4
         with:

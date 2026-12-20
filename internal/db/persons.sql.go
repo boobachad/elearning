@@ -27,6 +27,63 @@ func (q *Queries) BindPersonGoogleSub(ctx context.Context, arg BindPersonGoogleS
 	return err
 }
 
+const countCleanSlateRecords = `-- name: CountCleanSlateRecords :one
+SELECT (
+    (SELECT COUNT(*) FROM persons) +
+    (SELECT COUNT(*) FROM person_roles) +
+    (SELECT COUNT(*) FROM academic_hierarchy_levels) +
+    (SELECT COUNT(*) FROM academic_groups) +
+    (SELECT COUNT(*) FROM special_groups) +
+    (SELECT COUNT(*) FROM subjects) +
+    (SELECT COUNT(*) FROM teaching_sessions) +
+    (SELECT COUNT(*) FROM audit_logs)
+)::bigint AS total_count
+`
+
+func (q *Queries) CountCleanSlateRecords(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countCleanSlateRecords)
+	var total_count int64
+	err := row.Scan(&total_count)
+	return total_count, err
+}
+
+const countPeopleDirectory = `-- name: CountPeopleDirectory :one
+SELECT count(*)::int
+FROM persons p
+LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+WHERE ($1::text IS NULL OR p.account_status = $1::text)
+  AND (
+      $2::text IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM person_roles prf
+          WHERE prf.person_id = p.id
+            AND prf.role = $2::text
+      )
+  )
+  AND (
+      $3::text IS NULL
+      OR p.name ILIKE $3::text ESCAPE '\'
+      OR p.email ILIKE $3::text ESCAPE '\'
+      OR sa.enrollment_number ILIKE $3::text ESCAPE '\'
+      OR ea.employee_id ILIKE $3::text ESCAPE '\'
+  )
+`
+
+type CountPeopleDirectoryParams struct {
+	Status     *string `json:"status"`
+	Role       *string `json:"role"`
+	SearchLike *string `json:"search_like"`
+}
+
+func (q *Queries) CountPeopleDirectory(ctx context.Context, arg CountPeopleDirectoryParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countPeopleDirectory, arg.Status, arg.Role, arg.SearchLike)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createPersonRecord = `-- name: CreatePersonRecord :one
 INSERT INTO persons (name, email, phone, account_status)
 VALUES ($1, $2, $3, 'ACTIVE')
@@ -80,7 +137,7 @@ RETURNING id, person_id, active_role, created_at, last_seen_at, idle_expires_at
 
 type CreatePersonSessionParams struct {
 	PersonID    pgtype.UUID `json:"person_id"`
-	TokenHash   []byte      `json:"token_hash"`
+	TokenHash   []byte      `json:"-"`
 	ActiveRole  string      `json:"active_role"`
 	IdleTtlSecs float64     `json:"idle_ttl_secs"`
 	MaxTtlSecs  float64     `json:"max_ttl_secs"`
@@ -185,6 +242,38 @@ func (q *Queries) GetEmployeeAffiliationByPersonID(ctx context.Context, personID
 	row := q.db.QueryRow(ctx, getEmployeeAffiliationByPersonID, personID)
 	var i EmployeeAffiliation
 	err := row.Scan(&i.PersonID, &i.EmployeeID, &i.CreatedAt)
+	return i, err
+}
+
+const getPersonByEmailExact = `-- name: GetPersonByEmailExact :one
+SELECT
+    id,
+    name,
+    email,
+    phone,
+    account_status,
+    password_hash,
+    google_sub,
+    created_at,
+    updated_at
+FROM persons
+WHERE lower(email) = lower($1)
+`
+
+func (q *Queries) GetPersonByEmailExact(ctx context.Context, lower string) (Person, error) {
+	row := q.db.QueryRow(ctx, getPersonByEmailExact, lower)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.AccountStatus,
+		&i.PasswordHash,
+		&i.GoogleSub,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
@@ -397,15 +486,50 @@ func (q *Queries) InsertStudentAffiliation(ctx context.Context, arg InsertStuden
 }
 
 const listPeopleDirectory = `-- name: ListPeopleDirectory :many
+WITH paged AS (
+    SELECT
+        p.id,
+        p.name,
+        p.email,
+        p.phone,
+        p.account_status,
+        (p.google_sub IS NOT NULL)::boolean AS google_linked,
+        sa.enrollment_number,
+        ea.employee_id,
+        p.created_at
+    FROM persons p
+    LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+    LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+    WHERE ($1::text IS NULL OR p.account_status = $1::text)
+      AND (
+          $2::text IS NULL
+          OR EXISTS (
+              SELECT 1
+              FROM person_roles prf
+              WHERE prf.person_id = p.id
+                AND prf.role = $2::text
+          )
+      )
+      AND (
+          $3::text IS NULL
+          OR p.name ILIKE $3::text ESCAPE '\'
+          OR p.email ILIKE $3::text ESCAPE '\'
+          OR sa.enrollment_number ILIKE $3::text ESCAPE '\'
+          OR ea.employee_id ILIKE $3::text ESCAPE '\'
+      )
+    ORDER BY lower(p.name) ASC, p.created_at ASC, p.id ASC
+    LIMIT $5::int
+    OFFSET $4::int
+)
 SELECT
     p.id,
     p.name,
     p.email,
     p.phone,
     p.account_status,
-    (p.google_sub IS NOT NULL)::boolean AS google_linked,
-    sa.enrollment_number,
-    ea.employee_id,
+    p.google_linked,
+    p.enrollment_number,
+    p.employee_id,
     p.created_at,
     COALESCE(
         ARRAY(
@@ -423,33 +547,16 @@ SELECT
         ),
         ARRAY[]::text[]
     )::text[] AS roles
-FROM persons p
-LEFT JOIN student_affiliations sa ON sa.person_id = p.id
-LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
-WHERE ($1::text IS NULL OR p.account_status = $1::text)
-  AND (
-      $2::text IS NULL
-      OR EXISTS (
-          SELECT 1
-          FROM person_roles prf
-          WHERE prf.person_id = p.id
-            AND prf.role = $2::text
-      )
-  )
-  AND (
-      $3::text IS NULL
-      OR p.name ILIKE $3::text ESCAPE '\'
-      OR p.email ILIKE $3::text ESCAPE '\'
-      OR COALESCE(sa.enrollment_number, '') ILIKE $3::text ESCAPE '\'
-      OR COALESCE(ea.employee_id, '') ILIKE $3::text ESCAPE '\'
-  )
-ORDER BY lower(p.name) ASC, p.created_at ASC
+FROM paged p
+ORDER BY lower(p.name) ASC, p.created_at ASC, p.id ASC
 `
 
 type ListPeopleDirectoryParams struct {
 	Status     *string `json:"status"`
 	Role       *string `json:"role"`
 	SearchLike *string `json:"search_like"`
+	PageOffset int32   `json:"page_offset"`
+	PageLimit  int32   `json:"page_limit"`
 }
 
 type ListPeopleDirectoryRow struct {
@@ -466,7 +573,13 @@ type ListPeopleDirectoryRow struct {
 }
 
 func (q *Queries) ListPeopleDirectory(ctx context.Context, arg ListPeopleDirectoryParams) ([]ListPeopleDirectoryRow, error) {
-	rows, err := q.db.Query(ctx, listPeopleDirectory, arg.Status, arg.Role, arg.SearchLike)
+	rows, err := q.db.Query(ctx, listPeopleDirectory,
+		arg.Status,
+		arg.Role,
+		arg.SearchLike,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -572,6 +685,31 @@ func (q *Queries) ListPersonSessions(ctx context.Context, personID pgtype.UUID) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneOldPersonSessions = `-- name: PruneOldPersonSessions :execrows
+DELETE FROM person_sessions
+WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+   OR idle_expires_at < $1
+`
+
+func (q *Queries) PruneOldPersonSessions(ctx context.Context, revokedAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneOldPersonSessions, revokedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reactivatePersonRecord = `-- name: ReactivatePersonRecord :exec
+UPDATE persons
+SET account_status = 'ACTIVE', updated_at = now()
+WHERE id = $1
+`
+
+func (q *Queries) ReactivatePersonRecord(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, reactivatePersonRecord, id)
+	return err
 }
 
 const resolvePersonsByIdentifiersLower = `-- name: ResolvePersonsByIdentifiersLower :many
@@ -681,7 +819,7 @@ func (q *Queries) RevokeSessionByID(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
-const touchPersonSession = `-- name: TouchPersonSession :exec
+const touchPersonSession = `-- name: TouchPersonSession :execrows
 UPDATE person_sessions
 SET last_seen_at = now(),
     idle_expires_at = LEAST(
@@ -690,6 +828,7 @@ SET last_seen_at = now(),
     )
 WHERE id = $1
   AND revoked_at IS NULL
+  AND idle_expires_at > now()
 `
 
 type TouchPersonSessionParams struct {
@@ -698,9 +837,12 @@ type TouchPersonSessionParams struct {
 	MaxTtlSecs  float64     `json:"max_ttl_secs"`
 }
 
-func (q *Queries) TouchPersonSession(ctx context.Context, arg TouchPersonSessionParams) error {
-	_, err := q.db.Exec(ctx, touchPersonSession, arg.ID, arg.IdleTtlSecs, arg.MaxTtlSecs)
-	return err
+func (q *Queries) TouchPersonSession(ctx context.Context, arg TouchPersonSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchPersonSession, arg.ID, arg.IdleTtlSecs, arg.MaxTtlSecs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unlinkPersonGoogleSub = `-- name: UnlinkPersonGoogleSub :one
@@ -725,7 +867,7 @@ WHERE id = $1
 
 type UpdatePersonPasswordHashParams struct {
 	ID           pgtype.UUID `json:"id"`
-	PasswordHash *string     `json:"password_hash"`
+	PasswordHash *string     `json:"-"`
 }
 
 func (q *Queries) UpdatePersonPasswordHash(ctx context.Context, arg UpdatePersonPasswordHashParams) error {
@@ -733,11 +875,47 @@ func (q *Queries) UpdatePersonPasswordHash(ctx context.Context, arg UpdatePerson
 	return err
 }
 
-const updateSessionActiveRole = `-- name: UpdateSessionActiveRole :exec
+const updatePersonRecord = `-- name: UpdatePersonRecord :exec
+UPDATE persons
+SET name = $2,
+    email = $3,
+    phone = CASE WHEN $5::boolean THEN $4 ELSE phone END,
+    google_sub = CASE WHEN $6::boolean THEN NULL ELSE google_sub END,
+    password_hash = CASE WHEN $7::boolean THEN NULL ELSE password_hash END,
+    updated_at = now()
+WHERE id = $1
+`
+
+type UpdatePersonRecordParams struct {
+	ID                pgtype.UUID `json:"id"`
+	Name              string      `json:"name"`
+	Email             string      `json:"email"`
+	Phone             *string     `json:"phone"`
+	UpdatePhone       bool        `json:"update_phone"`
+	ClearGoogleSub    bool        `json:"clear_google_sub"`
+	ClearPasswordHash bool        `json:"clear_password_hash"`
+}
+
+func (q *Queries) UpdatePersonRecord(ctx context.Context, arg UpdatePersonRecordParams) error {
+	_, err := q.db.Exec(ctx, updatePersonRecord,
+		arg.ID,
+		arg.Name,
+		arg.Email,
+		arg.Phone,
+		arg.UpdatePhone,
+		arg.ClearGoogleSub,
+		arg.ClearPasswordHash,
+	)
+	return err
+}
+
+const updateSessionActiveRole = `-- name: UpdateSessionActiveRole :one
 UPDATE person_sessions
 SET active_role = $2
 WHERE id = $1
   AND revoked_at IS NULL
+  AND idle_expires_at > now()
+RETURNING created_at, last_seen_at, idle_expires_at
 `
 
 type UpdateSessionActiveRoleParams struct {
@@ -745,9 +923,17 @@ type UpdateSessionActiveRoleParams struct {
 	ActiveRole string      `json:"active_role"`
 }
 
-func (q *Queries) UpdateSessionActiveRole(ctx context.Context, arg UpdateSessionActiveRoleParams) error {
-	_, err := q.db.Exec(ctx, updateSessionActiveRole, arg.ID, arg.ActiveRole)
-	return err
+type UpdateSessionActiveRoleRow struct {
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
+	IdleExpiresAt pgtype.Timestamptz `json:"idle_expires_at"`
+}
+
+func (q *Queries) UpdateSessionActiveRole(ctx context.Context, arg UpdateSessionActiveRoleParams) (UpdateSessionActiveRoleRow, error) {
+	row := q.db.QueryRow(ctx, updateSessionActiveRole, arg.ID, arg.ActiveRole)
+	var i UpdateSessionActiveRoleRow
+	err := row.Scan(&i.CreatedAt, &i.LastSeenAt, &i.IdleExpiresAt)
+	return i, err
 }
 
 const upsertBootstrapAdminPerson = `-- name: UpsertBootstrapAdminPerson :one
@@ -770,4 +956,38 @@ func (q *Queries) UpsertBootstrapAdminPerson(ctx context.Context, arg UpsertBoot
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const upsertEmployeeAffiliation = `-- name: UpsertEmployeeAffiliation :exec
+INSERT INTO employee_affiliations (person_id, employee_id)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE
+SET employee_id = EXCLUDED.employee_id
+`
+
+type UpsertEmployeeAffiliationParams struct {
+	PersonID   pgtype.UUID `json:"person_id"`
+	EmployeeID string      `json:"employee_id"`
+}
+
+func (q *Queries) UpsertEmployeeAffiliation(ctx context.Context, arg UpsertEmployeeAffiliationParams) error {
+	_, err := q.db.Exec(ctx, upsertEmployeeAffiliation, arg.PersonID, arg.EmployeeID)
+	return err
+}
+
+const upsertStudentAffiliation = `-- name: UpsertStudentAffiliation :exec
+INSERT INTO student_affiliations (person_id, enrollment_number)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE
+SET enrollment_number = EXCLUDED.enrollment_number
+`
+
+type UpsertStudentAffiliationParams struct {
+	PersonID         pgtype.UUID `json:"person_id"`
+	EnrollmentNumber string      `json:"enrollment_number"`
+}
+
+func (q *Queries) UpsertStudentAffiliation(ctx context.Context, arg UpsertStudentAffiliationParams) error {
+	_, err := q.db.Exec(ctx, upsertStudentAffiliation, arg.PersonID, arg.EnrollmentNumber)
+	return err
 }

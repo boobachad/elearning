@@ -8,7 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/apperr"
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
@@ -16,9 +21,6 @@ import (
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 const (
@@ -27,18 +29,22 @@ const (
 	errCodeDBUnavailable = "DATABASE_UNAVAILABLE"
 )
 
+const maxConcurrentSpreadsheetParses = 4
+
 // Server implements StrictServerInterface over concrete PostgreSQL and domain services.
 type Server struct {
-	pool      *pgxpool.Pool
-	queries   *db.Queries
-	auth      *auth.Service
-	person    *person.Service
-	academic  *academic.Service
-	storage   *storage.Service
-	session   *session.Service
-	csvImport *csvimport.Service
-	audit     *audit.Recorder
-	logger    *slog.Logger
+	pool               *pgxpool.Pool
+	queries            *db.Queries
+	auth               *auth.Service
+	person             *person.Service
+	academic           *academic.Service
+	storage            *storage.Service
+	session            *session.Service
+	csvImport          *csvimport.Service
+	audit              *audit.Recorder
+	logger             *slog.Logger
+	metrics            *apiMetrics
+	spreadsheetParseCh chan struct{}
 }
 
 // NewServer constructs an API strict-server handler.
@@ -57,25 +63,19 @@ func NewServer(
 		logger = slog.Default()
 	}
 	return &Server{
-		pool:      pool,
-		queries:   db.New(pool),
-		auth:      authSvc,
-		person:    personSvc,
-		academic:  academicSvc,
-		storage:   storageSvc,
-		session:   sessionSvc,
-		csvImport: csvImportSvc,
-		audit:     auditRecorder,
-		logger:    logger,
+		pool:               pool,
+		queries:            db.New(pool),
+		auth:               authSvc,
+		person:             personSvc,
+		academic:           academicSvc,
+		storage:            storageSvc,
+		session:            sessionSvc,
+		csvImport:          csvImportSvc,
+		audit:              auditRecorder,
+		logger:             logger,
+		metrics:            newAPIMetrics(),
+		spreadsheetParseCh: make(chan struct{}, maxConcurrentSpreadsheetParses),
 	}
-}
-
-func (s *Server) GetHealth(_ context.Context, _ GetHealthRequestObject) (GetHealthResponseObject, error) {
-	return GetHealth200JSONResponse{
-		Status:    HealthResponseStatusOk,
-		Service:   serviceName,
-		Timestamp: time.Now().UTC(),
-	}, nil
 }
 
 func (s *Server) GetWorkspaceSummary(ctx context.Context, _ GetWorkspaceSummaryRequestObject) (GetWorkspaceSummaryResponseObject, error) {
@@ -121,21 +121,6 @@ func (s *Server) GetHealthReady(ctx context.Context, _ GetHealthReadyRequestObje
 	}, nil
 }
 
-func (s *Server) GetAPIHealth(ctx context.Context, _ GetAPIHealthRequestObject) (GetAPIHealthResponseObject, error) {
-	if err := s.checkDatabase(ctx); err != nil {
-		s.logger.Error("api readiness check failed", "error", err)
-		return GetAPIHealth503JSONResponse{
-			Code:    errCodeDBUnavailable,
-			Message: "Database readiness check failed",
-		}, nil
-	}
-	return GetAPIHealth200JSONResponse{
-		Status:    Ready,
-		Database:  ReadinessResponseDatabaseOk,
-		Timestamp: time.Now().UTC(),
-	}, nil
-}
-
 func (s *Server) GetAuthConfig(ctx context.Context, _ GetAuthConfigRequestObject) (GetAuthConfigResponseObject, error) {
 	req, ok := httpRequestFromContext(ctx)
 	if !ok {
@@ -150,6 +135,7 @@ func (s *Server) GetAuthConfig(ctx context.Context, _ GetAuthConfigRequestObject
 	}
 	return GetAuthConfig200JSONResponse{
 		GoogleClientId: s.auth.GoogleClientID(),
+		MaxUploadBytes: s.storage.MaxUploadBytes(),
 	}, nil
 }
 
@@ -336,7 +322,7 @@ func (s *Server) PutAuthPassword(ctx context.Context, request PutAuthPasswordReq
 		return PutAuthPassword400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
 
-	if err := s.auth.UpdatePassword(ctx, session.PersonID, request.Body.CurrentPassword, request.Body.NewPassword); err != nil {
+	if err := s.auth.UpdatePassword(ctx, session.PersonID, request.Body.NewPassword); err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
 			return nil, err
@@ -377,6 +363,9 @@ func (s *Server) GetPersonsMe(ctx context.Context, _ GetPersonsMeRequestObject) 
 }
 
 func (s *Server) ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return ListPeople401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
 	q := ""
 	if request.Params.Q != nil {
 		q = *request.Params.Q
@@ -389,8 +378,22 @@ func (s *Server) ListPeople(ctx context.Context, request ListPeopleRequestObject
 	if request.Params.Role != nil {
 		roleFilter = string(*request.Params.Role)
 	}
+	limit := 50
+	if request.Params.Limit != nil {
+		limit = *request.Params.Limit
+	}
+	offset := 0
+	if request.Params.Offset != nil {
+		offset = *request.Params.Offset
+	}
 
-	people, err := s.person.ListPeopleWithRole(ctx, q, statusFilter, roleFilter)
+	res, err := s.person.ListPeoplePaged(ctx, person.ListPeopleFilter{
+		Query:  q,
+		Status: statusFilter,
+		Role:   roleFilter,
+		Limit:  limit,
+		Offset: offset,
+	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if handled && status == http.StatusBadRequest {
@@ -399,11 +402,16 @@ func (s *Server) ListPeople(ctx context.Context, request ListPeopleRequestObject
 		return nil, err
 	}
 
-	items := make([]PersonSummary, 0, len(people))
-	for _, p := range people {
+	items := make([]PersonSummary, 0, len(res.Items))
+	for _, p := range res.Items {
 		items = append(items, toAPIPersonSummary(p))
 	}
-	return ListPeople200JSONResponse{Items: items}, nil
+	return ListPeople200JSONResponse{
+		Items:      items,
+		TotalCount: res.TotalCount,
+		Limit:      res.Limit,
+		Offset:     res.Offset,
+	}, nil
 }
 
 func (s *Server) CreatePerson(ctx context.Context, request CreatePersonRequestObject) (CreatePersonResponseObject, error) {
@@ -504,6 +512,73 @@ func (s *Server) DeactivatePerson(ctx context.Context, request DeactivatePersonR
 	return DeactivatePerson200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 
+func (s *Server) ReactivatePerson(ctx context.Context, request ReactivatePersonRequestObject) (ReactivatePersonResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return ReactivatePerson401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+
+	updated, err := s.person.ReactivatePerson(ctx, session.ActiveRole, uuid.UUID(request.Id))
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return ReactivatePerson400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return ReactivatePerson403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return ReactivatePerson404JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "person.reactivate", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
+	return ReactivatePerson200JSONResponse(toAPIPersonSummary(updated)), nil
+}
+
+func (s *Server) UpdatePerson(ctx context.Context, request UpdatePersonRequestObject) (UpdatePersonResponseObject, error) {
+	session, ok := auth.SessionFromContext(ctx)
+	if !ok {
+		return UpdatePerson401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
+	if request.Body == nil {
+		return UpdatePerson400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
+	}
+
+	updated, err := s.person.UpdatePerson(ctx, session.ActiveRole, uuid.UUID(request.Id), person.UpdatePersonInput{
+		Name:             request.Body.Name,
+		Email:            string(request.Body.Email),
+		Phone:            request.Body.Phone,
+		EnrollmentNumber: request.Body.EnrollmentNumber,
+		EmployeeID:       request.Body.EmployeeId,
+	})
+	if err != nil {
+		status, errResp, handled := mapDomainError(err)
+		if !handled {
+			return nil, err
+		}
+		switch status {
+		case http.StatusBadRequest:
+			return UpdatePerson400JSONResponse(errResp), nil
+		case http.StatusForbidden:
+			return UpdatePerson403JSONResponse(errResp), nil
+		case http.StatusNotFound:
+			return UpdatePerson404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return UpdatePerson409JSONResponse(errResp), nil
+		default:
+			return nil, err
+		}
+	}
+
+	s.recordActorAudit(ctx, session, "person.update", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
+	return UpdatePerson200JSONResponse(toAPIPersonSummary(updated)), nil
+}
+
 func (s *Server) AddPersonRole(ctx context.Context, request AddPersonRoleRequestObject) (AddPersonRoleResponseObject, error) {
 	session, ok := auth.SessionFromContext(ctx)
 	if !ok {
@@ -574,6 +649,9 @@ func (s *Server) RemovePersonRole(ctx context.Context, request RemovePersonRoleR
 }
 
 func (s *Server) UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoogleRequestObject) (UnlinkPersonGoogleResponseObject, error) {
+	if _, ok := auth.SessionFromContext(ctx); !ok {
+		return UnlinkPersonGoogle401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
+	}
 	updated, err := s.person.UnlinkGoogle(ctx, uuid.UUID(request.Id))
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -617,46 +695,10 @@ func (s *Server) checkDatabase(ctx context.Context) error {
 }
 
 func mapDomainError(err error) (int, ErrorResponse, bool) {
-	if aErr, ok := auth.AsError(err); ok {
-		return aErr.Status, ErrorResponse{
-			Code:    aErr.Code,
-			Message: aErr.Message,
-		}, true
-	}
-	if pErr, ok := person.AsError(err); ok {
-		return pErr.Status, ErrorResponse{
-			Code:    pErr.Code,
-			Message: pErr.Message,
-		}, true
-	}
-	if acErr, ok := academic.AsError(err); ok {
-		return acErr.Status, ErrorResponse{
-			Code:    acErr.Code,
-			Message: acErr.Message,
-		}, true
-	}
-	if stErr, ok := storage.AsError(err); ok {
-		return stErr.Status, ErrorResponse{
-			Code:    stErr.Code,
-			Message: stErr.Message,
-		}, true
-	}
-	if seErr, ok := session.AsError(err); ok {
-		return seErr.Status, ErrorResponse{
-			Code:    seErr.Code,
-			Message: seErr.Message,
-		}, true
-	}
-	if csvErr, ok := csvimport.AsError(err); ok {
-		return csvErr.Status, ErrorResponse{
-			Code:    csvErr.Code,
-			Message: csvErr.Message,
-		}, true
-	}
-	if auErr, ok := audit.AsError(err); ok {
-		return auErr.Status, ErrorResponse{
-			Code:    auErr.Code,
-			Message: auErr.Message,
+	if appErr, ok := apperr.As(err); ok {
+		return appErr.Status, ErrorResponse{
+			Code:    appErr.Code,
+			Message: appErr.Message,
 		}, true
 	}
 	return 0, ErrorResponse{}, false
@@ -743,6 +785,7 @@ func toAPIPersonDashboard(d person.PersonDashboard) PersonDashboard {
 		Phone:              d.Phone,
 		AccountStatus:      AccountStatus(d.AccountStatus),
 		Roles:              toAPIRoles(d.Roles),
+		GoogleLinked:       d.GoogleLinked,
 		EnrollmentNumber:   d.EnrollmentNumber,
 		EmployeeId:         d.EmployeeID,
 		CreatedAt:          d.CreatedAt,

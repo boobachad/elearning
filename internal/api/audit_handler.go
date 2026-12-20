@@ -4,10 +4,11 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/boobachad/elearning/internal/audit"
-	"github.com/boobachad/elearning/internal/auth"
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/boobachad/elearning/internal/audit"
+	"github.com/boobachad/elearning/internal/auth"
 )
 
 func (s *Server) ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error) {

@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { ArrowRight, Lock } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   apiClient,
@@ -71,16 +71,16 @@ export function prefetchSessionDetail(
 }
 
 /** Semantic status badge for LIVE, ENDED, and LOCKED teaching sessions. */
-export function SessionStatusBadge({
+function SessionStatusBadge({
   state,
 }: {
   state: TeachingSessionSummary["lifecycle_state"];
 }) {
   if (state === "LIVE") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold text-status-green-text tabular-nums">
+      <span className="inline-flex items-center gap-1.5 rounded-xs border border-status-green-border bg-status-green-soft px-2 py-0.5 text-xs font-semibold tracking-wide text-status-green-text tabular-nums">
         <span
-          className="h-2 w-2 rounded-pill bg-status-green-border animate-pulse motion-reduce:animate-none"
+          className="h-1.5 w-1.5 shrink-0 rounded-pill bg-status-green-border"
           aria-hidden="true"
         />
         <span>LIVE</span>
@@ -89,13 +89,13 @@ export function SessionStatusBadge({
   }
   if (state === "ENDED") {
     return (
-      <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text tabular-nums">
+      <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold tracking-wide text-status-amber-text tabular-nums">
         ENDED
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text tabular-nums">
+    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold tracking-wide text-status-slate-text tabular-nums">
       <Lock className="h-3 w-3" aria-hidden="true" />
       <span>LOCKED</span>
     </span>
@@ -149,7 +149,7 @@ export function SessionTimeline({
         return (
           <li
             key={sess.id}
-            className="cv-row flex gap-3.5 rounded-md border border-border-hairline bg-surface p-4 transition-colors duration-150 hover:bg-canvas"
+            className="cv-row card-surface card-interactive flex gap-4 p-4"
           >
             <div className="flex shrink-0 flex-col items-center">
               <div
@@ -159,7 +159,7 @@ export function SessionTimeline({
                 <span className="text-xs font-semibold uppercase leading-none tracking-wider text-ink-muted">
                   {month}
                 </span>
-                <span className="text-sm font-semibold leading-tight text-ink-strong">
+                <span className="mt-0.5 text-sm font-semibold leading-none text-ink-strong">
                   {day}
                 </span>
               </div>
@@ -179,7 +179,7 @@ export function SessionTimeline({
                       to={`/sessions/${sess.slug}`}
                       onPointerEnter={handlePrefetch}
                       onFocus={handlePrefetch}
-                      className="text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      className="text-sm font-semibold text-ink-strong transition-colors duration-150 hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     >
                       {sess.title}
                     </Link>
@@ -205,7 +205,7 @@ export function SessionTimeline({
                   ) : null}
 
                   {sess.sub_batch ? (
-                    <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary-hover">
+                    <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary">
                       Sub-batch: {sess.sub_batch.name}
                     </span>
                   ) : null}
@@ -242,9 +242,13 @@ export function SessionTimeline({
                   to={`/sessions/${sess.slug}`}
                   onPointerEnter={handlePrefetch}
                   onFocus={handlePrefetch}
-                  className="btn-tactile inline-flex h-8 shrink-0 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  className="btn-tactile group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-border-hairline bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
-                  Open session
+                  <span>Open session</span>
+                  <ArrowRight
+                    className="h-3 w-3 shrink-0 text-ink-muted transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
                 </Link>
               ) : null}
             </div>

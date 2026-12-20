@@ -5,14 +5,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
-	"github.com/boobachad/elearning/internal/db"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
+
+type requestIDContextKey struct{}
+
+// WithRequestID returns a derived context carrying requestID for audit correlation.
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDContextKey{}, strings.TrimSpace(requestID))
+}
+
+func requestIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(requestIDContextKey{}).(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
 
 // Recorder persists and queries append-only audit_logs entries over PostgreSQL.
 type Recorder struct {
@@ -41,7 +57,7 @@ func (r *Recorder) Record(ctx context.Context, entry Entry) (LogItem, error) {
 
 	requestID := strings.TrimSpace(entry.RequestID)
 	if requestID == "" {
-		requestID = strings.TrimSpace(middleware.GetReqID(ctx))
+		requestID = requestIDFromContext(ctx)
 	}
 
 	redactedMeta := RedactMetadata(entry.Metadata)
@@ -70,7 +86,20 @@ func (r *Recorder) Record(ctx context.Context, entry Entry) (LogItem, error) {
 	if err != nil {
 		return LogItem{}, fmt.Errorf("insert audit log: %w", err)
 	}
-	return toLogItem(row)
+	return toLogItem(
+		row.ID,
+		row.ActorID,
+		row.ActorName,
+		row.ActorEmail,
+		row.ActorActiveRole,
+		row.Operation,
+		row.TargetType,
+		row.TargetID,
+		row.Outcome,
+		row.Metadata,
+		row.RequestID,
+		row.CreatedAt,
+	)
 }
 
 // List returns reverse-chronological audit log entries matching filter along with the total count.
@@ -79,10 +108,126 @@ func (r *Recorder) List(ctx context.Context, filter ListFilter) (ListResult, err
 		return ListResult{}, errors.New("audit recorder pool is nil")
 	}
 
+	params, err := buildAuditListParams(filter)
+	if err != nil {
+		return ListResult{}, err
+	}
+
+	rows, err := r.queries.ListAuditLogs(ctx, params)
+	if err != nil {
+		return ListResult{}, fmt.Errorf("list audit logs: %w", err)
+	}
+
+	total := int64(len(rows))
+	if params.PageOffset > 0 || len(rows) >= int(params.PageLimit) {
+		total, err = r.queries.CountAuditLogs(ctx, db.CountAuditLogsParams{
+			Outcome:       params.Outcome,
+			OperationLike: params.OperationLike,
+			SearchLike:    params.SearchLike,
+			FromTs:        params.FromTs,
+			ToTs:          params.ToTs,
+		})
+		if err != nil {
+			return ListResult{}, fmt.Errorf("count audit logs: %w", err)
+		}
+	}
+
+	items := make([]LogItem, 0, len(rows))
+	for _, row := range rows {
+		item, mapErr := toLogItem(
+			row.ID,
+			row.ActorID,
+			row.ActorName,
+			row.ActorEmail,
+			row.ActorActiveRole,
+			row.Operation,
+			row.TargetType,
+			row.TargetID,
+			row.Outcome,
+			row.Metadata,
+			row.RequestID,
+			row.CreatedAt,
+		)
+		if mapErr != nil {
+			return ListResult{}, mapErr
+		}
+		items = append(items, item)
+	}
+
+	return ListResult{
+		Items: items,
+		Total: total,
+	}, nil
+}
+
+func toLogItem(
+	rawID pgtype.UUID,
+	rawActorID pgtype.UUID,
+	actorName string,
+	actorEmail string,
+	actorActiveRole string,
+	operation string,
+	targetType string,
+	targetID string,
+	outcome string,
+	rawMetadata []byte,
+	requestID string,
+	createdAt pgtype.Timestamptz,
+) (LogItem, error) {
+	id, err := pgutil.UUIDFromPG(rawID)
+	if err != nil {
+		return LogItem{}, fmt.Errorf("decode audit log id: %w", err)
+	}
+
+	var actorID *uuid.UUID
+	if rawActorID.Valid {
+		parsed := uuid.UUID(rawActorID.Bytes)
+		actorID = &parsed
+	}
+
+	meta := map[string]any{}
+	if len(rawMetadata) > 0 {
+		if decErr := json.Unmarshal(rawMetadata, &meta); decErr != nil {
+			return LogItem{}, fmt.Errorf("decode audit metadata: %w", decErr)
+		}
+		if meta == nil {
+			meta = map[string]any{}
+		}
+	}
+
+	return LogItem{
+		ID:              id,
+		ActorID:         actorID,
+		ActorName:       actorName,
+		ActorEmail:      actorEmail,
+		ActorActiveRole: actorActiveRole,
+		Operation:       operation,
+		TargetType:      targetType,
+		TargetID:        targetID,
+		Outcome:         outcome,
+		Metadata:        meta,
+		RequestID:       requestID,
+		CreatedAt:       createdAt.Time.UTC(),
+	}, nil
+}
+
+func escapeLikePrefix(s string) string {
+	return pgutil.EscapeLike(s) + "%"
+}
+
+func escapeLikeContains(s string) string {
+	return "%" + pgutil.EscapeLike(s) + "%"
+}
+
+func buildAuditListParams(filter ListFilter) (db.ListAuditLogsParams, error) {
+	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
+		return db.ListAuditLogsParams{}, badRequestError("from timestamp must not be after to timestamp")
+	}
+
 	var outcomeArg *string
 	if trimmed := strings.ToUpper(strings.TrimSpace(filter.Outcome)); trimmed != "" && trimmed != OutcomeFilterAll {
 		if trimmed != OutcomeSuccess && trimmed != OutcomeFailure {
-			return ListResult{}, badRequestError("Invalid outcome filter: must be ALL, SUCCESS, or FAILURE")
+			return db.ListAuditLogsParams{}, badRequestError("Invalid outcome filter: must be ALL, SUCCESS, or FAILURE")
 		}
 		outcomeArg = &trimmed
 	}
@@ -99,10 +244,6 @@ func (r *Recorder) List(ctx context.Context, filter ListFilter) (ListResult, err
 		searchArg = &pattern
 	}
 
-	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
-		return ListResult{}, badRequestError("from timestamp must not be after to timestamp")
-	}
-
 	var fromArg, toArg pgtype.Timestamptz
 	if filter.From != nil {
 		fromArg = pgtype.Timestamptz{Time: filter.From.UTC(), Valid: true}
@@ -115,23 +256,10 @@ func (r *Recorder) List(ctx context.Context, filter ListFilter) (ListResult, err
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
-	if limit > maxListLimit {
-		limit = maxListLimit
-	}
-	offset := max(filter.Offset, 0)
+	limit = min(limit, maxListLimit)
+	offset := min(max(filter.Offset, 0), math.MaxInt32)
 
-	total, err := r.queries.CountAuditLogs(ctx, db.CountAuditLogsParams{
-		Outcome:       outcomeArg,
-		OperationLike: opLikeArg,
-		SearchLike:    searchArg,
-		FromTs:        fromArg,
-		ToTs:          toArg,
-	})
-	if err != nil {
-		return ListResult{}, fmt.Errorf("count audit logs: %w", err)
-	}
-
-	rows, err := r.queries.ListAuditLogs(ctx, db.ListAuditLogsParams{
+	return db.ListAuditLogsParams{
 		Outcome:       outcomeArg,
 		OperationLike: opLikeArg,
 		SearchLike:    searchArg,
@@ -139,77 +267,5 @@ func (r *Recorder) List(ctx context.Context, filter ListFilter) (ListResult, err
 		ToTs:          toArg,
 		PageLimit:     int32(limit),
 		PageOffset:    int32(offset),
-	})
-	if err != nil {
-		return ListResult{}, fmt.Errorf("list audit logs: %w", err)
-	}
-
-	items := make([]LogItem, 0, len(rows))
-	for _, row := range rows {
-		item, mapErr := toLogItem(row)
-		if mapErr != nil {
-			return ListResult{}, mapErr
-		}
-		items = append(items, item)
-	}
-
-	return ListResult{
-		Items: items,
-		Total: total,
 	}, nil
-}
-
-func toLogItem(row db.AuditLog) (LogItem, error) {
-	id, err := uuidFromPG(row.ID)
-	if err != nil {
-		return LogItem{}, fmt.Errorf("decode audit log id: %w", err)
-	}
-
-	var actorID *uuid.UUID
-	if row.ActorID.Valid {
-		parsed := uuid.UUID(row.ActorID.Bytes)
-		actorID = &parsed
-	}
-
-	meta := map[string]any{}
-	if len(row.Metadata) > 0 {
-		if decErr := json.Unmarshal(row.Metadata, &meta); decErr != nil {
-			return LogItem{}, fmt.Errorf("decode audit metadata: %w", decErr)
-		}
-		if meta == nil {
-			meta = map[string]any{}
-		}
-	}
-
-	return LogItem{
-		ID:              id,
-		ActorID:         actorID,
-		ActorName:       row.ActorName,
-		ActorEmail:      row.ActorEmail,
-		ActorActiveRole: row.ActorActiveRole,
-		Operation:       row.Operation,
-		TargetType:      row.TargetType,
-		TargetID:        row.TargetID,
-		Outcome:         row.Outcome,
-		Metadata:        meta,
-		RequestID:       row.RequestID,
-		CreatedAt:       row.CreatedAt.Time.UTC(),
-	}, nil
-}
-
-func uuidFromPG(id pgtype.UUID) (uuid.UUID, error) {
-	if !id.Valid {
-		return uuid.Nil, errors.New("null uuid")
-	}
-	return uuid.UUID(id.Bytes), nil
-}
-
-func escapeLikePrefix(s string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return replacer.Replace(s) + "%"
-}
-
-func escapeLikeContains(s string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + replacer.Replace(s) + "%"
 }

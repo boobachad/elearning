@@ -2,48 +2,67 @@ import type { QueryClient } from "@tanstack/react-query";
 import { apiClient, type CurrentPersonResponse } from "../api/client";
 import { canReadAuditLogs, canViewSubjects } from "../auth/roles";
 import { ACADEMIC_GROUPS_PAGE_SIZE } from "./academicGroups";
+import { getLast30DaysFromIso, resolveBrowserTimeZone } from "./date";
 
 export const routeLoaders = {
   home: () =>
     import("../pages/HomePage").then((m) => ({ default: m.HomePage })),
   groups: () =>
-    import("../pages/GroupsPage").then((m) => ({ default: m.GroupsPage })),
+    import("@/features/groups/GroupsPage").then((m) => ({
+      default: m.GroupsPage,
+    })),
   groupDetail: () =>
-    import("../pages/GroupDetailPage").then((m) => ({
+    import("@/features/groups/GroupDetailPage").then((m) => ({
       default: m.GroupDetailPage,
     })),
   groupSubject: () =>
-    import("../pages/GroupSubjectPage").then((m) => ({
+    import("@/features/groups/GroupSubjectPage").then((m) => ({
       default: m.GroupSubjectPage,
     })),
   specialGroups: () =>
-    import("../pages/SpecialGroupsPage").then((m) => ({
+    import("@/features/special-groups/SpecialGroupsPage").then((m) => ({
       default: m.SpecialGroupsPage,
     })),
   subjects: () =>
     import("../pages/SubjectsPage").then((m) => ({ default: m.SubjectsPage })),
   sessions: () =>
-    import("../pages/SessionsPage").then((m) => ({ default: m.SessionsPage })),
+    import("@/features/sessions/SessionsPage").then((m) => ({
+      default: m.SessionsPage,
+    })),
   sessionDetail: () =>
-    import("../pages/SessionDetailPage").then((m) => ({
+    import("@/features/sessions/SessionDetailPage").then((m) => ({
       default: m.SessionDetailPage,
     })),
   people: () =>
-    import("../pages/PeopleDirectoryPage").then((m) => ({
-      default: m.PeopleDirectoryPage,
+    import("@/features/people/PeoplePage").then((m) => ({
+      default: m.PeoplePage,
     })),
   personDashboard: () =>
     import("../pages/PersonDashboardPage").then((m) => ({
       default: m.PersonDashboardPage,
     })),
-  managePeople: () =>
-    import("../pages/ManagePeoplePage").then((m) => ({
-      default: m.ManagePeoplePage,
+  bulkActions: () =>
+    import("@/features/groups/BulkActionsPage").then((m) => ({
+      default: m.BulkActionsPage,
+    })),
+  hierarchyConfig: () =>
+    import("@/features/groups/HierarchyConfigPage").then((m) => ({
+      default: m.HierarchyConfigPage,
+    })),
+  newSession: () =>
+    import("@/features/sessions/NewSessionPage").then((m) => ({
+      default: m.NewSessionPage,
+    })),
+  rosterOverhaul: () =>
+    import("@/features/special-groups/RosterOverhaulPage").then((m) => ({
+      default: m.RosterOverhaulPage,
     })),
   imports: () =>
-    import("../pages/ImportsPage").then((m) => ({ default: m.ImportsPage })),
+    import("@/features/imports/ImportsPage").then((m) => ({
+      default: m.ImportsPage,
+    })),
   auditLogs: () =>
-    import("../pages/AuditLogsPage").then((m) => ({
+    import("@/features/audit/AuditLogsPage").then((m) => ({
       default: m.AuditLogsPage,
     })),
   settings: () =>
@@ -54,100 +73,9 @@ const PREFETCH_STALE_TIME_MS = 30_000;
 
 export const SESSIONS_LIST_PAGE_SIZE = 100;
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/** Resolves browser IANA timezone, falling back to "UTC" if missing, "Local", or invalid. */
-export function resolveBrowserTimeZone(): string {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (!tz || tz === "Local") {
-      return "UTC";
-    }
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return tz;
-  } catch {
-    return "UTC";
-  }
-}
-
-function getLocalPartsInTz(
-  date: Date,
-  tz: string,
-): {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-} {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const read = (type: Intl.DateTimeFormatPartTypes): number =>
-    Number(parts.find((p) => p.type === type)?.value ?? "0");
-  return {
-    year: read("year"),
-    month: read("month"),
-    day: read("day"),
-    hour: read("hour") % 24,
-    minute: read("minute"),
-    second: read("second"),
-  };
-}
-
-/** Formats a Date as YYYY-MM-DD in the given IANA timezone. */
-export function formatDateInTz(date: Date, tz: string): string {
-  const p = getLocalPartsInTz(date, tz);
-  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
-}
-
-/** Shifts a YYYY-MM-DD calendar date by deltaDays without local-clock drift. */
-export function addDaysToDateStr(dateStr: string, deltaDays: number): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const utc = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  return `${utc.getUTCFullYear()}-${pad2(utc.getUTCMonth() + 1)}-${pad2(utc.getUTCDate())}`;
-}
-
-/** Returns 0 (Sun)..6 (Sat) for a YYYY-MM-DD calendar date. */
-export function getDayOfWeek(dateStr: string): number {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-}
-
-/** Converts YYYY-MM-DD 00:00:00 in the given IANA timezone to an ISO-8601 UTC timestamp. */
-export function startOfDayIsoInTz(dateStr: string, tz: string): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const targetLocalMs = Date.UTC(y, m - 1, d, 0, 0, 0);
-  const offsetAt = (utcMs: number) => {
-    const p = getLocalPartsInTz(new Date(utcMs), tz);
-    return (
-      Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - utcMs
-    );
-  };
-  const firstPass = targetLocalMs - offsetAt(targetLocalMs);
-  const secondPass = targetLocalMs - offsetAt(firstPass);
-  return new Date(secondPass).toISOString();
-}
-
-/** Computes the default 30-day lookback `from` ISO timestamp in the browser's IANA timezone. */
-export function getLast30DaysFromIso(tz: string): string {
-  const today = formatDateInTz(new Date(), tz);
-  return startOfDayIsoInTz(addDaysToDateStr(today, -30), tz);
-}
-
 /** Prefetches the lazy JS route chunk matching a destination path. */
 export function prefetchRouteChunk(to: string): void {
-  const pathname = to.split("?")[0];
+  const pathname = to.split("?")[0] ?? "";
   if (pathname === "/") {
     void routeLoaders.home();
     return;
@@ -195,8 +123,16 @@ export function prefetchRouteChunk(to: string): void {
     void routeLoaders.personDashboard();
     return;
   }
-  if (pathname === "/manage/people") {
-    void routeLoaders.managePeople();
+  if (pathname === "/groups/bulk-actions") {
+    void routeLoaders.bulkActions();
+    return;
+  }
+  if (pathname === "/groups/hierarchy") {
+    void routeLoaders.hierarchyConfig();
+    return;
+  }
+  if (pathname === "/sessions/new") {
+    void routeLoaders.newSession();
     return;
   }
   if (pathname === "/imports") {
@@ -286,7 +222,7 @@ export function prefetchRouteIntent(
         const res = await apiClient.GET("/api/v1/sessions", {
           params: {
             query: {
-              from: defaultFrom,
+              ...(defaultFrom !== undefined ? { from: defaultFrom } : {}),
               limit: SESSIONS_LIST_PAGE_SIZE,
               offset: 0,
             },
@@ -329,11 +265,13 @@ export function prefetchRouteIntent(
 
   if (pathname === "/people") {
     void queryClient.prefetchQuery({
-      queryKey: ["people", "directory", "", "ALL"],
+      queryKey: ["people", "directory", "", "ALL", 0],
       staleTime: PREFETCH_STALE_TIME_MS,
       queryFn: async () => {
-        const res = await apiClient.GET("/api/v1/people");
-        return res.data?.items ?? [];
+        const res = await apiClient.GET("/api/v1/people", {
+          params: { query: { limit: 50 } },
+        });
+        return res.data ?? { items: [], total_count: 0, limit: 50, offset: 0 };
       },
     });
     return;
@@ -342,21 +280,4 @@ export function prefetchRouteIntent(
   if (pathname === "/audit-logs" && canReadAuditLogs(person.active_role)) {
     void routeLoaders.auditLogs();
   }
-}
-
-/** Runs a state/route transition inside document.startViewTransition when supported and motion is allowed. */
-export function startViewTransitionIfSupported(update: () => void): void {
-  if (typeof document === "undefined") {
-    update();
-    return;
-  }
-  const prefersReduced =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!prefersReduced && typeof document.startViewTransition === "function") {
-    document.startViewTransition(update);
-    return;
-  }
-  update();
 }

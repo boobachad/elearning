@@ -13,50 +13,71 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   web-check:
     name: Web Check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install and verify web workspace
         working-directory: web
         run: |
           bun install --frozen-lockfile
           bun run openapi:check
-          bun run lint
+          bun run lint:ci
           bun run typecheck
+          bun run knip
           bun run test -- --maxWorkers=4
           bun run build
+          python3 -c 'import gzip, pathlib, sys; matches = list(pathlib.Path("dist/assets").glob("index-*.js")); sys.exit("No index-*.js bundle found") if not matches else None; p = max(matches, key=lambda x: x.stat().st_size); sz = len(gzip.compress(p.read_bytes())); print(f"{p.name}: {sz / 1024:.2f} KiB gzipped"); sys.exit(0 if sz <= 150 * 1024 else 1)'
           bun audit --audit-level=high
+
+      - name: Upload built SPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
 
   go-check:
     name: Go Check
+    needs: web-check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Download built SPA for go:embed
+        uses: actions/download-artifact@v4
         with:
-          bun-version: "1.4.5"
-
-      - name: Build embedded SPA for go:embed
-        working-directory: web
-        run: |
-          bun install --frozen-lockfile
-          bun run build
+          name: web-dist
+          path: web/dist
 
       - name: Verify go.mod, workflow lint, and codegen parity
         run: |
@@ -64,6 +85,7 @@ jobs:
           git diff --exit-code go.mod go.sum
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           go tool sqlc diff
+          go tool sqlc vet
           tmp_oapi=$(mktemp) && trap 'rm -f "$tmp_oapi"' EXIT
           go tool oapi-codegen -config internal/api/oapi-codegen.yaml -o "$tmp_oapi" openapi.yaml
           cmp -s "$tmp_oapi" internal/api/openapi.gen.go
@@ -74,6 +96,14 @@ jobs:
         with:
           version: v2.16.0
 
+      - name: Verify Go formatting
+        run: test -z "$(golangci-lint fmt --diff)"
+
+      - name: Complexity ratchet on changed Go code (PRs)
+        if: github.event_name == 'pull_request'
+        run: |
+          golangci-lint run --new-from-merge-base=origin/${{ github.base_ref }} --enable=cyclop,gocognit,nestif ./...
+
       - name: Build and run Go race tests
         run: |
           go build ./...
@@ -82,4 +112,49 @@ jobs:
           echo "### Go Coverage: **${TOTAL}**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Vulnerability scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  e2e-check:
+    name: E2E (Playwright + Axe)
+    needs: [web-check, go-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Download built SPA for go:embed
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+
+      - name: Install Playwright Chromium & run E2E suite
+        run: |
+          bun install --frozen-lockfile --cwd web
+          bunx --cwd web playwright install chromium --with-deps
+          just e2e-all
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7

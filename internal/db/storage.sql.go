@@ -539,6 +539,7 @@ const markFileObjectFailed = `-- name: MarkFileObjectFailed :exec
 UPDATE file_objects
 SET upload_status = 'FAILED'
 WHERE id = $1
+  AND upload_status = 'PENDING'
 `
 
 func (q *Queries) MarkFileObjectFailed(ctx context.Context, id pgtype.UUID) error {
@@ -546,16 +547,52 @@ func (q *Queries) MarkFileObjectFailed(ctx context.Context, id pgtype.UUID) erro
 	return err
 }
 
-const markOrphanPendingFileFailed = `-- name: MarkOrphanPendingFileFailed :exec
+const markOrphanPendingFileFailed = `-- name: MarkOrphanPendingFileFailed :execrows
 UPDATE file_objects
 SET upload_status = 'FAILED'
 WHERE id = $1
   AND upload_status = 'PENDING'
 `
 
-func (q *Queries) MarkOrphanPendingFileFailed(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, markOrphanPendingFileFailed, id)
-	return err
+func (q *Queries) MarkOrphanPendingFileFailed(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markOrphanPendingFileFailed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markOrphanPendingFilesFailedBatch = `-- name: MarkOrphanPendingFilesFailedBatch :many
+UPDATE file_objects
+SET upload_status = 'FAILED'
+WHERE id = ANY($1::uuid[])
+  AND upload_status = 'PENDING'
+RETURNING id, object_key
+`
+
+type MarkOrphanPendingFilesFailedBatchRow struct {
+	ID        pgtype.UUID `json:"id"`
+	ObjectKey string      `json:"object_key"`
+}
+
+func (q *Queries) MarkOrphanPendingFilesFailedBatch(ctx context.Context, ids []pgtype.UUID) ([]MarkOrphanPendingFilesFailedBatchRow, error) {
+	rows, err := q.db.Query(ctx, markOrphanPendingFilesFailedBatch, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkOrphanPendingFilesFailedBatchRow{}
+	for rows.Next() {
+		var i MarkOrphanPendingFilesFailedBatchRow
+		if err := rows.Scan(&i.ID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const moveFileObjectSection = `-- name: MoveFileObjectSection :one
@@ -602,4 +639,18 @@ func (q *Queries) MoveFileObjectSection(ctx context.Context, arg MoveFileObjectS
 		&i.CompletedAt,
 	)
 	return i, err
+}
+
+const pruneOldFailedFileObjects = `-- name: PruneOldFailedFileObjects :execrows
+DELETE FROM file_objects
+WHERE upload_status = 'FAILED'
+  AND created_at < $1
+`
+
+func (q *Queries) PruneOldFailedFileObjects(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneOldFailedFileObjects, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

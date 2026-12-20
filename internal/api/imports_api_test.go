@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xuri/excelize/v2"
+
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/person"
-	"github.com/xuri/excelize/v2"
 )
 
 func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
@@ -26,7 +27,10 @@ func TestCSVImportsHTTPMiddlewareRBACAndEndToEndFlow(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr1 := person.NewService(pool, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
 	}); err != nil {
@@ -420,7 +424,10 @@ func TestSpreadsheetXLSXParseTemplateDownloadAndRBAC(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr2 := person.NewService(pool, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
 	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Mgmt User", Email: "mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
 	}); err != nil {

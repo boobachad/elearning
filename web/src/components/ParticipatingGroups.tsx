@@ -17,7 +17,7 @@ export function ParticipatingGroups({
   linkable?: boolean;
   canRemove?: boolean;
   busy?: boolean;
-  subBatch?: SubBatchRef | null;
+  subBatch?: SubBatchRef | null | undefined;
   onRemove?: (groupId: string) => void;
 }) {
   if (groups.length === 0) {

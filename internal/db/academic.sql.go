@@ -92,6 +92,28 @@ func (q *Queries) CloseAcademicGroup(ctx context.Context, arg CloseAcademicGroup
 	return err
 }
 
+const closeAcademicGroupsBatch = `-- name: CloseAcademicGroupsBatch :exec
+UPDATE academic_groups
+SET effective_to = COALESCE($1::date, effective_to),
+    closed_at = CASE
+        WHEN $2::boolean THEN COALESCE(closed_at, now())
+        ELSE closed_at
+    END,
+    updated_at = now()
+WHERE id = ANY($3::uuid[])
+`
+
+type CloseAcademicGroupsBatchParams struct {
+	EffectiveTo pgtype.Date   `json:"effective_to"`
+	SetClosedAt bool          `json:"set_closed_at"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) CloseAcademicGroupsBatch(ctx context.Context, arg CloseAcademicGroupsBatchParams) error {
+	_, err := q.db.Exec(ctx, closeAcademicGroupsBatch, arg.EffectiveTo, arg.SetClosedAt, arg.Ids)
+	return err
+}
+
 const closeAcademicGroupsEffectiveToBatch = `-- name: CloseAcademicGroupsEffectiveToBatch :execrows
 UPDATE academic_groups
 SET effective_to = CASE
@@ -213,23 +235,6 @@ func (q *Queries) CloseSubBatchMembershipByID(ctx context.Context, arg CloseSubB
 	return i, err
 }
 
-const closeSubBatchMembershipByParentID = `-- name: CloseSubBatchMembershipByParentID :exec
-UPDATE academic_sub_batch_memberships
-SET ended_at = $2
-WHERE parent_membership_id = $1
-  AND ended_at IS NULL
-`
-
-type CloseSubBatchMembershipByParentIDParams struct {
-	ParentMembershipID pgtype.UUID        `json:"parent_membership_id"`
-	EndedAt            pgtype.Timestamptz `json:"ended_at"`
-}
-
-func (q *Queries) CloseSubBatchMembershipByParentID(ctx context.Context, arg CloseSubBatchMembershipByParentIDParams) error {
-	_, err := q.db.Exec(ctx, closeSubBatchMembershipByParentID, arg.ParentMembershipID, arg.EndedAt)
-	return err
-}
-
 const closeSubBatchMembershipsByParentIDsBatch = `-- name: CloseSubBatchMembershipsByParentIDsBatch :exec
 UPDATE academic_sub_batch_memberships
 SET ended_at = $1::timestamptz
@@ -301,29 +306,7 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
   AND (
       $3::text IS NULL
       OR $3::text = 'ALL'
-      OR (
-          $3::text = 'OPEN'
-          AND ag.closed_at IS NULL
-          AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE $4::text)::date)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE $4::text)::date AND ag.effective_to >= (now() AT TIME ZONE $4::text)::date)
-          )
-      )
-      OR (
-          $3::text = 'NOT_STARTED'
-          AND ag.closed_at IS NULL
-          AND ag.effective_from > (now() AT TIME ZONE $4::text)::date
-      )
-      OR (
-          $3::text = 'CLOSED'
-          AND (
-              ag.closed_at IS NOT NULL
-              OR (
-                  ag.effective_to IS NOT NULL
-                  AND ag.effective_to < (now() AT TIME ZONE $4::text)::date
-              )
-          )
-      )
+      OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $4::text) = $3::text
   )
   AND (
       $5::boolean IS NULL
@@ -465,6 +448,64 @@ func (q *Queries) CountGroupsWithNullTierKey(ctx context.Context, tierKey string
 	return column_1, err
 }
 
+const countSpecialGroups = `-- name: CountSpecialGroups :one
+SELECT count(*)::int
+FROM special_groups sg
+WHERE (
+      $1::text IS NULL
+      OR $1::text = 'ALL'
+      OR group_lifecycle_state(sg.effective_from, sg.effective_to, sg.closed_at, $2::text) = $1::text
+  )
+  AND (
+      $3::text IS NULL
+      OR sg.name ILIKE $3::text ESCAPE '\'
+      OR sg.description ILIKE $3::text ESCAPE '\'
+  )
+  AND (
+      $4::text IN ('ADMIN', 'MANAGEMENT')
+      OR (
+          $4::text IN ('FACULTY', 'GUEST_INSTRUCTOR')
+          AND EXISTS (
+              SELECT 1
+              FROM special_group_instructor_allocations sgia
+              WHERE sgia.special_group_id = sg.id
+                AND sgia.instructor_id = $5::uuid
+                AND sgia.revoked_at IS NULL
+          )
+      )
+      OR (
+          $4::text = 'STUDENT'
+          AND EXISTS (
+              SELECT 1
+              FROM special_group_memberships sgm
+              WHERE sgm.special_group_id = sg.id
+                AND sgm.person_id = $5::uuid
+          )
+      )
+  )
+`
+
+type CountSpecialGroupsParams struct {
+	Lifecycle     *string     `json:"lifecycle"`
+	InstitutionTz string      `json:"institution_tz"`
+	SearchLike    *string     `json:"search_like"`
+	ViewerRole    string      `json:"viewer_role"`
+	ViewerID      pgtype.UUID `json:"viewer_id"`
+}
+
+func (q *Queries) CountSpecialGroups(ctx context.Context, arg CountSpecialGroupsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countSpecialGroups,
+		arg.Lifecycle,
+		arg.InstitutionTz,
+		arg.SearchLike,
+		arg.ViewerRole,
+		arg.ViewerID,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSubjectAcademicGroups = `-- name: CountSubjectAcademicGroups :one
 SELECT count(*)::bigint
 FROM subject_academic_groups
@@ -474,6 +515,176 @@ WHERE subject_id = $1
 func (q *Queries) CountSubjectAcademicGroups(ctx context.Context, subjectID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSubjectAcademicGroups, subjectID)
 	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSubjects = `-- name: CountSubjects :one
+SELECT count(*)::int
+FROM subjects s
+WHERE (
+      $1::text IS NULL
+      OR (s.subject_code || ' ' || s.name) ILIKE $1::text ESCAPE '\'
+  )
+  AND (
+      $2::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM subject_academic_groups sag
+          WHERE sag.subject_id = s.id
+            AND sag.academic_group_id = $2::uuid
+            AND (
+                $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+                OR (
+                    $3::text = 'GUEST_INSTRUCTOR'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM academic_group_instructor_allocations agia
+                        WHERE agia.academic_group_id = sag.academic_group_id
+                          AND agia.instructor_id = $4::uuid
+                          AND agia.revoked_at IS NULL
+                    )
+                )
+                OR (
+                    $3::text = 'STUDENT'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM academic_group_memberships agm
+                        WHERE agm.academic_group_id = sag.academic_group_id
+                          AND agm.student_id = $4::uuid
+                    )
+                )
+            )
+      )
+  )
+  AND (
+      $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      OR (
+          $3::text = 'GUEST_INSTRUCTOR'
+          AND (
+              (
+                  $5::boolean = true
+                  AND EXISTS (
+                      SELECT 1
+                      FROM special_group_instructor_allocations sgia
+                      WHERE sgia.instructor_id = $4::uuid
+                        AND sgia.revoked_at IS NULL
+                  )
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM subject_academic_groups sag
+                  JOIN academic_group_instructor_allocations agia ON agia.academic_group_id = sag.academic_group_id
+                  WHERE sag.subject_id = s.id
+                    AND agia.instructor_id = $4::uuid
+                    AND agia.revoked_at IS NULL
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM teaching_sessions ts
+                  WHERE ts.subject_id = s.id
+                    AND (
+                        (
+                            ts.group_type = 'ACADEMIC'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN academic_group_instructor_allocations agia
+                                  ON agia.academic_group_id = sg.academic_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND agia.instructor_id = $4::uuid
+                                  AND agia.revoked_at IS NULL
+                            )
+                        )
+                        OR (
+                            ts.group_type = 'SPECIAL'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN special_group_instructor_allocations sgia
+                                  ON sgia.special_group_id = sg.special_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND sgia.instructor_id = $4::uuid
+                                  AND sgia.revoked_at IS NULL
+                            )
+                        )
+                    )
+              )
+          )
+      )
+      OR (
+          $3::text = 'STUDENT'
+          AND (
+              EXISTS (
+                  SELECT 1
+                  FROM subject_academic_groups sag
+                  JOIN academic_group_memberships agm ON agm.academic_group_id = sag.academic_group_id
+                  WHERE sag.subject_id = s.id
+                    AND agm.student_id = $4::uuid
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM teaching_sessions ts
+                  WHERE ts.subject_id = s.id
+                    AND (
+                        (
+                            ts.group_type = 'ACADEMIC'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN academic_group_memberships agm
+                                  ON agm.academic_group_id = sg.academic_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND agm.student_id = $4::uuid
+                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
+                                  AND (
+                                      ts.sub_batch_id IS NULL
+                                      OR EXISTS (
+                                          SELECT 1
+                                          FROM academic_sub_batch_memberships sbm
+                                          WHERE sbm.parent_membership_id = agm.id
+                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND ts.created_at >= sbm.started_at
+                                            AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
+                                      )
+                                  )
+                            )
+                        )
+                        OR (
+                            ts.group_type = 'SPECIAL'
+                            AND EXISTS (
+                                SELECT 1
+                                FROM session_groups sg
+                                JOIN special_group_memberships sgm
+                                  ON sgm.special_group_id = sg.special_group_id
+                                WHERE sg.session_id = ts.id
+                                  AND sgm.person_id = $4::uuid
+                            )
+                        )
+                    )
+              )
+          )
+      )
+  )
+`
+
+type CountSubjectsParams struct {
+	SearchLike      *string     `json:"search_like"`
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	ViewerRole      string      `json:"viewer_role"`
+	ViewerID        pgtype.UUID `json:"viewer_id"`
+	ForSessionStart bool        `json:"for_session_start"`
+}
+
+func (q *Queries) CountSubjects(ctx context.Context, arg CountSubjectsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countSubjects,
+		arg.SearchLike,
+		arg.AcademicGroupID,
+		arg.ViewerRole,
+		arg.ViewerID,
+		arg.ForSessionStart,
+	)
+	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -491,12 +702,7 @@ RETURNING
     effective_to,
     closed_at,
     0::int AS active_student_count,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $8::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $8::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(effective_from, effective_to, closed_at, $8::text)::text AS lifecycle_state,
     created_at,
     updated_at
 `
@@ -593,12 +799,7 @@ RETURNING
     effective_from,
     effective_to,
     closed_at,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $6::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $6::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(effective_from, effective_to, closed_at, $6::text)::text AS lifecycle_state,
     created_at,
     updated_at
 `
@@ -798,12 +999,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $2::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -866,12 +1062,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $2::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -934,12 +1125,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $2::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $2::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -1092,12 +1278,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -1277,12 +1458,7 @@ SELECT
     effective_from,
     effective_to,
     closed_at,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $2::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(effective_from, effective_to, closed_at, $2::text)::text AS lifecycle_state,
     created_at,
     updated_at
 FROM special_groups
@@ -1334,12 +1510,7 @@ SELECT
     effective_from,
     effective_to,
     closed_at,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $2::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $2::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(effective_from, effective_to, closed_at, $2::text)::text AS lifecycle_state,
     created_at,
     updated_at
 FROM special_groups
@@ -1849,27 +2020,7 @@ FROM academic_groups ag
 WHERE (
     $1::text IS NULL
     OR $1::text = 'ALL'
-    OR (
-        $1::text = 'OPEN'
-        AND ag.closed_at IS NULL
-        AND ag.effective_from <= (now() AT TIME ZONE $2::text)::date
-        AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE $2::text)::date)
-    )
-    OR (
-        $1::text = 'CLOSED'
-        AND (
-            ag.closed_at IS NOT NULL
-            OR (
-                ag.effective_to IS NOT NULL
-                AND ag.effective_to < (now() AT TIME ZONE $2::text)::date
-            )
-        )
-    )
-    OR (
-        $1::text = 'NOT_STARTED'
-        AND ag.closed_at IS NULL
-        AND ag.effective_from > (now() AT TIME ZONE $2::text)::date
-    )
+    OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $2::text) = $1::text
 )
 AND (
     $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -1941,12 +2092,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -1962,29 +2108,7 @@ WHERE ($2::jsonb IS NULL OR ag.tiers_lower @> $2::jsonb)
   AND (
       $4::text IS NULL
       OR $4::text = 'ALL'
-      OR (
-          $4::text = 'OPEN'
-          AND ag.closed_at IS NULL
-          AND (
-              (ag.effective_to IS NULL AND ag.effective_from <= (now() AT TIME ZONE $1::text)::date)
-              OR (ag.effective_to IS NOT NULL AND ag.effective_from <= (now() AT TIME ZONE $1::text)::date AND ag.effective_to >= (now() AT TIME ZONE $1::text)::date)
-          )
-      )
-      OR (
-          $4::text = 'NOT_STARTED'
-          AND ag.closed_at IS NULL
-          AND ag.effective_from > (now() AT TIME ZONE $1::text)::date
-      )
-      OR (
-          $4::text = 'CLOSED'
-          AND (
-              ag.closed_at IS NOT NULL
-              OR (
-                  ag.effective_to IS NOT NULL
-                  AND ag.effective_to < (now() AT TIME ZONE $1::text)::date
-              )
-          )
-      )
+      OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text) = $4::text
   )
   AND (
       $5::boolean IS NULL
@@ -2396,12 +2520,7 @@ SELECT
     ag.anchor_id,
     ag.tiers,
     ag.canonical_key,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text)::text AS lifecycle_state,
     m.started_at AS membership_started_at,
     m.ended_at AS membership_ended_at,
     COALESCE(m.is_active, false)::boolean AS membership_is_active
@@ -2478,12 +2597,7 @@ SELECT
     sg.id,
     sg.anchor_id,
     sg.name,
-    CASE
-        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state
+    group_lifecycle_state(sg.effective_from, sg.effective_to, sg.closed_at, $1::text)::text AS lifecycle_state
 FROM special_groups sg
 WHERE sg.closed_at IS NULL
   AND sg.effective_from <= (now() AT TIME ZONE $1::text)::date
@@ -2532,6 +2646,41 @@ func (q *Queries) ListPersonDashboardSpecialGroups(ctx context.Context, arg List
 			&i.Name,
 			&i.LifecycleState,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPersonsWithRolesByIDs = `-- name: ListPersonsWithRolesByIDs :many
+SELECT p.id, p.account_status,
+  COALESCE(array_agg(pr.role) FILTER (WHERE pr.role IS NOT NULL), '{}'::text[])::text[] AS roles
+FROM persons p
+LEFT JOIN person_roles pr ON pr.person_id = p.id
+WHERE p.id = ANY($1::uuid[])
+GROUP BY p.id, p.account_status
+`
+
+type ListPersonsWithRolesByIDsRow struct {
+	ID            pgtype.UUID `json:"id"`
+	AccountStatus string      `json:"account_status"`
+	Roles         []string    `json:"roles"`
+}
+
+func (q *Queries) ListPersonsWithRolesByIDs(ctx context.Context, ids []pgtype.UUID) ([]ListPersonsWithRolesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listPersonsWithRolesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPersonsWithRolesByIDsRow{}
+	for rows.Next() {
+		var i ListPersonsWithRolesByIDsRow
+		if err := rows.Scan(&i.ID, &i.AccountStatus, &i.Roles); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2684,31 +2833,19 @@ SELECT
     sg.effective_from,
     sg.effective_to,
     sg.closed_at,
-    CASE
-        WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
-        WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(sg.effective_from, sg.effective_to, sg.closed_at, $1::text)::text AS lifecycle_state,
     sg.created_at,
     sg.updated_at
 FROM special_groups sg
 WHERE (
       $2::text IS NULL
       OR $2::text = 'ALL'
-      OR (
-          CASE
-              WHEN sg.closed_at IS NOT NULL THEN 'CLOSED'
-              WHEN (now() AT TIME ZONE $1::text)::date < sg.effective_from THEN 'NOT_STARTED'
-              WHEN sg.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > sg.effective_to THEN 'CLOSED'
-              ELSE 'OPEN'
-          END
-      ) = $2::text
+      OR group_lifecycle_state(sg.effective_from, sg.effective_to, sg.closed_at, $1::text) = $2::text
   )
   AND (
       $3::text IS NULL
       OR sg.name ILIKE $3::text ESCAPE '\'
-      OR COALESCE(sg.description, '') ILIKE $3::text ESCAPE '\'
+      OR sg.description ILIKE $3::text ESCAPE '\'
   )
   AND (
       $4::text IN ('ADMIN', 'MANAGEMENT')
@@ -2733,6 +2870,8 @@ WHERE (
       )
   )
 ORDER BY lower(sg.name) ASC, sg.created_at ASC
+LIMIT $7::int
+OFFSET COALESCE($6::int, 0)
 `
 
 type ListSpecialGroupsParams struct {
@@ -2741,6 +2880,8 @@ type ListSpecialGroupsParams struct {
 	SearchLike    *string     `json:"search_like"`
 	ViewerRole    string      `json:"viewer_role"`
 	ViewerID      pgtype.UUID `json:"viewer_id"`
+	PageOffset    *int32      `json:"page_offset"`
+	PageLimit     *int32      `json:"page_limit"`
 }
 
 type ListSpecialGroupsRow struct {
@@ -2763,6 +2904,8 @@ func (q *Queries) ListSpecialGroups(ctx context.Context, arg ListSpecialGroupsPa
 		arg.SearchLike,
 		arg.ViewerRole,
 		arg.ViewerID,
+		arg.PageOffset,
+		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -2827,52 +2970,50 @@ SELECT
     s.name,
     s.created_at,
     s.updated_at,
-    (
-        SELECT COUNT(*)::int
-        FROM subject_academic_groups sagc
-        WHERE sagc.subject_id = s.id
-    ) AS mapped_group_count,
+    COALESCE(array_length(vis.visible_group_ids, 1), 0)::int AS mapped_group_count,
     CASE
         WHEN $1::boolean
          AND NOT ($2::boolean AND $3::text = 'GUEST_INSTRUCTOR')
-        THEN COALESCE(
-            ARRAY(
-                SELECT sag.academic_group_id
-                FROM subject_academic_groups sag
-                WHERE sag.subject_id = s.id
-                  AND (
-                      $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
-                      OR (
-                          $3::text = 'GUEST_INSTRUCTOR'
-                          AND EXISTS (
-                              SELECT 1
-                              FROM academic_group_instructor_allocations agia
-                              WHERE agia.academic_group_id = sag.academic_group_id
-                                AND agia.instructor_id = $4::uuid
-                                AND agia.revoked_at IS NULL
-                          )
-                      )
-                      OR (
-                          $3::text = 'STUDENT'
-                          AND EXISTS (
-                              SELECT 1
-                              FROM academic_group_memberships agm
-                              WHERE agm.academic_group_id = sag.academic_group_id
-                                AND agm.student_id = $4::uuid
-                          )
-                      )
-                  )
-                ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
-            ),
-            ARRAY[]::uuid[]
-        )
+        THEN vis.visible_group_ids
         ELSE ARRAY[]::uuid[]
     END::uuid[] AS academic_group_ids
 FROM subjects s
+LEFT JOIN LATERAL (
+    SELECT COALESCE(
+        ARRAY(
+            SELECT sag.academic_group_id
+            FROM subject_academic_groups sag
+            WHERE sag.subject_id = s.id
+              AND (
+                  $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+                  OR (
+                      $3::text = 'GUEST_INSTRUCTOR'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM academic_group_instructor_allocations agia
+                          WHERE agia.academic_group_id = sag.academic_group_id
+                            AND agia.instructor_id = $4::uuid
+                            AND agia.revoked_at IS NULL
+                      )
+                  )
+                  OR (
+                      $3::text = 'STUDENT'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM academic_group_memberships agm
+                          WHERE agm.academic_group_id = sag.academic_group_id
+                            AND agm.student_id = $4::uuid
+                      )
+                  )
+              )
+            ORDER BY sag.mapped_at ASC, sag.academic_group_id ASC
+        ),
+        ARRAY[]::uuid[]
+    ) AS visible_group_ids
+) vis ON true
 WHERE (
       $5::text IS NULL
-      OR s.subject_code ILIKE $5::text ESCAPE '\'
-      OR s.name ILIKE $5::text ESCAPE '\'
+      OR (s.subject_code || ' ' || s.name) ILIKE $5::text ESCAPE '\'
   )
   AND (
       $6::uuid IS NULL
@@ -3015,6 +3156,8 @@ WHERE (
       )
   )
 ORDER BY lower(s.subject_code) ASC
+LIMIT $8::int
+OFFSET COALESCE($7::int, 0)
 `
 
 type ListSubjectsParams struct {
@@ -3024,6 +3167,8 @@ type ListSubjectsParams struct {
 	ViewerID        pgtype.UUID `json:"viewer_id"`
 	SearchLike      *string     `json:"search_like"`
 	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	PageOffset      *int32      `json:"page_offset"`
+	PageLimit       *int32      `json:"page_limit"`
 }
 
 type ListSubjectsRow struct {
@@ -3044,6 +3189,8 @@ func (q *Queries) ListSubjects(ctx context.Context, arg ListSubjectsParams) ([]L
 		arg.ViewerID,
 		arg.SearchLike,
 		arg.AcademicGroupID,
+		arg.PageOffset,
+		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -3077,12 +3224,7 @@ SELECT
     effective_from,
     effective_to,
     closed_at,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state
+    group_lifecycle_state(effective_from, effective_to, closed_at, $1::text)::text AS lifecycle_state
 FROM academic_groups
 WHERE id = ANY($2::uuid[])
 ORDER BY id ASC
@@ -3315,12 +3457,7 @@ SELECT
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $1::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $1::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 FROM academic_groups ag
@@ -3472,12 +3609,7 @@ RETURNING
         WHERE agm_cnt.academic_group_id = ag.id
           AND agm_cnt.ended_at IS NULL
     ) AS active_student_count,
-    CASE
-        WHEN ag.closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $6::text)::date < ag.effective_from THEN 'NOT_STARTED'
-        WHEN ag.effective_to IS NOT NULL AND (now() AT TIME ZONE $6::text)::date > ag.effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $6::text)::text AS lifecycle_state,
     ag.created_at,
     ag.updated_at
 `
@@ -3635,12 +3767,7 @@ RETURNING
     effective_from,
     effective_to,
     closed_at,
-    CASE
-        WHEN closed_at IS NOT NULL THEN 'CLOSED'
-        WHEN (now() AT TIME ZONE $8::text)::date < effective_from THEN 'NOT_STARTED'
-        WHEN effective_to IS NOT NULL AND (now() AT TIME ZONE $8::text)::date > effective_to THEN 'CLOSED'
-        ELSE 'OPEN'
-    END::text AS lifecycle_state,
+    group_lifecycle_state(effective_from, effective_to, closed_at, $8::text)::text AS lifecycle_state,
     created_at,
     updated_at
 `
@@ -3743,6 +3870,24 @@ func (q *Queries) UpsertAcademicGroupInstructorAllocation(ctx context.Context, a
 	return err
 }
 
+const upsertAcademicGroupInstructorAllocationsBatch = `-- name: UpsertAcademicGroupInstructorAllocationsBatch :exec
+INSERT INTO academic_group_instructor_allocations (academic_group_id, instructor_id)
+SELECT g.id, i.id
+FROM unnest($1::uuid[]) AS g(id)
+CROSS JOIN unnest($2::uuid[]) AS i(id)
+ON CONFLICT (academic_group_id, instructor_id) DO NOTHING
+`
+
+type UpsertAcademicGroupInstructorAllocationsBatchParams struct {
+	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
+	InstructorIds    []pgtype.UUID `json:"instructor_ids"`
+}
+
+func (q *Queries) UpsertAcademicGroupInstructorAllocationsBatch(ctx context.Context, arg UpsertAcademicGroupInstructorAllocationsBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertAcademicGroupInstructorAllocationsBatch, arg.AcademicGroupIds, arg.InstructorIds)
+	return err
+}
+
 const upsertSpecialGroupInstructorAllocation = `-- name: UpsertSpecialGroupInstructorAllocation :exec
 INSERT INTO special_group_instructor_allocations (special_group_id, instructor_id, allocated_at, revoked_at)
 VALUES ($1, $2, now(), NULL)
@@ -3761,5 +3906,26 @@ type UpsertSpecialGroupInstructorAllocationParams struct {
 
 func (q *Queries) UpsertSpecialGroupInstructorAllocation(ctx context.Context, arg UpsertSpecialGroupInstructorAllocationParams) error {
 	_, err := q.db.Exec(ctx, upsertSpecialGroupInstructorAllocation, arg.SpecialGroupID, arg.InstructorID)
+	return err
+}
+
+const upsertSpecialGroupInstructorAllocationsBatch = `-- name: UpsertSpecialGroupInstructorAllocationsBatch :exec
+INSERT INTO special_group_instructor_allocations (special_group_id, instructor_id, allocated_at, revoked_at)
+SELECT $1, unnest($2::uuid[]), now(), NULL
+ON CONFLICT (special_group_id, instructor_id) DO UPDATE
+SET revoked_at = NULL,
+    allocated_at = CASE
+        WHEN special_group_instructor_allocations.revoked_at IS NOT NULL THEN now()
+        ELSE special_group_instructor_allocations.allocated_at
+    END
+`
+
+type UpsertSpecialGroupInstructorAllocationsBatchParams struct {
+	SpecialGroupID pgtype.UUID   `json:"special_group_id"`
+	InstructorIds  []pgtype.UUID `json:"instructor_ids"`
+}
+
+func (q *Queries) UpsertSpecialGroupInstructorAllocationsBatch(ctx context.Context, arg UpsertSpecialGroupInstructorAllocationsBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertSpecialGroupInstructorAllocationsBatch, arg.SpecialGroupID, arg.InstructorIds)
 	return err
 }

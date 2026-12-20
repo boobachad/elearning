@@ -11,7 +11,7 @@ A self-contained teaching-record platform built with Go, PostgreSQL 17+, S3-comp
 - **Role-scoped sessions & materials:** Single active role per session (`ADMIN`, `MANAGEMENT`, `FACULTY`, `GUEST_INSTRUCTOR`, `STUDENT`), session lifecycle (`LIVE` -> `ENDED` -> 24h `LOCKED`), Markdown notes, direct-to-S3 file uploads (`minio-go/v7`), and self-hosted `pdfjs-dist` PDF previews.
 - **Bulk imports & audit trail:** Transactional `.csv` and `.xlsx` imports with preview confirmation and an append-only `audit_logs` table.
 
-For design and API details, see [`PRODUCT.md`](PRODUCT.md), [`openapi.yaml`](openapi.yaml), and [`docs/`](docs/) (`DESIGN.md`, `GLOSSARY.md`, `SYSTEM_PATTERNS.md`, `TECH_CONTEXT.md`, `adr/`).
+For design and API details, see [`PRODUCT.md`](PRODUCT.md), [`openapi.yaml`](openapi.yaml), and [`docs/`](docs/) (`DESIGN.md`, `GLOSSARY.md`, `SYSTEM_PATTERNS.md`, `TECH_CONTEXT.md`).
 
 ## Quickstart (Docker — Any OS)
 
@@ -33,18 +33,18 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    docker compose up -d --wait
    ```
 
-3. Set up your database (pick one option; whichever you pick will print your login details in the terminal):
+3. Set up your database (pick one option; user-supplied passwords from `.env`/`--password-stdin` are redacted in output, while `seed --allow-dev-defaults` prints the local dev default password):
 
    - **Option 1 — Admin account only (fresh empty system):**
 
      ```bash
-     docker compose --profile app run --rm --build --entrypoint /app/bootstrap-admin app
+     docker compose --profile tools run --rm --build --entrypoint /app/bootstrap-admin tools
      ```
 
-   - **Option 2 — Full demo data (sample users for every role, groups, subjects, and sessions):**
+   - **Option 2 — Full demo data (sample persons for every role, groups, subjects, and sessions):**
 
      ```bash
-     docker compose --profile app run --rm --build --entrypoint /app/seed app
+     docker compose --profile tools run --rm --build --entrypoint /app/seed tools --allow-dev-defaults
      ```
 
    If you already ran one option or changed records in the database and want to switch or start over, wipe the containers first:
@@ -59,7 +59,7 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    docker compose --profile app up -d app
    ```
 
-   Sign in using **Sign in with password** and the credentials printed in step 3. (The **Continue with Google** button only works if you replace the placeholder `GOOGLE_CLIENT_ID` in `.env` with a real Google OAuth client ID.)
+   Sign in using **Sign in with password** with the accounts printed in step 3 (admin password comes from `BOOTSTRAP_ADMIN_PASSWORD` in `.env`). (The **Continue with Google** button only works if you set `GOOGLE_CLIENT_ID` in `.env` to a real Google OAuth client ID; leaving it blank is valid for email + password sign-in.)
 
 ## Local Development (Go + Bun)
 
@@ -90,7 +90,7 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    # without just: docker compose up -d --wait
    ```
 
-3. Set up your database (pick one option; both print login credentials in the terminal):
+3. Set up your database (pick one option; user-supplied passwords from `.env`/`--password-stdin` are redacted, while `seed --allow-dev-defaults` prints the local dev default password):
 
    - **Option 1 — Admin account only (fresh empty system):**
 
@@ -99,11 +99,11 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
      # without just: go run ./cmd/bootstrap-admin
      ```
 
-   - **Option 2 — Full demo data (sample users for every role, groups, subjects, and sessions; safe to re-run):**
+   - **Option 2 — Full demo data (sample persons for every role, groups, subjects, and sessions; safe to re-run):**
 
      ```bash
      just seed
-     # without just: go run ./cmd/seed
+     # without just: go run ./cmd/seed --allow-dev-defaults
      ```
 
    To wipe the local database and start over from scratch:
@@ -129,7 +129,7 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    ./bin/server
    ```
 
-   Open `http://127.0.0.1:8080/login` and sign in with the email and password printed in step 3.
+   Open `http://127.0.0.1:8080/login` and sign in with the accounts printed in step 3 (admin password comes from `BOOTSTRAP_ADMIN_PASSWORD` in `.env`).
 
    If you want live frontend hot reload (`http://127.0.0.1:5173`), build `web/dist` once first (`web/embed.go` embeds `web/dist` when Go compiles), then run `bun run --cwd web dev` alongside `go run ./cmd/server`.
 
@@ -146,17 +146,22 @@ Without `just`:
 ```bash
 bun install --frozen-lockfile --cwd web
 bun run --cwd web openapi:check
-bun run --cwd web lint
+bun run --cwd web lint:ci   # reports issues only; run `bun run --cwd web format` to auto-fix formatting/lint/imports
+bun run --cwd web knip
 bun run --cwd web typecheck
 bun run --cwd web test -- --maxWorkers=4
 bun run --cwd web build
 go tool sqlc diff
+go tool sqlc vet
 tmp_oapi=$(mktemp) && trap 'rm -f "$tmp_oapi"' EXIT && go tool oapi-codegen -config internal/api/oapi-codegen.yaml -o "$tmp_oapi" openapi.yaml && cmp -s "$tmp_oapi" internal/api/openapi.gen.go
+test -z "$(golangci-lint fmt --diff)"
 go vet ./...
 golangci-lint run ./...
 go build ./...
 go test -race -count=1 ./...
 ```
+
+*(Note: `just check` also runs the inline `guardrail-check` Python check and `bundle-audit` 150 KiB gzip ceiling check defined in [`justfile`](justfile).)*
 
 Playwright end-to-end tests (spins up temporary Docker PostgreSQL 17, SeaweedFS, and server instances automatically):
 
@@ -167,7 +172,7 @@ just e2e-all
 
 ## Standalone Container Build
 
-If you build and run the server container manually outside `compose.yml`, point `DATABASE_URL` and `S3_ENDPOINT` at `host.docker.internal` so the container can reach your host-mapped services, and keep `S3_PUBLIC_ENDPOINT` on `127.0.0.1:8333` for browser uploads:
+If you build and run the server container manually outside `compose.yml`, point `DATABASE_URL` and `S3_ENDPOINT` at `host.docker.internal` so the container can reach your host-mapped services, and keep `S3_PUBLIC_ENDPOINT` on `127.0.0.1:8333` for browser uploads (`bootstrap-admin` and `seed` live in the separate `--target tools` stage, not in the runtime image):
 
 ```bash
 docker build -t elearn:local .
@@ -183,8 +188,8 @@ docker run --rm --env-file .env \
 
 - [`cmd/server/`](cmd/server/) — Web server entrypoint, migrations, background cleanup, and graceful shutdown
 - [`cmd/bootstrap-admin/`](cmd/bootstrap-admin/) — Creates the first admin account on an empty database
-- [`cmd/seed/`](cmd/seed/) — Populates sample demo data and accounts for all roles
-- [`internal/`](internal/) — Backend packages (`academic`, `audit`, `auth`, `config`, `csvimport`, `db`, `person`, `session`, `storage`, `api`)
+- [`cmd/seed/`](cmd/seed/) — Idempotent demo data seeder (people, academic/special groups, sub-batches, subjects, sessions, S3 materials, and audit logs; requires `SEED_PASSWORD`, `--password-stdin`, or `--allow-dev-defaults`)
+- [`internal/`](internal/) — Backend packages (`academic`, `api`, `apperr`, `audit`, `auth`, `config`, `csvimport`, `csvutil`, `db`, `person`, `pgutil`, `session`, `slugutil`, `storage`, `ziputil`)
 - [`migrations/`](migrations/) — Embedded PostgreSQL 17+ SQL migrations
 - [`web/`](web/) — React 19 + TypeScript + Tailwind CSS v4 frontend, Vitest tests, and Playwright E2E specs
 - [`openapi.yaml`](openapi.yaml) & [`sqlc.yaml`](sqlc.yaml) — API and SQL codegen definitions

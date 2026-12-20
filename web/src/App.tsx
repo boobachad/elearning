@@ -1,14 +1,16 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryErrorResetBoundary,
+} from "@tanstack/react-query";
 import {
   lazy,
-  StrictMode,
   Suspense,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
   Navigate,
@@ -19,21 +21,19 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { Toaster } from "sonner";
+import { THEME_STORAGE_KEY, useThemeStore } from "@/stores/useThemeStore";
+import { useUiStore } from "@/stores/useUiStore";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import {
   canManagePeople,
   canReadAuditLogs,
   canViewSubjects,
 } from "./auth/roles";
-import { DelayedSkeleton } from "./components/DelayedSkeleton";
+import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import "./index.css";
-import {
-  prefetchRouteChunk,
-  routeLoaders,
-  startViewTransitionIfSupported,
-} from "./lib/prefetch";
+import { prefetchRouteChunk, routeLoaders } from "./lib/prefetch";
 import { LoginPage } from "./pages/LoginPage";
 
 const CommandPalette = lazy(() =>
@@ -48,49 +48,17 @@ const GroupSubjectPage = lazy(routeLoaders.groupSubject);
 const GroupsPage = lazy(routeLoaders.groups);
 const HomePage = lazy(routeLoaders.home);
 const ImportsPage = lazy(routeLoaders.imports);
-const ManagePeoplePage = lazy(routeLoaders.managePeople);
-const PeopleDirectoryPage = lazy(routeLoaders.people);
+const PeoplePage = lazy(routeLoaders.people);
+const BulkActionsPage = lazy(routeLoaders.bulkActions);
+const HierarchyConfigPage = lazy(routeLoaders.hierarchyConfig);
+const NewSessionPage = lazy(routeLoaders.newSession);
+const RosterOverhaulPage = lazy(routeLoaders.rosterOverhaul);
 const PersonDashboardPage = lazy(routeLoaders.personDashboard);
 const SessionDetailPage = lazy(routeLoaders.sessionDetail);
 const SessionsPage = lazy(routeLoaders.sessions);
 const SettingsPage = lazy(routeLoaders.settings);
 const SpecialGroupsPage = lazy(routeLoaders.specialGroups);
 const SubjectsPage = lazy(routeLoaders.subjects);
-
-const SIDEBAR_STORAGE_KEY = "newelearn_sidebar_collapsed";
-
-function readStoredSidebarCollapsed(): boolean | null {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    if (raw === "true") {
-      return true;
-    }
-    if (raw === "false") {
-      return false;
-    }
-    return null;
-  } catch {
-    // Ignore storage access failures in restricted browser/test contexts.
-    return null;
-  }
-}
-
-function writeStoredSidebarCollapsed(collapsed: boolean): void {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      SIDEBAR_STORAGE_KEY,
-      collapsed ? "true" : "false",
-    );
-  } catch {
-    // Ignore storage access failures in restricted browser/test contexts.
-  }
-}
 
 function isEditableElement(target: EventTarget | null): boolean {
   const candidates = [
@@ -119,7 +87,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 function LoadingScreen() {
   return (
     <section
-      className="min-h-screen bg-canvas flex items-center justify-center p-6"
+      className="min-h-dvh bg-canvas flex items-center justify-center p-6"
       aria-busy="true"
       aria-label="Loading workspace"
     >
@@ -137,10 +105,10 @@ function RequireAuth() {
   const location = useLocation();
 
   useEffect(() => {
-    if (isLoading || isAuthenticated) {
+    if (isAuthenticated) {
       prefetchRouteChunk(location.pathname);
     }
-  }, [isAuthenticated, isLoading, location.pathname]);
+  }, [isAuthenticated, location.pathname]);
 
   if (isLoading) {
     return <LoadingScreen />;
@@ -196,29 +164,16 @@ function AuthenticatedLayout() {
   const navigate = useNavigate();
   const denseRoute = isDenseWorkspaceRoute(location.pathname);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    const stored = readStoredSidebarCollapsed();
-    return stored !== null ? stored : denseRoute;
-  });
+  const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  void denseRoute;
 
   const chordPendingRef = useRef(false);
   const chordTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    if (readStoredSidebarCollapsed() === null) {
-      setSidebarCollapsed(isDenseWorkspaceRoute(location.pathname));
-    }
-  }, [location.pathname]);
-
   const handleToggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      writeStoredSidebarCollapsed(next);
-      return next;
-    });
+    useUiStore.getState().toggleSidebar();
   }, []);
 
   useEffect(() => {
@@ -239,11 +194,14 @@ function AuthenticatedLayout() {
         event.preventDefault();
         clearChord();
         setRoleMenuOpen(false);
-        setCommandPaletteOpen((prev) => !prev);
+        useUiStore.getState().toggleCommandPalette();
         return;
       }
 
-      if (commandPaletteOpen || isEditableElement(event.target)) {
+      if (
+        useUiStore.getState().commandPaletteOpen ||
+        isEditableElement(event.target)
+      ) {
         return;
       }
 
@@ -288,10 +246,7 @@ function AuthenticatedLayout() {
         }
         if (targetRoute) {
           event.preventDefault();
-          const destination = targetRoute;
-          startViewTransitionIfSupported(() => {
-            navigate(destination);
-          });
+          navigate(targetRoute);
         }
         return;
       }
@@ -310,29 +265,25 @@ function AuthenticatedLayout() {
       clearChord();
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [commandPaletteOpen, handleToggleSidebar, navigate, person]);
+  }, [handleToggleSidebar, navigate, person]);
 
   if (!person) {
     return <Navigate to="/login" replace />;
   }
 
   return (
-    <div className="min-h-screen bg-canvas text-ink-body flex">
+    <div className="min-h-dvh bg-canvas text-ink-body flex">
       <Sidebar
         person={person}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={handleToggleSidebar}
         mobileOpen={mobileNavOpen}
         onOpenMobile={() => setMobileNavOpen(true)}
         onCloseMobile={() => setMobileNavOpen(false)}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
       <div className="min-w-0 flex-1 flex flex-col">
         <TopBar
           person={person}
           onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onSwitchRole={switchRole}
           onLogout={logout}
           roleMenuOpenExternal={roleMenuOpen}
@@ -341,21 +292,33 @@ function AuthenticatedLayout() {
 
         <main className="flex-1 p-4 pb-20 md:p-6">
           <div className="mx-auto w-full max-w-7xl">
-            <Suspense fallback={<DelayedSkeleton />}>
-              <Outlet />
-            </Suspense>
+            <QueryErrorResetBoundary>
+              {({ reset }) => (
+                <RouteErrorBoundary onReset={reset}>
+                  <Suspense
+                    fallback={
+                      <div
+                        className="space-y-4 py-6"
+                        role="status"
+                        aria-label="Loading workspace"
+                      >
+                        <div className="h-7 w-48 animate-pulse motion-reduce:animate-none rounded-sm bg-surface-muted" />
+                        <div className="h-32 w-full animate-pulse motion-reduce:animate-none rounded-md bg-surface-muted" />
+                      </div>
+                    }
+                  >
+                    <Outlet />
+                  </Suspense>
+                </RouteErrorBoundary>
+              )}
+            </QueryErrorResetBoundary>
           </div>
         </main>
       </div>
 
       {commandPaletteOpen ? (
         <Suspense fallback={null}>
-          <CommandPalette
-            open={commandPaletteOpen}
-            onClose={() => setCommandPaletteOpen(false)}
-            person={person}
-            onSwitchRole={switchRole}
-          />
+          <CommandPalette person={person} onSwitchRole={switchRole} />
         </Suspense>
       ) : null}
     </div>
@@ -364,6 +327,34 @@ function AuthenticatedLayout() {
 
 /** Router-agnostic shell root containing QueryClientProvider, AuthProvider, Toaster, and Routes. */
 export function AppShell() {
+  const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
+  const syncSystemTheme = useThemeStore((s) => s.syncSystemTheme);
+  const syncFromStorage = useThemeStore((s) => s.syncFromStorage);
+
+  useEffect(() => {
+    syncSystemTheme();
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === THEME_STORAGE_KEY) {
+        syncFromStorage(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    if (typeof window.matchMedia !== "function") {
+      return () => window.removeEventListener("storage", handleStorage);
+    }
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = () => syncSystemTheme();
+    media.addEventListener("change", handleChange);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      media.removeEventListener("change", handleChange);
+    };
+  }, [syncSystemTheme, syncFromStorage]);
+
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -378,7 +369,16 @@ export function AppShell() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <Toaster position="bottom-right" />
+        <Toaster
+          position="bottom-right"
+          theme={resolvedTheme}
+          richColors
+          mobileOffset={{
+            bottom: "calc(4.5rem + env(safe-area-inset-bottom, 0px))",
+            left: "16px",
+            right: "16px",
+          }}
+        />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route element={<RequireAuth />}>
@@ -399,11 +399,23 @@ export function AppShell() {
                 <Route path="/subjects" element={<SubjectsPage />} />
               </Route>
               <Route path="/sessions" element={<SessionsPage />} />
+              <Route path="/sessions/new" element={<NewSessionPage />} />
               <Route path="/sessions/:slug" element={<SessionDetailPage />} />
               <Route path="/persons/:id" element={<PersonDashboardPage />} />
-              <Route path="/people" element={<PeopleDirectoryPage />} />
+              <Route path="/people" element={<PeoplePage />} />
               <Route element={<RequireManagementRole />}>
-                <Route path="/manage/people" element={<ManagePeoplePage />} />
+                <Route
+                  path="/groups/bulk-actions"
+                  element={<BulkActionsPage />}
+                />
+                <Route
+                  path="/groups/hierarchy"
+                  element={<HierarchyConfigPage />}
+                />
+                <Route
+                  path="/special-groups/:slug/overhaul"
+                  element={<RosterOverhaulPage />}
+                />
                 <Route path="/imports" element={<ImportsPage />} />
               </Route>
               <Route element={<RequireAuditLogsRole />}>
@@ -420,20 +432,11 @@ export function AppShell() {
 }
 
 /** Production SPA entrypoint wrapped in BrowserRouter. */
-export function App() {
+function App() {
   return (
     <BrowserRouter>
       <AppShell />
     </BrowserRouter>
-  );
-}
-
-const rootElement = document.getElementById("root");
-if (rootElement) {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
   );
 }
 

@@ -1,11 +1,12 @@
 package storage
 
 import (
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
 )
 
 // MaxFileSizeBytes is the maximum allowed file size (200 MiB).
@@ -16,18 +17,21 @@ const PresignTTL = 15 * time.Minute
 
 // Domain error codes returned by storage operations.
 const (
-	ErrCodeBadRequest          = "BAD_REQUEST"
-	ErrCodeForbidden           = "FORBIDDEN"
-	ErrCodeNotFound            = "NOT_FOUND"
-	ErrCodeSessionLocked       = "SESSION_LOCKED"
-	ErrCodeArchivesProhibited  = "ARCHIVES_PROHIBITED"
-	ErrCodeFileTooLarge        = "FILE_TOO_LARGE"
-	ErrCodeInvalidSHA256       = "INVALID_SHA256"
-	ErrCodeFileAlreadyExists   = "FILE_ALREADY_EXISTS"
-	ErrCodeUploadNotFound      = "UPLOAD_NOT_FOUND"
-	ErrCodeSizeMismatch        = "SIZE_MISMATCH"
-	ErrCodeUploadFailed        = "UPLOAD_FAILED"
-	ErrCodeStorageUnavailable  = "STORAGE_UNAVAILABLE"
+	ErrCodeBadRequest            = "BAD_REQUEST"
+	ErrCodeForbidden             = "FORBIDDEN"
+	ErrCodeNotFound              = "NOT_FOUND"
+	ErrCodeSessionLocked         = "SESSION_LOCKED"
+	ErrCodeArchivesProhibited    = "ARCHIVES_PROHIBITED"
+	ErrCodeMacroDocumentRejected = "MACRO_DOCUMENT_REJECTED"
+	ErrCodeInvalidFileType       = "INVALID_FILE_TYPE"
+	ErrCodeFileTooLarge          = "FILE_TOO_LARGE"
+	ErrCodeInvalidSHA256         = "INVALID_SHA256"
+	ErrCodeChecksumMismatch      = "CHECKSUM_MISMATCH"
+	ErrCodeFileAlreadyExists     = "FILE_ALREADY_EXISTS"
+	ErrCodeUploadNotFound        = "UPLOAD_NOT_FOUND"
+	ErrCodeSizeMismatch          = "SIZE_MISMATCH"
+	ErrCodeUploadFailed          = "UPLOAD_FAILED"
+	ErrCodeStorageUnavailable    = "STORAGE_UNAVAILABLE"
 )
 
 // UploadStatus values for FileObject.
@@ -38,56 +42,35 @@ const (
 )
 
 // Error represents a domain error in storage operations mapped to an HTTP status.
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
-	}
-	return e.Code + ": " + e.Message
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = apperr.Error
 
 // AsError extracts a *storage.Error from err if present.
 func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+	return apperr.As(err)
 }
 
-func newError(status int, code, message string, cause error) *Error {
+func newError(status int, code, message string) *Error {
 	return &Error{
 		Status:  status,
 		Code:    code,
 		Message: message,
-		Err:     cause,
 	}
 }
 
 func badRequestError(code, message string) *Error {
-	return newError(http.StatusBadRequest, code, message, nil)
+	return newError(http.StatusBadRequest, code, message)
 }
 
 func forbiddenError(code, message string) *Error {
-	return newError(http.StatusForbidden, code, message, nil)
+	return newError(http.StatusForbidden, code, message)
 }
 
 func notFoundError(message string) *Error {
-	return newError(http.StatusNotFound, ErrCodeNotFound, message, nil)
+	return newError(http.StatusNotFound, ErrCodeNotFound, message)
 }
 
 func conflictError(code, message string) *Error {
-	return newError(http.StatusConflict, code, message, nil)
+	return newError(http.StatusConflict, code, message)
 }
 
 // FileObject represents a persisted binary material inside a MaterialSection.

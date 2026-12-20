@@ -26,7 +26,7 @@ func (s *Service) CSRFMiddleware(next http.Handler) http.Handler {
 		headerToken := r.Header.Get(CSRFHeaderName)
 		if err != nil || cookie.Value == "" || headerToken == "" || len(cookie.Value) != len(headerToken) ||
 			subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(headerToken)) != 1 {
-			WriteJSONError(w, http.StatusForbidden, ErrCodeCSRFMismatch, "CSRF verification failed")
+			writeJSONError(w, http.StatusForbidden, ErrCodeCSRFMismatch, "CSRF verification failed")
 			return
 		}
 
@@ -40,17 +40,17 @@ func (s *Service) AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(SessionCookieName)
 		if err != nil || cookie.Value == "" {
-			WriteJSONError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "Authentication required")
+			writeJSONError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "Authentication required")
 			return
 		}
 
 		principal, err := s.ValidateSession(r.Context(), cookie.Value)
 		if err != nil {
 			if aErr, ok := AsError(err); ok {
-				WriteJSONError(w, aErr.Status, aErr.Code, aErr.Message)
+				writeJSONError(w, aErr.Status, aErr.Code, aErr.Message)
 				return
 			}
-			WriteJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
+			writeJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
 			return
 		}
 
@@ -64,11 +64,11 @@ func RequireCapability(cap Capability) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			principal, ok := SessionFromContext(r.Context())
 			if !ok {
-				WriteJSONError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "Authentication required")
+				writeJSONError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "Authentication required")
 				return
 			}
 			if !HasCapability(principal.ActiveRole, cap) {
-				WriteJSONError(w, http.StatusForbidden, ErrCodeForbidden, "Insufficient permissions")
+				writeJSONError(w, http.StatusForbidden, ErrCodeForbidden, "Insufficient permissions")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -82,8 +82,8 @@ type jsonErrorBody struct {
 	Details map[string]any `json:"details"`
 }
 
-// WriteJSONError writes a masked JSON ErrorResponse with the given HTTP status.
-func WriteJSONError(w http.ResponseWriter, status int, code, message string) {
+// writeJSONError writes a masked JSON ErrorResponse with the given HTTP status.
+func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	payload, err := json.Marshal(jsonErrorBody{

@@ -2,18 +2,19 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
 )
 
 const (
 	SessionCookieName    = "elearning_session"
 	CSRFCookieName       = "elearning_csrf"
 	GoogleCSRFCookieName = "g_csrf_token"
-	CSRFHeaderName       = "X-CSRF-Token"
+	CSRFHeaderName       = "X-Csrf-Token"
 
 	defaultSessionIdleTTL        = 14 * 24 * time.Hour
 	defaultSessionMaxTTL         = 30 * 24 * time.Hour
@@ -73,24 +74,24 @@ func ResolveHighestRole(roles []Role) (Role, bool) {
 type Capability string
 
 const (
-	CapPersonRead                    Capability = "person.read"
-	CapPersonCreate                  Capability = "person.create"
-	CapPersonDeactivate              Capability = "person.deactivate"
-	CapPersonRolesAdd                Capability = "person.roles.add"
-	CapPersonRolesRemove             Capability = "person.roles.remove"
-	CapPersonEmployeeCreate          Capability = "person.employee.create"
-	CapPersonGoogleUnlink            Capability = "person.google.unlink"
-	CapAcademicHierarchyManage       Capability = "academic_hierarchy.manage"
-	CapAcademicGroupCreate           Capability = "academic_group.create"
-	CapAcademicGroupUpdate           Capability = "academic_group.update"
-	CapSpecialGroupCreate            Capability = "special_group.create"
-	CapSpecialGroupUpdate            Capability = "special_group.update"
-	CapSubjectCreate                 Capability = "subject.create"
-	CapSubjectUpdate                 Capability = "subject.update"
-	CapSubjectContextAssignmentAdd   Capability = "subject.context_assignment.add"
-	CapInstructorGroupAssign         Capability = "instructor.group.assign"
-	CapInstructorGroupRevoke         Capability = "instructor.group.revoke"
-	CapStudentAcademicGroupTransition  Capability = "student.academic_group.transition"
+	CapPersonRead                     Capability = "person.read"
+	CapPersonCreate                   Capability = "person.create"
+	CapPersonDeactivate               Capability = "person.deactivate"
+	CapPersonRolesAdd                 Capability = "person.roles.add"
+	CapPersonRolesRemove              Capability = "person.roles.remove"
+	CapPersonEmployeeCreate           Capability = "person.employee.create"
+	CapPersonGoogleUnlink             Capability = "person.google.unlink"
+	CapAcademicHierarchyManage        Capability = "academic_hierarchy.manage"
+	CapAcademicGroupCreate            Capability = "academic_group.create"
+	CapAcademicGroupUpdate            Capability = "academic_group.update"
+	CapSpecialGroupCreate             Capability = "special_group.create"
+	CapSpecialGroupUpdate             Capability = "special_group.update"
+	CapSubjectCreate                  Capability = "subject.create"
+	CapSubjectUpdate                  Capability = "subject.update"
+	CapSubjectContextAssignmentAdd    Capability = "subject.context_assignment.add"
+	CapInstructorGroupAssign          Capability = "instructor.group.assign"
+	CapInstructorGroupRevoke          Capability = "instructor.group.revoke"
+	CapStudentAcademicGroupTransition Capability = "student.academic_group.transition"
 	CapStudentAcademicGroupCorrection Capability = "student.academic_group.correction"
 	CapStudentAcademicGroupConclude   Capability = "student.academic_group.conclude"
 	CapStudentOnboard                 Capability = "student.onboard"
@@ -267,48 +268,27 @@ func SessionFromContext(ctx context.Context) (SessionPrincipal, bool) {
 
 // Error codes returned by auth operations.
 const (
-	ErrCodeUnauthorized            = "UNAUTHORIZED"
-	ErrCodeForbidden               = "FORBIDDEN"
-	ErrCodeCSRFMismatch            = "CSRF_MISMATCH"
-	ErrCodeAccountNotRegistered    = "ACCOUNT_NOT_REGISTERED"
-	ErrCodeAccountDeactivated      = "ACCOUNT_DEACTIVATED"
-	ErrCodeGoogleSubMismatch       = "GOOGLE_SUB_MISMATCH"
-	ErrCodeInvalidIDToken          = "INVALID_ID_TOKEN"
-	ErrCodeInvalidCredentials      = "INVALID_CREDENTIALS"
-	ErrCodeNoRolesAssigned         = "NO_ROLES_ASSIGNED"
-	ErrCodeSessionAlreadyActive    = "SESSION_ALREADY_ACTIVE"
-	ErrCodeRoleNotGranted          = "ROLE_NOT_GRANTED"
-	ErrCodeWeakPassword            = "WEAK_PASSWORD"
-	ErrCodeCurrentPasswordRequired = "CURRENT_PASSWORD_REQUIRED"
-	ErrCodeInvalidRole             = "INVALID_ROLE"
+	ErrCodeUnauthorized         = "UNAUTHORIZED"
+	ErrCodeForbidden            = "FORBIDDEN"
+	ErrCodeCSRFMismatch         = "CSRF_MISMATCH"
+	ErrCodeAccountNotRegistered = "ACCOUNT_NOT_REGISTERED"
+	ErrCodeAccountDeactivated   = "ACCOUNT_DEACTIVATED"
+	ErrCodeGoogleSubMismatch    = "GOOGLE_SUB_MISMATCH"
+	ErrCodeInvalidIDToken       = "INVALID_ID_TOKEN"
+	ErrCodeInvalidLogin         = "INVALID_CREDENTIALS"
+	ErrCodeNoRolesAssigned      = "NO_ROLES_ASSIGNED"
+	ErrCodeSessionAlreadyActive = "SESSION_ALREADY_ACTIVE"
+	ErrCodeRoleNotGranted       = "ROLE_NOT_GRANTED"
+	ErrCodeWeakPassword         = "WEAK_PASSWORD"
+	ErrCodeInvalidRole          = "INVALID_ROLE"
 )
 
 // Error represents a domain authentication or authorization failure mapped to an HTTP status.
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
-	}
-	return e.Code + ": " + e.Message
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = apperr.Error
 
 // AsError extracts an *auth.Error from err if present.
 func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+	return apperr.As(err)
 }
 
 func newAuthError(status int, code, message string, cause error) *Error {
@@ -334,4 +314,19 @@ func conflictError(code, message string) *Error {
 
 func badRequestError(code, message string) *Error {
 	return newAuthError(http.StatusBadRequest, code, message, nil)
+}
+
+// IsElevatedRole reports whether r is an elevated institutional role (ADMIN or MANAGEMENT).
+func IsElevatedRole(r Role) bool {
+	return r == RoleAdmin || r == RoleManagement
+}
+
+// HasElevatedRole reports whether any role string in roles is ADMIN or MANAGEMENT.
+func HasElevatedRole(roles []string) bool {
+	for _, r := range roles {
+		if IsElevatedRole(Role(r)) {
+			return true
+		}
+	}
+	return false
 }

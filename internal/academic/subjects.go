@@ -4,25 +4,48 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
-// ListSubjectsFilter holds optional filters for listing visible Subjects.
+// ListSubjectsFilter holds optional filters and pagination for listing visible Subjects.
 type ListSubjectsFilter struct {
 	Query           string
 	AcademicGroupID *uuid.UUID
 	IncludeGroupIDs bool
 	ForSessionStart bool
+	Limit           *int
+	Offset          int
 }
 
 // ListSubjects lists globally defined Subjects scoped by caller visibility and optional filters.
-func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, filter ListSubjectsFilter) ([]Subject, error) {
+func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal, filter ListSubjectsFilter) (ListSubjectsResult, error) {
+	var pageLimit *int32
+	if filter.Limit != nil {
+		lim := *filter.Limit
+		if lim < 1 || lim > 500 {
+			return ListSubjectsResult{}, badRequestError(ErrCodeBadRequest, "limit must be between 1 and 500")
+		}
+		v := int32(lim)
+		pageLimit = &v
+	}
+	if filter.Offset < 0 || filter.Offset > math.MaxInt32 {
+		return ListSubjectsResult{}, badRequestError(ErrCodeBadRequest, "offset must be between 0 and 2147483647")
+	}
+	var pageOffset *int32
+	if filter.Offset > 0 {
+		v := int32(filter.Offset)
+		pageOffset = &v
+	}
+
 	var searchArg *string
 	if trimmed := strings.TrimSpace(filter.Query); trimmed != "" {
 		pattern := escapeLikePattern(trimmed)
@@ -30,7 +53,7 @@ func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal
 	}
 	var groupArg pgtype.UUID
 	if filter.AcademicGroupID != nil && *filter.AcademicGroupID != uuid.Nil {
-		groupArg = pgUUID(*filter.AcademicGroupID)
+		groupArg = pgutil.UUID(*filter.AcademicGroupID)
 	}
 
 	rows, err := s.queries.ListSubjects(ctx, db.ListSubjectsParams{
@@ -39,40 +62,64 @@ func (s *Service) ListSubjects(ctx context.Context, viewer auth.SessionPrincipal
 		SearchLike:      searchArg,
 		AcademicGroupID: groupArg,
 		ViewerRole:      string(viewer.ActiveRole),
-		ViewerID:        pgUUID(viewer.PersonID),
+		ViewerID:        pgutil.UUID(viewer.PersonID),
+		PageLimit:       pageLimit,
+		PageOffset:      pageOffset,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list subjects: %w", err)
+		return ListSubjectsResult{}, fmt.Errorf("list subjects: %w", err)
+	}
+
+	totalCount, err := s.queries.CountSubjects(ctx, db.CountSubjectsParams{
+		ForSessionStart: filter.ForSessionStart,
+		SearchLike:      searchArg,
+		AcademicGroupID: groupArg,
+		ViewerRole:      string(viewer.ActiveRole),
+		ViewerID:        pgutil.UUID(viewer.PersonID),
+	})
+	if err != nil {
+		return ListSubjectsResult{}, fmt.Errorf("count subjects: %w", err)
 	}
 
 	items := make([]Subject, 0, len(rows))
 	for _, r := range rows {
-		id, idErr := uuidFromPG(r.ID)
-		if idErr != nil {
-			return nil, fmt.Errorf("decode subject id: %w", idErr)
+		item, decErr := decodeListSubjectRow(r, filter.IncludeGroupIDs)
+		if decErr != nil {
+			return ListSubjectsResult{}, decErr
 		}
-		var groupIDs []uuid.UUID
-		if filter.IncludeGroupIDs {
-			groupIDs = make([]uuid.UUID, 0, len(r.AcademicGroupIds))
-			for _, pgGID := range r.AcademicGroupIds {
-				gid, gErr := uuidFromPG(pgGID)
-				if gErr != nil {
-					return nil, fmt.Errorf("decode mapped academic_group_id: %w", gErr)
-				}
-				groupIDs = append(groupIDs, gid)
-			}
-		}
-		items = append(items, Subject{
-			ID:               id,
-			SubjectCode:      r.SubjectCode,
-			Name:             r.Name,
-			MappedGroupCount: int(r.MappedGroupCount),
-			AcademicGroupIDs: groupIDs,
-			CreatedAt:        r.CreatedAt.Time.UTC(),
-			UpdatedAt:        r.UpdatedAt.Time.UTC(),
-		})
+		items = append(items, item)
 	}
-	return items, nil
+	return ListSubjectsResult{
+		Items:      items,
+		TotalCount: int(totalCount),
+	}, nil
+}
+
+func decodeListSubjectRow(r db.ListSubjectsRow, includeGroupIDs bool) (Subject, error) {
+	id, idErr := pgutil.UUIDFromPG(r.ID)
+	if idErr != nil {
+		return Subject{}, fmt.Errorf("decode subject id: %w", idErr)
+	}
+	var groupIDs []uuid.UUID
+	if includeGroupIDs {
+		groupIDs = make([]uuid.UUID, 0, len(r.AcademicGroupIds))
+		for _, pgGID := range r.AcademicGroupIds {
+			gid, gErr := pgutil.UUIDFromPG(pgGID)
+			if gErr != nil {
+				return Subject{}, fmt.Errorf("decode mapped academic_group_id: %w", gErr)
+			}
+			groupIDs = append(groupIDs, gid)
+		}
+	}
+	return Subject{
+		ID:               id,
+		SubjectCode:      r.SubjectCode,
+		Name:             r.Name,
+		MappedGroupCount: int(r.MappedGroupCount),
+		AcademicGroupIDs: groupIDs,
+		CreatedAt:        r.CreatedAt.Time.UTC(),
+		UpdatedAt:        r.UpdatedAt.Time.UTC(),
+	}, nil
 }
 
 // CreateSubject creates a globally unique Subject keyed by lower(subject_code).
@@ -113,7 +160,7 @@ func (s *Service) CreateSubject(ctx context.Context, subjectCode, name string) (
 			return fmt.Errorf("create subject: %w", insErr)
 		}
 
-		id, idErr := uuidFromPG(row.ID)
+		id, idErr := pgutil.UUIDFromPG(row.ID)
 		if idErr != nil {
 			return fmt.Errorf("decode subject id: %w", idErr)
 		}
@@ -142,7 +189,7 @@ func (s *Service) UpdateSubject(ctx context.Context, subjectID uuid.UUID, name s
 	}
 
 	row, err := s.queries.UpdateSubjectName(ctx, db.UpdateSubjectNameParams{
-		ID:   pgUUID(subjectID),
+		ID:   pgutil.UUID(subjectID),
 		Name: title,
 	})
 	if err != nil {
@@ -152,13 +199,13 @@ func (s *Service) UpdateSubject(ctx context.Context, subjectID uuid.UUID, name s
 		return Subject{}, fmt.Errorf("update subject: %w", err)
 	}
 
-	rawGroupIDs, err := s.queries.ListSubjectAcademicGroupIDs(ctx, pgUUID(subjectID))
+	rawGroupIDs, err := s.queries.ListSubjectAcademicGroupIDs(ctx, pgutil.UUID(subjectID))
 	if err != nil {
 		return Subject{}, fmt.Errorf("list subject academic groups: %w", err)
 	}
 	groupIDs := make([]uuid.UUID, 0, len(rawGroupIDs))
 	for _, pgGID := range rawGroupIDs {
-		gid, gErr := uuidFromPG(pgGID)
+		gid, gErr := pgutil.UUIDFromPG(pgGID)
 		if gErr != nil {
 			return Subject{}, fmt.Errorf("decode subject academic_group_id: %w", gErr)
 		}
@@ -187,7 +234,7 @@ func (s *Service) MapSubjectToGroups(ctx context.Context, subjectID uuid.UUID, g
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		if _, err := qtx.GetSubjectByID(ctx, pgUUID(subjectID)); err != nil {
+		if _, err := qtx.GetSubjectByID(ctx, pgutil.UUID(subjectID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("Subject not found")
 			}
@@ -195,9 +242,9 @@ func (s *Service) MapSubjectToGroups(ctx context.Context, subjectID uuid.UUID, g
 		}
 
 		locked, err := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
-		InstitutionTz: s.institutionTZ(),
-		Ids:           pgUUIDSlice(uniqueGroups),
-	})
+			InstitutionTz: s.institutionTZ(),
+			Ids:           pgutil.UUIDSlice(uniqueGroups),
+		})
 		if err != nil {
 			return fmt.Errorf("lock academic groups: %w", err)
 		}
@@ -205,22 +252,16 @@ func (s *Service) MapSubjectToGroups(ctx context.Context, subjectID uuid.UUID, g
 			return notFoundError("One or more academic groups were not found")
 		}
 
-		newlyMapped := 0
-		for _, gid := range uniqueGroups {
-			_, mapErr := qtx.MapSubjectToAcademicGroup(ctx, db.MapSubjectToAcademicGroupParams{
-				SubjectID:       pgUUID(subjectID),
-				AcademicGroupID: pgUUID(gid),
-			})
-			if mapErr == nil {
-				newlyMapped++
-				continue
-			}
-			if !errors.Is(mapErr, pgx.ErrNoRows) {
-				return fmt.Errorf("map subject %s to group %s: %w", subjectID, gid, mapErr)
-			}
+		inserted, mapErr := qtx.BulkMapSubjectsToAcademicGroups(ctx, db.BulkMapSubjectsToAcademicGroupsParams{
+			SubjectIds:       []pgtype.UUID{pgutil.UUID(subjectID)},
+			AcademicGroupIds: pgutil.UUIDSlice(uniqueGroups),
+		})
+		if mapErr != nil {
+			return fmt.Errorf("map subject %s to groups: %w", subjectID, mapErr)
 		}
+		newlyMapped := len(inserted)
 
-		totalCount, err := qtx.CountSubjectAcademicGroups(ctx, pgUUID(subjectID))
+		totalCount, err := qtx.CountSubjectAcademicGroups(ctx, pgutil.UUID(subjectID))
 		if err != nil {
 			return fmt.Errorf("count subject academic groups: %w", err)
 		}
@@ -253,7 +294,7 @@ func (s *Service) BulkMapSubjectsToGroups(ctx context.Context, subjectIDs, group
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
-		foundSubjects, err := qtx.ListExistingSubjectIDs(ctx, pgUUIDSlice(uniqueSubjects))
+		foundSubjects, err := qtx.ListExistingSubjectIDs(ctx, pgutil.UUIDSlice(uniqueSubjects))
 		if err != nil {
 			return fmt.Errorf("lookup subjects: %w", err)
 		}
@@ -262,9 +303,9 @@ func (s *Service) BulkMapSubjectsToGroups(ctx context.Context, subjectIDs, group
 		}
 
 		lockedGroups, err := qtx.LockAcademicGroupsByIDs(ctx, db.LockAcademicGroupsByIDsParams{
-		InstitutionTz: s.institutionTZ(),
-		Ids:           pgUUIDSlice(uniqueGroups),
-	})
+			InstitutionTz: s.institutionTZ(),
+			Ids:           pgutil.UUIDSlice(uniqueGroups),
+		})
 		if err != nil {
 			return fmt.Errorf("lock academic groups: %w", err)
 		}
@@ -273,8 +314,8 @@ func (s *Service) BulkMapSubjectsToGroups(ctx context.Context, subjectIDs, group
 		}
 
 		inserted, err := qtx.BulkMapSubjectsToAcademicGroups(ctx, db.BulkMapSubjectsToAcademicGroupsParams{
-			SubjectIds:       pgUUIDSlice(uniqueSubjects),
-			AcademicGroupIds: pgUUIDSlice(uniqueGroups),
+			SubjectIds:       pgutil.UUIDSlice(uniqueSubjects),
+			AcademicGroupIds: pgutil.UUIDSlice(uniqueGroups),
 		})
 		if err != nil {
 			return fmt.Errorf("bulk map subjects to academic groups: %w", err)

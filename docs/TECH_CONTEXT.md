@@ -7,7 +7,7 @@ Pinned runtime versions, library idioms, and operational guardrails for `elearn/
 ## 1. Pinned Stack & Versions
 - **Backend**: Go `1.26` (`go.mod` aligned with `Dockerfile` builder image—no `1.24` mismatch).
   - HTTP Router & Contract: `github.com/go-chi/chi/v5`, `github.com/oapi-codegen/oapi-codegen/v2`.
-  - Database & Migrations: PostgreSQL `17`, `github.com/jackc/pgx/v5` (`pgxpool`), `sqlc`, `github.com/golang-migrate/migrate/v4` (`go:embed migrations/*.sql` inside `cmd/server` so container deploys never lose SQL files; fix `LockTimeout` + context cancellation goroutine leak).
+  - Database & Migrations: PostgreSQL `17`, `github.com/jackc/pgx/v5` (`pgxpool`), `sqlc`, `github.com/pressly/goose/v3` (`Provider` + `lock.NewPostgresSessionLocker`, `go:embed migrations/*.sql` inside `cmd/server` so container deploys never lose SQL files; atomic transactional DDL with context-aware rollback).
   - Storage: `github.com/minio/minio-go/v7` (S3-compatible endpoint via env; local dev via SeaweedFS in `compose.yml`).
   - Auth, Crypto & Files: `google.golang.org/api/idtoken`, `golang.org/x/crypto/argon2` (`m=19 MiB, t=2, p=1` OWASP minimum), `github.com/gabriel-vasile/mimetype` (magic-byte archive rejection), `github.com/xuri/excelize/v2` (`.xlsx` bounded spreadsheet parsing & template generation).
   - Testing: `github.com/peterldowns/pgtestdb` + `github.com/testcontainers/testcontainers-go` (real Postgres template cloning; zero SQLite).

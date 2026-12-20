@@ -6,9 +6,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/boobachad/elearning/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/boobachad/elearning/internal/db"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 // GetHierarchy returns the configured academic hierarchy levels ordered by position and whether
@@ -58,60 +59,13 @@ func (s *Service) PutHierarchy(ctx context.Context, inputs []HierarchyLevelInput
 		}
 
 		if groupCount > 0 {
-			for _, existing := range existingRows {
-				keyLower := strings.ToLower(existing.Key)
-				if _, kept := incomingByKey[keyLower]; !kept {
-					nonNullCount, cntErr := qtx.CountGroupsWithNonNullTierKey(ctx, keyLower)
-					if cntErr != nil {
-						return fmt.Errorf("count non-null groups for tier %s: %w", keyLower, cntErr)
-					}
-					if nonNullCount > 0 {
-						return conflictError(
-							ErrCodeHierarchyTierInUse,
-							fmt.Sprintf("Cannot remove tier %q: %d academic group(s) have values for this tier", keyLower, nonNullCount),
-						)
-					}
-				}
-			}
-
-			for _, inc := range normalized {
-				existing, existed := existingByKey[inc.Key]
-				if inc.IsRequired && (!existed || !existing.IsRequired) {
-					nullCount, cntErr := qtx.CountGroupsWithNullTierKey(ctx, inc.Key)
-					if cntErr != nil {
-						return fmt.Errorf("count null groups for tier %s: %w", inc.Key, cntErr)
-					}
-					if nullCount > 0 {
-						return conflictError(
-							ErrCodeHierarchyTierHasNulls,
-							fmt.Sprintf("Cannot require tier %q: %d academic group(s) have null or empty values for this tier", inc.Key, nullCount),
-						)
-					}
-				}
+			if evoErr := validateHierarchyEvolutionTx(ctx, qtx, groupCount, existingRows, existingByKey, incomingByKey, normalized); evoErr != nil {
+				return evoErr
 			}
 		}
 
-		if clrErr := qtx.ClearAcademicHierarchyLevels(ctx); clrErr != nil {
-			return fmt.Errorf("clear academic hierarchy levels: %w", clrErr)
-		}
-		for _, lvl := range normalized {
-			params := db.InsertAcademicHierarchyLevelParams{
-				Position:   int32(lvl.Position),
-				Key:        lvl.Key,
-				Label:      lvl.Label,
-				IsRequired: lvl.IsRequired,
-				TierRole:   lvl.TierRole,
-			}
-			if existing, existed := existingByKey[lvl.Key]; existed {
-				params.ID = existing.ID
-				params.CreatedAt = existing.CreatedAt
-			} else {
-				params.ID = pgtype.UUID{Valid: false}
-				params.CreatedAt = pgtype.Timestamptz{Valid: false}
-			}
-			if _, insErr := qtx.InsertAcademicHierarchyLevel(ctx, params); insErr != nil {
-				return fmt.Errorf("insert academic hierarchy level %s: %w", lvl.Key, insErr)
-			}
+		if repErr := replaceHierarchyLevelsTx(ctx, qtx, existingByKey, normalized); repErr != nil {
+			return repErr
 		}
 
 		if groupCount > 0 && hierarchyOrderChanged(existingRows, normalized) {
@@ -131,6 +85,92 @@ func (s *Service) PutHierarchy(ctx context.Context, inputs []HierarchyLevelInput
 		return HierarchyConfig{}, err
 	}
 	return result, nil
+}
+
+func validateHierarchyEvolutionTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	groupCount int64,
+	existingRows []db.ListAcademicHierarchyLevelsRow,
+	existingByKey map[string]db.ListAcademicHierarchyLevelsRow,
+	incomingByKey map[string]HierarchyLevelInput,
+	normalized []HierarchyLevelInput,
+) error {
+	removedKeys := make([]string, 0)
+	for _, existing := range existingRows {
+		keyLower := strings.ToLower(existing.Key)
+		if _, kept := incomingByKey[keyLower]; !kept {
+			removedKeys = append(removedKeys, keyLower)
+		}
+	}
+	newlyRequiredKeys := make([]string, 0)
+	for _, inc := range normalized {
+		existing, existed := existingByKey[inc.Key]
+		if inc.IsRequired && (!existed || !existing.IsRequired) {
+			newlyRequiredKeys = append(newlyRequiredKeys, inc.Key)
+		}
+	}
+	if len(removedKeys) == 0 && len(newlyRequiredKeys) == 0 {
+		return nil
+	}
+
+	counts, cntErr := qtx.CountGroupsPerTierKey(ctx)
+	if cntErr != nil {
+		return fmt.Errorf("count groups per tier key: %w", cntErr)
+	}
+	nonNullByKey := make(map[string]int64, len(counts))
+	for _, row := range counts {
+		nonNullByKey[row.TierKey] = row.NonNullCount
+	}
+	for _, keyLower := range removedKeys {
+		if nonNullCount := nonNullByKey[keyLower]; nonNullCount > 0 {
+			return conflictError(
+				ErrCodeHierarchyTierInUse,
+				fmt.Sprintf("Cannot remove tier %q: %d academic group(s) have values for this tier", keyLower, nonNullCount),
+			)
+		}
+	}
+	for _, key := range newlyRequiredKeys {
+		if nullCount := groupCount - nonNullByKey[key]; nullCount > 0 {
+			return conflictError(
+				ErrCodeHierarchyTierHasNulls,
+				fmt.Sprintf("Cannot require tier %q: %d academic group(s) have null or empty values for this tier", key, nullCount),
+			)
+		}
+	}
+	return nil
+}
+
+func replaceHierarchyLevelsTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	existingByKey map[string]db.ListAcademicHierarchyLevelsRow,
+	normalized []HierarchyLevelInput,
+) error {
+	if clrErr := qtx.ClearAcademicHierarchyLevels(ctx); clrErr != nil {
+		return fmt.Errorf("clear academic hierarchy levels: %w", clrErr)
+	}
+	for _, lvl := range normalized {
+		pos := lvl.Position
+		if pos < 1 || pos > 100 {
+			return badRequestError(ErrCodeBadRequest, "hierarchy level position out of range")
+		}
+		params := db.InsertAcademicHierarchyLevelParams{
+			Position:   int32(pos),
+			Key:        lvl.Key,
+			Label:      lvl.Label,
+			IsRequired: lvl.IsRequired,
+			TierRole:   lvl.TierRole,
+		}
+		if existing, existed := existingByKey[lvl.Key]; existed {
+			params.ID = existing.ID
+			params.CreatedAt = existing.CreatedAt
+		}
+		if _, insErr := qtx.InsertAcademicHierarchyLevel(ctx, params); insErr != nil {
+			return fmt.Errorf("insert academic hierarchy level %s: %w", lvl.Key, insErr)
+		}
+	}
+	return nil
 }
 
 func hierarchyOrderChanged(existing []db.ListAcademicHierarchyLevelsRow, incoming []HierarchyLevelInput) bool {
@@ -168,7 +208,7 @@ func (s *Service) loadHierarchyConfig(ctx context.Context, q *db.Queries) (Hiera
 
 	levels := make([]HierarchyLevel, 0, len(rows))
 	for _, r := range rows {
-		id, idErr := uuidFromPG(r.ID)
+		id, idErr := pgutil.UUIDFromPG(r.ID)
 		if idErr != nil {
 			return HierarchyConfig{}, fmt.Errorf("decode hierarchy level id: %w", idErr)
 		}
@@ -202,57 +242,29 @@ func normalizeHierarchyInputs(inputs []HierarchyLevelInput) ([]HierarchyLevelInp
 	termCount := 0
 
 	for _, in := range inputs {
-		key := strings.ToLower(strings.TrimSpace(in.Key))
-		label := strings.TrimSpace(in.Label)
-		if !tierKeyRegex.MatchString(key) {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Invalid tier key %q: must match ^[a-z][a-z0-9_]*$", in.Key))
+		norm, err := normalizeHierarchyLevelInput(in)
+		if err != nil {
+			return nil, err
 		}
-		if key == "sub_batch" {
-			return nil, badRequestError(ErrCodeInvalidTierKey, `Tier key "sub_batch" is reserved for intra-cohort sub-batches`)
+		if _, dup := seenKeys[norm.Key]; dup {
+			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier key %q", norm.Key))
 		}
-		if label == "" {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Label is required for tier %q", key))
+		if _, dupPos := seenPositions[norm.Position]; dupPos {
+			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier position %d", norm.Position))
 		}
-		if in.Position < 1 {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Position for tier %q must be >= 1", key))
-		}
-		if _, dup := seenKeys[key]; dup {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier key %q", key))
-		}
-		if _, dupPos := seenPositions[in.Position]; dupPos {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Duplicate tier position %d", in.Position))
-		}
-		seenKeys[key] = struct{}{}
-		seenPositions[in.Position] = struct{}{}
+		seenKeys[norm.Key] = struct{}{}
+		seenPositions[norm.Position] = struct{}{}
 
-		tierRole := strings.ToUpper(strings.TrimSpace(in.TierRole))
-		if tierRole == "" {
-			if key == "batch" {
-				tierRole = TierRoleIntake
-			} else {
-				tierRole = TierRoleStructural
-			}
-		} else if tierRole != TierRoleStructural && tierRole != TierRoleIntake && tierRole != TierRoleTerm {
-			return nil, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Invalid tier_role %q for tier %q", in.TierRole, key))
-		}
-
-		switch tierRole {
+		switch norm.TierRole {
 		case TierRoleIntake:
 			intakeCount++
-			if in.IsRequired {
+			if norm.IsRequired {
 				intakeRequired = true
 			}
 		case TierRoleTerm:
 			termCount++
 		}
-
-		out = append(out, HierarchyLevelInput{
-			Position:   in.Position,
-			Key:        key,
-			Label:      label,
-			IsRequired: in.IsRequired,
-			TierRole:   tierRole,
-		})
+		out = append(out, norm)
 	}
 
 	if intakeCount != 1 || !intakeRequired {
@@ -271,4 +283,40 @@ func normalizeHierarchyInputs(inputs []HierarchyLevelInput) ([]HierarchyLevelInp
 		}
 	}
 	return out, nil
+}
+
+func normalizeHierarchyLevelInput(in HierarchyLevelInput) (HierarchyLevelInput, error) {
+	key := strings.ToLower(strings.TrimSpace(in.Key))
+	label := strings.TrimSpace(in.Label)
+	if !tierKeyRegex.MatchString(key) {
+		return HierarchyLevelInput{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Invalid tier key %q: must match ^[a-z][a-z0-9_]*$", in.Key))
+	}
+	if key == "sub_batch" {
+		return HierarchyLevelInput{}, badRequestError(ErrCodeInvalidTierKey, `Tier key "sub_batch" is reserved for intra-cohort sub-batches`)
+	}
+	if label == "" {
+		return HierarchyLevelInput{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Label is required for tier %q", key))
+	}
+	if in.Position < 1 {
+		return HierarchyLevelInput{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Position for tier %q must be >= 1", key))
+	}
+
+	tierRole := strings.ToUpper(strings.TrimSpace(in.TierRole))
+	if tierRole == "" {
+		if key == "batch" {
+			tierRole = TierRoleIntake
+		} else {
+			tierRole = TierRoleStructural
+		}
+	} else if tierRole != TierRoleStructural && tierRole != TierRoleIntake && tierRole != TierRoleTerm {
+		return HierarchyLevelInput{}, badRequestError(ErrCodeBadRequest, fmt.Sprintf("Invalid tier_role %q for tier %q", in.TierRole, key))
+	}
+
+	return HierarchyLevelInput{
+		Position:   in.Position,
+		Key:        key,
+		Label:      label,
+		IsRequired: in.IsRequired,
+		TierRole:   tierRole,
+	}, nil
 }

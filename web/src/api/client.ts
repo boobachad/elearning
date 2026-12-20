@@ -5,12 +5,11 @@ export type Role = components["schemas"]["Role"];
 export type AccountStatus = components["schemas"]["AccountStatus"];
 export type CurrentPersonResponse =
   components["schemas"]["CurrentPersonResponse"];
+export type WorkspaceSummaryResponse =
+  components["schemas"]["WorkspaceSummaryResponse"];
 export type PersonDashboard = components["schemas"]["PersonDashboard"];
 export type PersonSummary = components["schemas"]["PersonSummary"];
-export type AcademicGroupSummary =
-  components["schemas"]["AcademicGroupSummary"];
-export type SpecialGroupSummary = components["schemas"]["SpecialGroupSummary"];
-export type SessionActivityItem = components["schemas"]["SessionActivityItem"];
+export type PeopleListResponse = components["schemas"]["PeopleListResponse"];
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
 
 export type GroupLifecycleState = components["schemas"]["GroupLifecycleState"];
@@ -23,106 +22,33 @@ export type AcademicHierarchyLevelInput =
   components["schemas"]["AcademicHierarchyLevelInput"];
 export type AcademicHierarchyResponse =
   components["schemas"]["AcademicHierarchyResponse"];
-export type UpdateAcademicHierarchyRequest =
-  components["schemas"]["UpdateAcademicHierarchyRequest"];
 export type TierValueMap = components["schemas"]["TierValueMap"];
 export type AcademicGroup = components["schemas"]["AcademicGroup"];
 export type AcademicGroupDetail = components["schemas"]["AcademicGroupDetail"];
-export type AcademicGroupListResponse =
-  components["schemas"]["AcademicGroupListResponse"];
-export type CreateAcademicGroupRequest =
-  components["schemas"]["CreateAcademicGroupRequest"];
-export type BatchCreateAcademicGroupsRequest =
-  components["schemas"]["BatchCreateAcademicGroupsRequest"];
-export type BatchCreateAcademicGroupsResponse =
-  components["schemas"]["BatchCreateAcademicGroupsResponse"];
 export type TierLevelOptions = components["schemas"]["TierLevelOptions"];
-export type TierOptionsResponse = components["schemas"]["TierOptionsResponse"];
-export type AllocatedInstructor = components["schemas"]["AllocatedInstructor"];
-export type GroupSubjectSummary = components["schemas"]["GroupSubjectSummary"];
-export type BulkCloseAcademicGroupsRequest =
-  components["schemas"]["BulkCloseAcademicGroupsRequest"];
-export type BulkCloseAcademicGroupsResponse =
-  components["schemas"]["BulkCloseAcademicGroupsResponse"];
-export type BulkAssignInstructorsRequest =
-  components["schemas"]["BulkAssignInstructorsRequest"];
-export type BulkAssignInstructorsResponse =
-  components["schemas"]["BulkAssignInstructorsResponse"];
 export type RosterMember = components["schemas"]["RosterMember"];
 export type AcademicGroupRosterResponse =
   components["schemas"]["AcademicGroupRosterResponse"];
-export type AddRosterMemberRequest =
-  components["schemas"]["AddRosterMemberRequest"];
-export type CreateInitialPlacementRequest =
-  components["schemas"]["CreateInitialPlacementRequest"];
-export type PlacementTransitionRequest =
-  components["schemas"]["PlacementTransitionRequest"];
 export type PlacementCorrectionRequest =
   components["schemas"]["PlacementCorrectionRequest"];
-export type PlacementConcludeRequest =
-  components["schemas"]["PlacementConcludeRequest"];
-export type StudentPlacement = components["schemas"]["StudentPlacement"];
 export type SubBatchRef = components["schemas"]["SubBatchRef"];
 export type AcademicSubBatch = components["schemas"]["AcademicSubBatch"];
-export type AcademicSubBatchListResponse =
-  components["schemas"]["AcademicSubBatchListResponse"];
-export type CreateSubBatchRequest =
-  components["schemas"]["CreateSubBatchRequest"];
-export type UpdateSubBatchRequest =
-  components["schemas"]["UpdateSubBatchRequest"];
-export type SubBatchMembershipAssignmentItem =
-  components["schemas"]["SubBatchMembershipAssignmentItem"];
-export type AssignSubBatchMembershipsRequest =
-  components["schemas"]["AssignSubBatchMembershipsRequest"];
-export type AssignSubBatchMembershipsResponse =
-  components["schemas"]["AssignSubBatchMembershipsResponse"];
 export type SpecialGroup = components["schemas"]["SpecialGroup"];
 export type SpecialGroupDetail = components["schemas"]["SpecialGroupDetail"];
-export type SpecialGroupListResponse =
-  components["schemas"]["SpecialGroupListResponse"];
-export type SpecialGroupMember = components["schemas"]["SpecialGroupMember"];
-export type CreateSpecialGroupRequest =
-  components["schemas"]["CreateSpecialGroupRequest"];
 export type UpdateSpecialGroupRequest =
   components["schemas"]["UpdateSpecialGroupRequest"];
-export type AddSpecialGroupMembersRequest =
-  components["schemas"]["AddSpecialGroupMembersRequest"];
-export type AddSpecialGroupInstructorsRequest =
-  components["schemas"]["AddSpecialGroupInstructorsRequest"];
-export type SpecialGroupRosterMemberOp =
-  components["schemas"]["SpecialGroupRosterMemberOp"];
-export type SpecialGroupRosterMoveOp =
-  components["schemas"]["SpecialGroupRosterMoveOp"];
-export type SpecialGroupTargetRosterInput =
-  components["schemas"]["SpecialGroupTargetRosterInput"];
 export type PreviewSpecialGroupRosterOverhaulRequest =
   components["schemas"]["PreviewSpecialGroupRosterOverhaulRequest"];
-export type ApplySpecialGroupRosterOverhaulRequest =
-  components["schemas"]["ApplySpecialGroupRosterOverhaulRequest"];
-export type SpecialGroupRosterGroupDiff =
-  components["schemas"]["SpecialGroupRosterGroupDiff"];
 export type SpecialGroupRosterRowError =
   components["schemas"]["SpecialGroupRosterRowError"];
 export type PreviewSpecialGroupRosterOverhaulResponse =
   components["schemas"]["PreviewSpecialGroupRosterOverhaulResponse"];
-export type ApplySpecialGroupRosterOverhaulResponse =
-  components["schemas"]["ApplySpecialGroupRosterOverhaulResponse"];
 export type Subject = components["schemas"]["Subject"];
-export type SubjectListResponse = components["schemas"]["SubjectListResponse"];
-export type CreateSubjectRequest =
-  components["schemas"]["CreateSubjectRequest"];
-export type UpdateSubjectRequest =
-  components["schemas"]["UpdateSubjectRequest"];
-export type MapSubjectGroupsRequest =
-  components["schemas"]["MapSubjectGroupsRequest"];
-export type MapSubjectGroupsResponse =
-  components["schemas"]["MapSubjectGroupsResponse"];
 export type SessionGroupType = components["schemas"]["SessionGroupType"];
 export type SessionLifecycleState =
   components["schemas"]["SessionLifecycleState"];
 export type SessionLifecycleFilter =
   components["schemas"]["SessionLifecycleFilter"];
-export type FileUploadStatus = components["schemas"]["FileUploadStatus"];
 export type SessionGroupSummary = components["schemas"]["SessionGroupSummary"];
 export type TeachingSessionSummary =
   components["schemas"]["TeachingSessionSummary"];
@@ -130,75 +56,29 @@ export type TeachingSessionListResponse =
   components["schemas"]["TeachingSessionListResponse"];
 export type SessionCalendarDaySummary =
   components["schemas"]["SessionCalendarDaySummary"];
-export type SessionCalendarSummaryResponse =
-  components["schemas"]["SessionCalendarSummaryResponse"];
 export type SessionTextBlock = components["schemas"]["SessionTextBlock"];
-export type SessionTextBlockListResponse =
-  components["schemas"]["SessionTextBlockListResponse"];
 export type FileObject = components["schemas"]["FileObject"];
 export type MaterialSection = components["schemas"]["MaterialSection"];
 export type TeachingSessionDetail =
   components["schemas"]["TeachingSessionDetail"];
-export type CreateSessionRequest =
-  components["schemas"]["CreateSessionRequest"];
-export type UpdateSessionRequest =
-  components["schemas"]["UpdateSessionRequest"];
-export type UpdateSessionGroupsRequest =
-  components["schemas"]["UpdateSessionGroupsRequest"];
-export type CreateTextBlockRequest =
-  components["schemas"]["CreateTextBlockRequest"];
-export type UpdateTextBlockRequest =
-  components["schemas"]["UpdateTextBlockRequest"];
-export type ReorderTextBlocksRequest =
-  components["schemas"]["ReorderTextBlocksRequest"];
-export type CreateMaterialSectionRequest =
-  components["schemas"]["CreateMaterialSectionRequest"];
-export type UpdateMaterialSectionRequest =
-  components["schemas"]["UpdateMaterialSectionRequest"];
-export type PresignUploadRequest =
-  components["schemas"]["PresignUploadRequest"];
-export type PresignUploadResponse =
-  components["schemas"]["PresignUploadResponse"];
-export type CompleteUploadRequest =
-  components["schemas"]["CompleteUploadRequest"];
-export type PresignDownloadResponse =
-  components["schemas"]["PresignDownloadResponse"];
-export type MoveFileRequest = components["schemas"]["MoveFileRequest"];
 export type CsvOperation = components["schemas"]["CsvOperation"];
 export type ImportTemplateFormat =
   components["schemas"]["ImportTemplateFormat"];
 export type ParseSpreadsheetResponse =
   components["schemas"]["ParseSpreadsheetResponse"];
 export type ImportTemplate = components["schemas"]["ImportTemplate"];
-export type ImportTemplateListResponse =
-  components["schemas"]["ImportTemplateListResponse"];
-export type AutoCreateGroupPreview =
-  components["schemas"]["AutoCreateGroupPreview"];
-export type AutoCreateSubBatchPreview =
-  components["schemas"]["AutoCreateSubBatchPreview"];
-export type CohortTransitionSummary =
-  components["schemas"]["CohortTransitionSummary"];
 export type ImportPreflightRowStatus =
   components["schemas"]["ImportPreflightRowStatus"];
-export type ImportPreflightRow = components["schemas"]["ImportPreflightRow"];
 export type ImportPreflightResponse =
   components["schemas"]["ImportPreflightResponse"];
-export type PreflightImportRequest =
-  components["schemas"]["PreflightImportRequest"];
-export type ExecuteImportRequest =
-  components["schemas"]["ExecuteImportRequest"];
 export type ImportExecuteRowStatus =
   components["schemas"]["ImportExecuteRowStatus"];
-export type ImportExecuteRow = components["schemas"]["ImportExecuteRow"];
 export type ImportExecuteResponse =
   components["schemas"]["ImportExecuteResponse"];
-export type AuditOutcome = components["schemas"]["AuditOutcome"];
 export type AuditOutcomeFilter = components["schemas"]["AuditOutcomeFilter"];
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
 export type AuditLogListResponse =
   components["schemas"]["AuditLogListResponse"];
-
-export const NONE_TIER_VALUE = "__none__";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set([
@@ -271,6 +151,43 @@ export const apiClient = createClient<paths>({
   fetch: (request: Request) => globalThis.fetch(request),
 });
 
+export const SESSION_EXPIRED_EVENT = "elearn:session-expired";
+
+const SESSION_EXPIRY_EXEMPT_PATHS = new Set<string>([
+  "/api/v1/persons/me",
+  "/api/v1/auth/login",
+  "/api/v1/auth/google",
+  "/api/v1/auth/logout",
+]);
+
+let sessionExpiredDispatched = false;
+
+/** Resets the in-flight 401 session-expired deduplication latch after login or navigation. */
+export function resetSessionExpiredLatch(): void {
+  sessionExpiredDispatched = false;
+}
+
+function notifySessionExpiredIfNeeded(
+  status: number,
+  pathname: string,
+  schemaPath?: string,
+): void {
+  if (status !== 401 || typeof window === "undefined") {
+    return;
+  }
+  if (
+    SESSION_EXPIRY_EXEMPT_PATHS.has(pathname) ||
+    (schemaPath && SESSION_EXPIRY_EXEMPT_PATHS.has(schemaPath))
+  ) {
+    return;
+  }
+  if (sessionExpiredDispatched) {
+    return;
+  }
+  sessionExpiredDispatched = true;
+  window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+}
+
 apiClient.use({
   onRequest({ request, schemaPath }) {
     if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
@@ -286,6 +203,11 @@ apiClient.use({
     }
     return request;
   },
+  onResponse({ request, response, schemaPath }) {
+    const pathname = new URL(request.url, baseUrl).pathname;
+    notifySessionExpiredIfNeeded(response.status, pathname, schemaPath);
+    return response;
+  },
 });
 
 /** Uploads an .xlsx workbook via multipart/form-data to normalize into CSV text. */
@@ -298,32 +220,19 @@ export async function parseSpreadsheetImport(
   if (sheetName) {
     formData.append("sheet_name", sheetName);
   }
-  const headers = new Headers();
-  const csrfToken = readCookie("elearning_csrf");
-  if (csrfToken) {
-    headers.set("X-CSRF-Token", csrfToken);
-  }
-  const res = await globalThis.fetch(
-    `${baseUrl}/api/v1/imports/spreadsheet/parse`,
-    {
-      method: "POST",
-      body: formData,
-      headers,
-      credentials: "same-origin",
+  const res = await apiClient.POST("/api/v1/imports/spreadsheet/parse", {
+    body: {
+      file: "",
+      ...(sheetName !== undefined ? { sheet_name: sheetName } : {}),
     },
-  );
-  if (!res.ok) {
-    let errPayload: ErrorResponse | undefined;
-    try {
-      errPayload = (await res.json()) as ErrorResponse;
-    } catch {
-      errPayload = undefined;
-    }
+    bodySerializer: () => formData,
+  });
+  if (res.error || !res.data) {
     throw toApiRequestError(
-      res.status,
-      errPayload,
+      res.response.status,
+      res.error,
       "Unable to parse .xlsx spreadsheet.",
     );
   }
-  return (await res.json()) as ParseSpreadsheetResponse;
+  return res.data;
 }

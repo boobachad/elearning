@@ -1,36 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Eye, EyeOff, GraduationCap } from "lucide-react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { getGoogleIdentityClient } from "@/auth/googleIdentity";
+import { useThemeStore } from "@/stores/useThemeStore";
 import { ApiRequestError, apiClient, readCookie } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { AlertBanner } from "../components/AlertBanner";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 const GIS_SCRIPT_ID = "google-gsi-client";
 const GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
-
-interface GoogleCredentialResponse {
-  credential: string;
-}
-
-interface GoogleIdentityClient {
-  initialize: (config: {
-    client_id: string;
-    callback: (response: GoogleCredentialResponse) => void;
-  }) => void;
-  prompt: () => void;
-  renderButton?: (
-    parent: HTMLElement,
-    options: Record<string, unknown>,
-  ) => void;
-}
-
-interface GoogleWindow extends Window {
-  google?: {
-    accounts?: {
-      id?: GoogleIdentityClient;
-    };
-  };
-}
 
 type PendingTakeover =
   | {
@@ -66,25 +52,33 @@ function mapLoginError(err: unknown): string {
   return "Unable to sign in. Try again.";
 }
 
-/** USWDS single-card sign-in page with Google SSO, optional password login, and 409 takeover. */
+/** Focused, refined institutional sign-in page with Google SSO, password auth, theme toggle, and 409 takeover. */
 export function LoginPage() {
   const { isAuthenticated, isLoading, loginWithGoogle, loginWithPassword } =
     useAuth();
+  const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sessionExpiredReason = searchParams.get("reason") === "session_expired";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [gisUnavailable, setGisUnavailable] = useState(false);
+  const [gisReady, setGisReady] = useState(
+    () => typeof window !== "undefined" && Boolean(getGoogleIdentityClient()),
+  );
   const [pendingTakeover, setPendingTakeover] =
     useState<PendingTakeover | null>(null);
+  const googleBtnContainerRef = useRef<HTMLDivElement | null>(null);
+  const initializedClientIdRef = useRef<string>("");
 
-  const { data: authConfig } = useQuery({
+  const authConfigQuery = useQuery({
     queryKey: ["auth", "config"],
-    queryFn: async () => {
-      const res = await apiClient.GET("/api/v1/auth/config");
+    queryFn: async ({ signal }) => {
+      const res = await apiClient.GET("/api/v1/auth/config", { signal });
       if (res.error || !res.data) {
         return null;
       }
@@ -95,90 +89,199 @@ export function LoginPage() {
   });
 
   const googleClientId = (
-    authConfig?.google_client_id ??
+    authConfigQuery.data?.google_client_id ??
     import.meta.env.VITE_GOOGLE_CLIENT_ID ??
     ""
   ).trim();
+
+  const googleMutation = useMutation({
+    mutationFn: ({
+      credential,
+      gCsrfToken,
+      force,
+    }: {
+      credential: string;
+      gCsrfToken: string;
+      force: boolean;
+    }) => loginWithGoogle(credential, gCsrfToken, force),
+    onSuccess: () => {
+      setPendingTakeover(null);
+      void navigate("/", { replace: true });
+    },
+    onError: (err, vars) => {
+      if (
+        !vars.force &&
+        err instanceof ApiRequestError &&
+        err.status === 409 &&
+        err.code === "SESSION_ALREADY_ACTIVE"
+      ) {
+        setPendingTakeover({
+          kind: "google",
+          credential: vars.credential,
+          gCsrfToken: vars.gCsrfToken,
+        });
+        return;
+      }
+      setPendingTakeover(null);
+      setErrorMessage(mapLoginError(err));
+    },
+  });
+
+  const passwordMutation = useMutation({
+    mutationFn: ({
+      email: submitEmail,
+      password: submitPassword,
+      force,
+    }: {
+      email: string;
+      password: string;
+      force: boolean;
+    }) => loginWithPassword(submitEmail, submitPassword, force),
+    onSuccess: () => {
+      setPendingTakeover(null);
+      void navigate("/", { replace: true });
+    },
+    onError: (err, vars) => {
+      if (
+        err instanceof ApiRequestError &&
+        err.status === 409 &&
+        err.code === "SESSION_ALREADY_ACTIVE"
+      ) {
+        if (vars.force) {
+          setPendingTakeover(null);
+          setErrorMessage(mapLoginError(err));
+          return;
+        }
+        setPendingTakeover({
+          kind: "password",
+          email: vars.email,
+          password: vars.password,
+        });
+        return;
+      }
+      if (vars.force) {
+        setPendingTakeover(null);
+      }
+      setErrorMessage(mapLoginError(err));
+    },
+  });
+
+  const submitting = googleMutation.isPending || passwordMutation.isPending;
+
+  const { mutate: mutateGoogle } = googleMutation;
+
+  const submitGoogleCredential = useCallback(
+    (credential: string, gCsrfToken: string, force: boolean) => {
+      setErrorMessage(null);
+      setInfoMessage(null);
+      mutateGoogle({ credential, gCsrfToken, force });
+    },
+    [mutateGoogle],
+  );
+
+  const submitGoogleCredentialRef = useRef(submitGoogleCredential);
+  submitGoogleCredentialRef.current = submitGoogleCredential;
 
   useEffect(() => {
     if (!googleClientId || typeof document === "undefined") {
       return;
     }
-    if ((window as GoogleWindow).google?.accounts?.id) {
+    if (getGoogleIdentityClient()) {
+      setGisReady(true);
       return;
     }
-    if (document.getElementById(GIS_SCRIPT_ID)) {
-      return;
+    const existing = document.getElementById(GIS_SCRIPT_ID);
+    let script = existing instanceof HTMLScriptElement ? existing : null;
+    const handleLoad = () => setGisReady(true);
+    const handleError = () => setGisUnavailable(true);
+
+    if (!script) {
+      script = document.createElement("script");
+      script.id = GIS_SCRIPT_ID;
+      script.src = GIS_SCRIPT_SRC;
+      script.async = true;
+      script.addEventListener("load", handleLoad);
+      script.addEventListener("error", handleError);
+      document.head.appendChild(script);
+    } else {
+      script.addEventListener("load", handleLoad);
+      script.addEventListener("error", handleError);
     }
-    const script = document.createElement("script");
-    script.id = GIS_SCRIPT_ID;
-    script.src = GIS_SCRIPT_SRC;
-    script.async = true;
-    document.head.appendChild(script);
+    return () => {
+      script?.removeEventListener("load", handleLoad);
+      script?.removeEventListener("error", handleError);
+    };
   }, [googleClientId]);
 
-  const submitGoogleCredential = useCallback(
-    async (credential: string, gCsrfToken: string, force: boolean) => {
-      setSubmitting(true);
-      setErrorMessage(null);
-      setInfoMessage(null);
-      try {
-        await loginWithGoogle(credential, gCsrfToken, force);
-        setPendingTakeover(null);
-        navigate("/", { replace: true });
-      } catch (err) {
-        if (
-          err instanceof ApiRequestError &&
-          err.status === 409 &&
-          err.code === "SESSION_ALREADY_ACTIVE"
-        ) {
-          setPendingTakeover({ kind: "google", credential, gCsrfToken });
-          return;
-        }
-        setPendingTakeover(null);
-        setErrorMessage(mapLoginError(err));
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [loginWithGoogle, navigate],
-  );
+  const readyToRenderCard =
+    !isLoading && !authConfigQuery.isPending && !isAuthenticated;
+  const showGisButton =
+    gisReady && typeof getGoogleIdentityClient()?.renderButton === "function";
 
-  const handleGoogleSignIn = () => {
+  useEffect(() => {
+    if (!readyToRenderCard || !googleClientId || !gisReady || pendingTakeover) {
+      return;
+    }
+    const gis = getGoogleIdentityClient();
+    if (!gis) {
+      return;
+    }
+    if (initializedClientIdRef.current !== googleClientId) {
+      gis.initialize({
+        client_id: googleClientId,
+        auto_select: false,
+        use_fedcm_for_button: true,
+        callback: (response) => {
+          const tokenFromCookie = readCookie("g_csrf_token") ?? "";
+          void submitGoogleCredentialRef.current(
+            response.credential,
+            tokenFromCookie,
+            false,
+          );
+        },
+      });
+      initializedClientIdRef.current = googleClientId;
+    }
+    if (
+      googleBtnContainerRef.current &&
+      typeof gis.renderButton === "function"
+    ) {
+      googleBtnContainerRef.current.replaceChildren();
+      gis.renderButton(googleBtnContainerRef.current, {
+        theme: resolvedTheme === "dark" ? "filled_black" : "outline",
+        size: "large",
+        text: "continue_with",
+        width: Math.min(
+          340,
+          Math.max(240, googleBtnContainerRef.current.clientWidth || 320),
+        ),
+      });
+    }
+  }, [
+    googleClientId,
+    gisReady,
+    pendingTakeover,
+    readyToRenderCard,
+    resolvedTheme,
+  ]);
+
+  const handleGoogleSignInFallback = () => {
     setErrorMessage(null);
     setInfoMessage(null);
     if (!googleClientId) {
-      setInfoMessage(
-        "Google sign-in is not configured in this build. Use your email and password below.",
-      );
       return;
     }
-
-    const gis = (window as GoogleWindow).google?.accounts?.id;
+    const gis = getGoogleIdentityClient();
     if (!gis) {
       setInfoMessage(
-        "Google sign-in is unavailable in this browser session. Use your email and password below.",
+        "Google sign-in is unavailable in this network environment. Use your email and password below.",
       );
       return;
     }
-
-    const gCsrfToken = readCookie("g_csrf_token") ?? "";
-
-    gis.initialize({
-      client_id: googleClientId,
-      callback: (response) => {
-        const tokenFromCookie = readCookie("g_csrf_token") ?? gCsrfToken;
-        void submitGoogleCredential(
-          response.credential,
-          tokenFromCookie,
-          false,
-        );
-      },
-    });
     gis.prompt();
   };
 
-  const handlePasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
     setInfoMessage(null);
@@ -189,36 +292,19 @@ export function LoginPage() {
       return;
     }
 
-    setSubmitting(true);
-    try {
-      await loginWithPassword(trimmedEmail, password, false);
-      setPendingTakeover(null);
-      navigate("/", { replace: true });
-    } catch (err) {
-      if (
-        err instanceof ApiRequestError &&
-        err.status === 409 &&
-        err.code === "SESSION_ALREADY_ACTIVE"
-      ) {
-        setPendingTakeover({
-          kind: "password",
-          email: trimmedEmail,
-          password,
-        });
-        return;
-      }
-      setErrorMessage(mapLoginError(err));
-    } finally {
-      setSubmitting(false);
-    }
+    passwordMutation.mutate({
+      email: trimmedEmail,
+      password,
+      force: false,
+    });
   };
 
-  const handleForceTakeover = async () => {
+  const handleForceTakeover = () => {
     if (!pendingTakeover || submitting) {
       return;
     }
     if (pendingTakeover.kind === "google") {
-      await submitGoogleCredential(
+      submitGoogleCredential(
         pendingTakeover.credential,
         pendingTakeover.gCsrfToken,
         true,
@@ -226,44 +312,67 @@ export function LoginPage() {
       return;
     }
 
-    setSubmitting(true);
     setErrorMessage(null);
-    try {
-      await loginWithPassword(
-        pendingTakeover.email,
-        pendingTakeover.password,
-        true,
-      );
-      setPendingTakeover(null);
-      navigate("/", { replace: true });
-    } catch (err) {
-      setPendingTakeover(null);
-      setErrorMessage(mapLoginError(err));
-    } finally {
-      setSubmitting(false);
-    }
+    passwordMutation.mutate({
+      email: pendingTakeover.email,
+      password: pendingTakeover.password,
+      force: true,
+    });
   };
 
   if (!isLoading && isAuthenticated) {
     return <Navigate to="/" replace />;
   }
 
+  if (isLoading || authConfigQuery.isPending) {
+    return (
+      <section
+        className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-12"
+        aria-busy="true"
+        aria-label="Loading sign-in"
+      >
+        <div className="card-surface w-full max-w-sm space-y-3 p-6">
+          <div className="h-5 w-24 rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+          <div className="h-9 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+          <div className="h-9 w-full rounded-xs bg-surface-muted animate-pulse motion-reduce:animate-none" />
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-canvas px-4 py-12 text-ink-body flex flex-col items-center justify-center">
-      <div className="w-full max-w-[460px] space-y-4">
-        <div className="text-center">
-          <span className="text-lg font-semibold tracking-tight text-ink-strong">
-            elearning
+    <div className="flex min-h-dvh flex-col bg-canvas text-ink-body">
+      <header className="flex items-center justify-between px-5 py-4 sm:px-8">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-primary text-surface shadow-primary">
+            <GraduationCap className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <span className="font-display text-lg font-medium tracking-tight text-ink-strong">
+            eLearn
           </span>
         </div>
+        <ThemeToggle variant="compact" />
+      </header>
 
-        <main className="rounded-md border border-border-hairline bg-surface p-6 sm:p-8 space-y-6">
-          <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">
-            Sign in
-          </h1>
+      <div className="flex flex-1 items-center justify-center px-4 py-8">
+        <main className="card-surface w-full max-w-sm space-y-6 p-6 sm:p-8">
+          <div className="space-y-1.5">
+            <p className="eyebrow-label">Academic Workspace</p>
+            <h1 className="page-title text-2xl">Sign in</h1>
+            <p className="text-sm text-ink-muted">
+              Use your institutional account to continue.
+            </p>
+          </div>
 
           {errorMessage ? (
             <AlertBanner variant="error" message={errorMessage} />
+          ) : null}
+
+          {!errorMessage && !infoMessage && sessionExpiredReason ? (
+            <AlertBanner
+              variant="info"
+              message="Your session expired. Sign in again to continue."
+            />
           ) : null}
 
           {infoMessage ? (
@@ -282,7 +391,7 @@ export function LoginPage() {
                     onClick={() => {
                       void handleForceTakeover();
                     }}
-                    className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="btn-tactile inline-flex h-9 items-center justify-center rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     End other session &amp; sign in
                   </button>
@@ -292,7 +401,7 @@ export function LoginPage() {
                     onClick={() => {
                       setPendingTakeover(null);
                     }}
-                    className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="btn-tactile inline-flex h-9 items-center justify-center rounded-sm border border-border-control bg-surface px-3.5 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     Cancel
                   </button>
@@ -301,38 +410,53 @@ export function LoginPage() {
             />
           ) : (
             <>
-              <div>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleGoogleSignIn}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                >
-                  Continue with Google
-                </button>
-              </div>
+              {googleClientId ? (
+                <>
+                  {gisUnavailable ? (
+                    <AlertBanner
+                      variant="info"
+                      message="Google sign-in is unreachable right now. Use your email and password below."
+                    />
+                  ) : (
+                    <div className="min-h-10">
+                      <div
+                        ref={googleBtnContainerRef}
+                        className={
+                          showGisButton
+                            ? "flex min-h-10 items-center justify-center"
+                            : "hidden"
+                        }
+                      />
+                      {!showGisButton ? (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={handleGoogleSignInFallback}
+                          className="btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        >
+                          Continue with Google
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
 
-              <div className="relative flex items-center py-1">
-                <div className="grow border-t border-border-hairline" />
-                <span className="mx-3 text-xs font-medium uppercase tracking-wide text-ink-muted">
-                  or
-                </span>
-                <div className="grow border-t border-border-hairline" />
-              </div>
+                  <div className="relative flex items-center">
+                    <div className="grow border-t border-border-hairline" />
+                    <span className="mx-3 text-xs text-ink-muted">or</span>
+                    <div className="grow border-t border-border-hairline" />
+                  </div>
+                </>
+              ) : null}
 
               <form
                 onSubmit={handlePasswordSubmit}
                 className="space-y-4"
                 noValidate
               >
-                <h2 className="text-sm font-semibold text-ink-strong">
-                  Sign in with password
-                </h2>
-
                 <div className="space-y-1.5">
                   <label
                     htmlFor="login-email"
-                    className="block text-sm font-medium text-ink-strong"
+                    className="block text-xs font-medium text-ink-strong"
                   >
                     Email
                   </label>
@@ -340,14 +464,17 @@ export function LoginPage() {
                     id="login-email"
                     name="email"
                     type="email"
+                    inputMode="email"
+                    enterKeyHint="next"
                     autoComplete="email"
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
+                    placeholder="name@institution.edu"
                     required
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
-                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted/70 transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 </div>
 
@@ -355,7 +482,7 @@ export function LoginPage() {
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="login-password"
-                      className="block text-sm font-medium text-ink-strong"
+                      className="block text-xs font-medium text-ink-strong"
                     >
                       Password
                     </label>
@@ -366,35 +493,59 @@ export function LoginPage() {
                         showPassword ? "Hide password" : "Show password"
                       }
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="text-xs font-medium text-primary hover:text-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      className="inline-flex items-center gap-1 rounded-xs px-1 py-0.5 text-xs font-medium text-ink-muted transition-colors duration-150 hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     >
-                      {showPassword ? "Hide" : "Show"}
+                      {showPassword ? (
+                        <EyeOff
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Eye
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{showPassword ? "Hide" : "Show"}</span>
                     </button>
                   </div>
                   <input
                     id="login-password"
                     name="password"
                     type={showPassword ? "text" : "password"}
+                    enterKeyHint="go"
                     autoComplete="current-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="Enter your password"
                     required
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
-                    className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted/70 transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  className={
+                    googleClientId
+                      ? "btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      : "btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  }
                 >
-                  Sign in
+                  {submitting ? "Signing in..." : "Sign in"}
                 </button>
               </form>
             </>
           )}
         </main>
       </div>
+
+      <footer className="px-4 py-5 text-center text-xs text-ink-muted">
+        Need access? Contact your administrator.
+      </footer>
     </div>
   );
 }

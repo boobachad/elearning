@@ -5,6 +5,8 @@ import {
   toApiRequestError,
 } from "../api/client";
 
+export const NONE_TIER_VALUE = "__none__";
+export const NONE_SUB_BATCH_VALUE = "__none__";
 export const ACADEMIC_GROUPS_PAGE_SIZE = 200;
 const ACADEMIC_GROUPS_BATCH_LIMIT = 500;
 
@@ -63,8 +65,11 @@ export function formatBasketGroupLabel(
     leafLabel = segments.slice(-2).join(" / ");
     upperPrefix = segments.slice(0, -2).join(" / ");
   } else if (segments.length === 2) {
-    leafLabel = segments[1];
-    upperPrefix = segments[0];
+    const [first, second] = segments;
+    if (first !== undefined && second !== undefined) {
+      leafLabel = second;
+      upperPrefix = first;
+    }
   }
 
   return { leafLabel, upperPrefix, intakeValue };
@@ -87,18 +92,21 @@ export async function fetchAllAcademicGroups(
     const res = await apiClient.GET("/api/v1/academic-groups", {
       params: {
         query: {
-          tier: filter.tier && filter.tier.length > 0 ? filter.tier : undefined,
-          lifecycle:
-            filter.lifecycle && filter.lifecycle !== "ALL"
-              ? filter.lifecycle
-              : undefined,
-          has_active_students: filter.has_active_students,
-          q: filter.q || undefined,
+          ...(filter.tier && filter.tier.length > 0
+            ? { tier: filter.tier }
+            : {}),
+          ...(filter.lifecycle && filter.lifecycle !== "ALL"
+            ? { lifecycle: filter.lifecycle }
+            : {}),
+          ...(filter.has_active_students !== undefined
+            ? { has_active_students: filter.has_active_students }
+            : {}),
+          ...(filter.q ? { q: filter.q } : {}),
           limit: ACADEMIC_GROUPS_BATCH_LIMIT,
-          offset: offset > 0 ? offset : undefined,
+          ...(offset > 0 ? { offset } : {}),
         },
       },
-      signal,
+      ...(signal !== undefined ? { signal } : {}),
     });
     if (res.error || !res.data) {
       throw toApiRequestError(res.response.status, res.error, errorMessage);

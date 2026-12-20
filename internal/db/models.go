@@ -81,6 +81,7 @@ type AuditLog struct {
 	Metadata        []byte             `json:"metadata"`
 	RequestID       string             `json:"request_id"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	SearchText      *string            `json:"search_text"`
 }
 
 type EmployeeAffiliation struct {
@@ -119,7 +120,7 @@ type Person struct {
 	Email         string             `json:"email"`
 	Phone         *string            `json:"phone"`
 	AccountStatus string             `json:"account_status"`
-	PasswordHash  *string            `json:"password_hash"`
+	PasswordHash  *string            `json:"-"`
 	GoogleSub     *string            `json:"google_sub"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
@@ -134,7 +135,7 @@ type PersonRole struct {
 type PersonSession struct {
 	ID            pgtype.UUID        `json:"id"`
 	PersonID      pgtype.UUID        `json:"person_id"`
-	TokenHash     []byte             `json:"token_hash"`
+	TokenHash     []byte             `json:"-"`
 	ActiveRole    string             `json:"active_role"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`

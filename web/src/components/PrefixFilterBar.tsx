@@ -1,13 +1,19 @@
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import {
-  type AcademicHierarchyLevel,
-  type GroupLifecycleFilter,
-  NONE_TIER_VALUE,
-  type TierLevelOptions,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { NONE_TIER_VALUE } from "@/lib/academicGroups";
+import type {
+  AcademicHierarchyLevel,
+  GroupLifecycleFilter,
+  TierLevelOptions,
 } from "../api/client";
 import { AlertBanner } from "./AlertBanner";
-import { Combobox, type ComboboxOption } from "./Combobox";
 
 export type TierSelectionMap = Record<string, string>;
 
@@ -22,15 +28,15 @@ export interface PrefixFilterBarProps {
   onHasActiveStudentsChange?: (next: boolean) => void;
   searchQuery: string;
   onSearchQueryChange: (nextQuery: string) => void;
-  totalResults?: number;
+  totalResults?: number | undefined;
   isLoading?: boolean;
   noticeMessage?: string | null;
   onDismissNotice?: () => void;
   canManage?: boolean;
   roleAdaptive?: boolean;
-  unfilteredTotalCount?: number;
+  unfilteredTotalCount?: number | undefined;
   compact?: boolean;
-  actions?: ReactNode;
+  actions?: ReactNode | undefined;
 }
 
 const LIFECYCLE_OPTIONS: ReadonlyArray<{
@@ -83,28 +89,6 @@ export function reconcileCompatibleTiers(
   }
 
   return { nextTiers, clearedLabels };
-}
-
-function filterDialogRef(dialog: HTMLDialogElement | null) {
-  if (!dialog) {
-    return;
-  }
-  if (!dialog.open) {
-    if (typeof dialog.showModal === "function") {
-      dialog.showModal();
-    } else {
-      dialog.setAttribute("open", "");
-    }
-  }
-  return () => {
-    if (dialog.open) {
-      if (typeof dialog.close === "function") {
-        dialog.close();
-      } else {
-        dialog.removeAttribute("open");
-      }
-    }
-  };
 }
 
 /** Faceted dynamic prefix combobox bar with lifecycle filter, chips, and zero-result recovery. */
@@ -245,7 +229,11 @@ export function PrefixFilterBar({
     onHasActiveStudentsChange?.(false);
   };
 
-  const hasAnyFilterApplied = hasAnyActiveFilter;
+  const hasNonDefaultFilter =
+    activeTierEntries.length > 0 ||
+    (lifecycle !== "ALL" && lifecycle !== "OPEN") ||
+    searchQuery.trim() !== "" ||
+    hasActiveStudents;
 
   const renderTierCombobox = (
     level: AcademicHierarchyLevel,
@@ -361,7 +349,7 @@ export function PrefixFilterBar({
               <button
                 type="button"
                 onClick={() => setAllTiersOpen(true)}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="inline-flex h-9 shrink-0 items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <SlidersHorizontal
                   className="h-4 w-4 text-ink-muted"
@@ -408,7 +396,7 @@ export function PrefixFilterBar({
                 </span>
                 <fieldset
                   aria-label="Lifecycle"
-                  className="inline-flex flex-wrap rounded-sm border border-border-control bg-surface-muted p-0.5"
+                  className="inline-flex h-9 items-center gap-0.5 rounded-sm border border-border-hairline bg-surface-muted p-0.5"
                 >
                   <legend className="sr-only">Lifecycle</legend>
                   {LIFECYCLE_OPTIONS.map((option) => {
@@ -419,10 +407,10 @@ export function PrefixFilterBar({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onLifecycleChange(option.value)}
-                        className={`whitespace-nowrap rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                        className={`inline-flex h-full items-center whitespace-nowrap rounded-xs px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                           active
-                            ? "bg-primary text-surface"
-                            : "text-ink-strong hover:bg-surface"
+                            ? "border border-border-hairline bg-surface text-ink-strong shadow-control"
+                            : "border border-transparent text-ink-muted hover:text-ink-strong"
                         }`}
                       >
                         {option.label}
@@ -433,7 +421,7 @@ export function PrefixFilterBar({
               </div>
 
               {onHasActiveStudentsChange ? (
-                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted">
+                <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted">
                   <input
                     type="checkbox"
                     checked={hasActiveStudents === true}
@@ -468,7 +456,7 @@ export function PrefixFilterBar({
                   value={searchQuery}
                   onChange={(event) => onSearchQueryChange(event.target.value)}
                   placeholder="Search tier path or ID"
-                  className="h-10 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  className="h-9 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
               </div>
             </div>
@@ -476,48 +464,48 @@ export function PrefixFilterBar({
         ) : null}
       </div>
 
-      {!compact && actions ? (
+      {(!compact && actions) || hasAnyActiveFilter ? (
         <div
-          className={`flex-wrap items-center justify-end gap-2 border-t border-border-hairline pt-3 ${
-            mobileFiltersOpen || totalResults === 0 ? "flex" : "hidden md:flex"
+          className={`flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3 ${
+            mobileFiltersOpen || (!compact && actions && totalResults === 0)
+              ? "flex"
+              : "hidden md:flex"
           }`}
         >
-          {actions}
-        </div>
-      ) : null}
-
-      {hasAnyActiveFilter ? (
-        <div
-          className={`flex-wrap items-center gap-2 border-t border-border-hairline pt-3 ${
-            mobileFiltersOpen ? "flex" : "hidden md:flex"
-          }`}
-        >
-          {activeTierEntries.map(({ level, displayValue }) => (
-            <span
-              key={level.key}
-              className="inline-flex items-center gap-1.5 rounded-xs border border-border-hairline bg-surface-tint px-2.5 py-1 text-xs font-medium text-ink-strong"
-            >
-              <span>
-                {level.label}: {displayValue}
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTierEntries.map(({ level, displayValue }) => (
+              <span
+                key={level.key}
+                className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-hairline bg-surface-tint px-2.5 text-xs font-medium text-ink-strong"
+              >
+                <span>
+                  {level.label}: {displayValue}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${level.label}: ${displayValue}`}
+                  onClick={() => handleTierUpdate(level.key, "")}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:bg-primary-soft hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
               </span>
+            ))}
+
+            {hasNonDefaultFilter ? (
               <button
                 type="button"
-                aria-label={`Remove ${level.label}: ${displayValue}`}
-                onClick={() => handleTierUpdate(level.key, "")}
-                className="inline-flex h-4 w-4 items-center justify-center rounded-xs text-ink-muted hover:bg-primary-soft hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                onClick={handleClearAll}
+                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
-                <X className="h-3 w-3" aria-hidden="true" />
+                Clear all
               </button>
-            </span>
-          ))}
+            ) : null}
+          </div>
 
-          <button
-            type="button"
-            onClick={handleClearAll}
-            className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            Clear all
-          </button>
+          {!compact && actions ? (
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          ) : null}
         </div>
       ) : null}
 
@@ -539,7 +527,7 @@ export function PrefixFilterBar({
         />
       ) : null}
 
-      {totalResults === 0 && !isLoading && hasAnyFilterApplied ? (
+      {totalResults === 0 && !isLoading && hasNonDefaultFilter ? (
         <AlertBanner
           variant="warning"
           message="No academic groups match the current filters."
@@ -559,7 +547,7 @@ export function PrefixFilterBar({
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover"
+                className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
               >
                 Clear all filters
               </button>
@@ -568,16 +556,25 @@ export function PrefixFilterBar({
         />
       ) : null}
 
-      {allTiersOpen && extraLevels.length > 0 ? (
-        <dialog
-          ref={filterDialogRef}
-          aria-label={`All tiers (${visibleLevels.length})`}
-          onCancel={(event) => {
-            event.preventDefault();
+      <Dialog
+        open={allTiersOpen && extraLevels.length > 0}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
             setAllTiersOpen(false);
-          }}
-          className="m-auto w-full max-w-xl rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover backdrop:bg-ink-strong/40 overscroll-contain"
+          }
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          aria-label={`All tiers (${visibleLevels.length})`}
+          className="m-auto w-full max-w-xl rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
         >
+          <DialogTitle className="sr-only">
+            {`All tiers (${visibleLevels.length})`}
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            Filter academic groups across all hierarchy tiers
+          </DialogDescription>
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-border-hairline pb-3">
               <h2 className="text-lg font-semibold text-ink-strong">
@@ -616,8 +613,8 @@ export function PrefixFilterBar({
               </button>
             </div>
           </div>
-        </dialog>
-      ) : null}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

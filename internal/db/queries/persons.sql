@@ -62,6 +62,33 @@ UPDATE persons
 SET account_status = 'DEACTIVATED', updated_at = now()
 WHERE id = $1;
 
+-- name: ReactivatePersonRecord :exec
+UPDATE persons
+SET account_status = 'ACTIVE', updated_at = now()
+WHERE id = $1;
+
+-- name: UpdatePersonRecord :exec
+UPDATE persons
+SET name = $2,
+    email = $3,
+    phone = CASE WHEN sqlc.arg(update_phone)::boolean THEN $4 ELSE phone END,
+    google_sub = CASE WHEN sqlc.arg(clear_google_sub)::boolean THEN NULL ELSE google_sub END,
+    password_hash = CASE WHEN sqlc.arg(clear_password_hash)::boolean THEN NULL ELSE password_hash END,
+    updated_at = now()
+WHERE id = $1;
+
+-- name: UpsertStudentAffiliation :exec
+INSERT INTO student_affiliations (person_id, enrollment_number)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE
+SET enrollment_number = EXCLUDED.enrollment_number;
+
+-- name: UpsertEmployeeAffiliation :exec
+INSERT INTO employee_affiliations (person_id, employee_id)
+VALUES ($1, $2)
+ON CONFLICT (person_id) DO UPDATE
+SET employee_id = EXCLUDED.employee_id;
+
 -- name: CreatePersonRecord :one
 INSERT INTO persons (name, email, phone, account_status)
 VALUES ($1, $2, $3, 'ACTIVE')
@@ -159,7 +186,7 @@ WHERE s.token_hash = $1
       WHERE pr.person_id = s.person_id AND pr.role = s.active_role
   );
 
--- name: TouchPersonSession :exec
+-- name: TouchPersonSession :execrows
 UPDATE person_sessions
 SET last_seen_at = now(),
     idle_expires_at = LEAST(
@@ -167,7 +194,8 @@ SET last_seen_at = now(),
         created_at + make_interval(secs => sqlc.arg(max_ttl_secs)::double precision)
     )
 WHERE id = $1
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+  AND idle_expires_at > now();
 
 -- name: RevokeSessionByID :exec
 UPDATE person_sessions
@@ -175,11 +203,13 @@ SET revoked_at = now()
 WHERE id = $1
   AND revoked_at IS NULL;
 
--- name: UpdateSessionActiveRole :exec
+-- name: UpdateSessionActiveRole :one
 UPDATE person_sessions
 SET active_role = $2
 WHERE id = $1
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+  AND idle_expires_at > now()
+RETURNING created_at, last_seen_at, idle_expires_at;
 
 -- name: ListPersonSessions :many
 SELECT id, active_role, created_at, last_seen_at, idle_expires_at, revoked_at
@@ -189,15 +219,50 @@ ORDER BY created_at DESC
 LIMIT 20;
 
 -- name: ListPeopleDirectory :many
+WITH paged AS (
+    SELECT
+        p.id,
+        p.name,
+        p.email,
+        p.phone,
+        p.account_status,
+        (p.google_sub IS NOT NULL)::boolean AS google_linked,
+        sa.enrollment_number,
+        ea.employee_id,
+        p.created_at
+    FROM persons p
+    LEFT JOIN student_affiliations sa ON sa.person_id = p.id
+    LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
+    WHERE (sqlc.narg(status)::text IS NULL OR p.account_status = sqlc.narg(status)::text)
+      AND (
+          sqlc.narg(role)::text IS NULL
+          OR EXISTS (
+              SELECT 1
+              FROM person_roles prf
+              WHERE prf.person_id = p.id
+                AND prf.role = sqlc.narg(role)::text
+          )
+      )
+      AND (
+          sqlc.narg(search_like)::text IS NULL
+          OR p.name ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+          OR p.email ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+          OR sa.enrollment_number ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+          OR ea.employee_id ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      )
+    ORDER BY lower(p.name) ASC, p.created_at ASC, p.id ASC
+    LIMIT sqlc.arg(page_limit)::int
+    OFFSET sqlc.arg(page_offset)::int
+)
 SELECT
     p.id,
     p.name,
     p.email,
     p.phone,
     p.account_status,
-    (p.google_sub IS NOT NULL)::boolean AS google_linked,
-    sa.enrollment_number,
-    ea.employee_id,
+    p.google_linked,
+    p.enrollment_number,
+    p.employee_id,
     p.created_at,
     COALESCE(
         ARRAY(
@@ -215,6 +280,11 @@ SELECT
         ),
         ARRAY[]::text[]
     )::text[] AS roles
+FROM paged p
+ORDER BY lower(p.name) ASC, p.created_at ASC, p.id ASC;
+
+-- name: CountPeopleDirectory :one
+SELECT count(*)::int
 FROM persons p
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
@@ -232,10 +302,14 @@ WHERE (sqlc.narg(status)::text IS NULL OR p.account_status = sqlc.narg(status)::
       sqlc.narg(search_like)::text IS NULL
       OR p.name ILIKE sqlc.narg(search_like)::text ESCAPE '\'
       OR p.email ILIKE sqlc.narg(search_like)::text ESCAPE '\'
-      OR COALESCE(sa.enrollment_number, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
-      OR COALESCE(ea.employee_id, '') ILIKE sqlc.narg(search_like)::text ESCAPE '\'
-  )
-ORDER BY lower(p.name) ASC, p.created_at ASC;
+      OR sa.enrollment_number ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+      OR ea.employee_id ILIKE sqlc.narg(search_like)::text ESCAPE '\'
+  );
+
+-- name: PruneOldPersonSessions :execrows
+DELETE FROM person_sessions
+WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+   OR idle_expires_at < $1;
 
 -- name: GetPersonsStatusByIDs :many
 SELECT id, account_status
@@ -257,3 +331,29 @@ WHERE lower(p.email) = ANY(sqlc.arg(identifiers)::text[])
    OR lower(sa.enrollment_number) = ANY(sqlc.arg(identifiers)::text[])
    OR lower(ea.employee_id) = ANY(sqlc.arg(identifiers)::text[])
 ORDER BY p.id ASC;
+
+-- name: CountCleanSlateRecords :one
+SELECT (
+    (SELECT COUNT(*) FROM persons) +
+    (SELECT COUNT(*) FROM person_roles) +
+    (SELECT COUNT(*) FROM academic_hierarchy_levels) +
+    (SELECT COUNT(*) FROM academic_groups) +
+    (SELECT COUNT(*) FROM special_groups) +
+    (SELECT COUNT(*) FROM subjects) +
+    (SELECT COUNT(*) FROM teaching_sessions) +
+    (SELECT COUNT(*) FROM audit_logs)
+)::bigint AS total_count;
+
+-- name: GetPersonByEmailExact :one
+SELECT
+    id,
+    name,
+    email,
+    phone,
+    account_status,
+    password_hash,
+    google_sub,
+    created_at,
+    updated_at
+FROM persons
+WHERE lower(email) = lower($1);

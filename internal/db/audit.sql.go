@@ -18,14 +18,10 @@ WHERE ($1::text IS NULL OR outcome = $1::text)
   AND ($2::text IS NULL OR operation LIKE $2::text ESCAPE '\')
   AND (
       $3::text IS NULL
-      OR actor_name ILIKE $3::text ESCAPE '\'
-      OR actor_email ILIKE $3::text ESCAPE '\'
-      OR operation ILIKE $3::text ESCAPE '\'
-      OR target_type ILIKE $3::text ESCAPE '\'
-      OR target_id ILIKE $3::text ESCAPE '\'
+      OR search_text ILIKE $3::text ESCAPE '\'
   )
   AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-  AND ($5::timestamptz IS NULL OR created_at <= $5::timestamptz)
+  AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
 `
 
 type CountAuditLogsParams struct {
@@ -79,7 +75,22 @@ type InsertAuditLogParams struct {
 	RequestID       string      `json:"request_id"`
 }
 
-func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) (AuditLog, error) {
+type InsertAuditLogRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	ActorName       string             `json:"actor_name"`
+	ActorEmail      string             `json:"actor_email"`
+	ActorActiveRole string             `json:"actor_active_role"`
+	Operation       string             `json:"operation"`
+	TargetType      string             `json:"target_type"`
+	TargetID        string             `json:"target_id"`
+	Outcome         string             `json:"outcome"`
+	Metadata        []byte             `json:"metadata"`
+	RequestID       string             `json:"request_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) (InsertAuditLogRow, error) {
 	row := q.db.QueryRow(ctx, insertAuditLog,
 		arg.ActorID,
 		arg.ActorName,
@@ -92,7 +103,7 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 		arg.Metadata,
 		arg.RequestID,
 	)
-	var i AuditLog
+	var i InsertAuditLogRow
 	err := row.Scan(
 		&i.ID,
 		&i.ActorID,
@@ -117,14 +128,10 @@ WHERE ($1::text IS NULL OR outcome = $1::text)
   AND ($2::text IS NULL OR operation LIKE $2::text ESCAPE '\')
   AND (
       $3::text IS NULL
-      OR actor_name ILIKE $3::text ESCAPE '\'
-      OR actor_email ILIKE $3::text ESCAPE '\'
-      OR operation ILIKE $3::text ESCAPE '\'
-      OR target_type ILIKE $3::text ESCAPE '\'
-      OR target_id ILIKE $3::text ESCAPE '\'
+      OR search_text ILIKE $3::text ESCAPE '\'
   )
   AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-  AND ($5::timestamptz IS NULL OR created_at <= $5::timestamptz)
+  AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
 ORDER BY created_at DESC, id DESC
 LIMIT $7
 OFFSET $6
@@ -140,7 +147,22 @@ type ListAuditLogsParams struct {
 	PageLimit     int32              `json:"page_limit"`
 }
 
-func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]AuditLog, error) {
+type ListAuditLogsRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	ActorName       string             `json:"actor_name"`
+	ActorEmail      string             `json:"actor_email"`
+	ActorActiveRole string             `json:"actor_active_role"`
+	Operation       string             `json:"operation"`
+	TargetType      string             `json:"target_type"`
+	TargetID        string             `json:"target_id"`
+	Outcome         string             `json:"outcome"`
+	Metadata        []byte             `json:"metadata"`
+	RequestID       string             `json:"request_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditLogs,
 		arg.Outcome,
 		arg.OperationLike,
@@ -154,9 +176,9 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AuditLog{}
+	items := []ListAuditLogsRow{}
 	for rows.Next() {
-		var i AuditLog
+		var i ListAuditLogsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ActorID,

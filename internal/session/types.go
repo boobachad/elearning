@@ -1,12 +1,13 @@
 package session
 
 import (
-	"errors"
 	"net/http"
 	"time"
 
-	"github.com/boobachad/elearning/internal/storage"
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
+	"github.com/boobachad/elearning/internal/storage"
 )
 
 // MaxTextBlockLength is the maximum character count for a GFM Text Block.
@@ -28,47 +29,27 @@ const (
 
 // Domain error codes returned by teaching session operations.
 const (
-	ErrCodeBadRequest                 = "BAD_REQUEST"
-	ErrCodeForbidden                  = "FORBIDDEN"
-	ErrCodeNotFound                   = "NOT_FOUND"
-	ErrCodeSessionLocked              = "SESSION_LOCKED"
-	ErrCodeSessionStillLive           = "SESSION_STILL_LIVE"
-	ErrCodeSessionAlreadyEnded        = "SESSION_ALREADY_ENDED"
-	ErrCodeGroupTypeMismatch          = "GROUP_TYPE_MISMATCH"
-	ErrCodeGroupNotOpen               = "GROUP_NOT_OPEN"
-	ErrCodeSubjectRequired            = "SUBJECT_REQUIRED"
-	ErrCodeSubjectNotMapped           = "SUBJECT_NOT_MAPPED"
-	ErrCodeGroupAlreadyLive           = "GROUP_ALREADY_LIVE"
-	ErrCodeCannotRemoveLastGroup      = "CANNOT_REMOVE_LAST_GROUP"
-	ErrCodeMaterialSectionExists      = "MATERIAL_SECTION_ALREADY_EXISTS"
+	ErrCodeBadRequest            = "BAD_REQUEST"
+	ErrCodeForbidden             = "FORBIDDEN"
+	ErrCodeNotFound              = "NOT_FOUND"
+	ErrCodeSessionLocked         = "SESSION_LOCKED"
+	ErrCodeSessionStillLive      = "SESSION_STILL_LIVE"
+	ErrCodeSessionAlreadyEnded   = "SESSION_ALREADY_ENDED"
+	ErrCodeGroupTypeMismatch     = "GROUP_TYPE_MISMATCH"
+	ErrCodeGroupNotOpen          = "GROUP_NOT_OPEN"
+	ErrCodeSubjectRequired       = "SUBJECT_REQUIRED"
+	ErrCodeSubjectNotMapped      = "SUBJECT_NOT_MAPPED"
+	ErrCodeGroupAlreadyLive      = "GROUP_ALREADY_LIVE"
+	ErrCodeCannotRemoveLastGroup = "CANNOT_REMOVE_LAST_GROUP"
+	ErrCodeMaterialSectionExists = "MATERIAL_SECTION_ALREADY_EXISTS"
 )
 
 // Error represents a domain error in session operations mapped to an HTTP status.
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
-	}
-	return e.Code + ": " + e.Message
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = apperr.Error
 
 // AsError extracts a *session.Error from err if present.
 func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+	return apperr.As(err)
 }
 
 func newError(status int, code, message string, cause error) *Error {
@@ -179,6 +160,7 @@ type ListSessionsFilter struct {
 	SubjectID       *uuid.UUID
 	LifecycleState  string
 	Query           string
+	IncludeContent  bool
 	From            *time.Time
 	To              *time.Time
 	Limit           int
@@ -203,6 +185,7 @@ type CalendarSummaryFilter struct {
 	SubjectID       *uuid.UUID
 	LifecycleState  string
 	Query           string
+	IncludeContent  bool
 }
 
 // CalendarDaySummary represents per-day TeachingSession counts in the requested timezone.

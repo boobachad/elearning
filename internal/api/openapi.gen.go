@@ -633,6 +633,7 @@ type AuditOutcomeFilter string
 // AuthConfigResponse defines model for AuthConfigResponse.
 type AuthConfigResponse struct {
 	GoogleClientId string `json:"google_client_id"`
+	MaxUploadBytes int64  `json:"max_upload_bytes"`
 }
 
 // AutoCreateGroupPreview defines model for AutoCreateGroupPreview.
@@ -1066,18 +1067,6 @@ type ImportTemplateListResponse struct {
 	Items []ImportTemplate `json:"items"`
 }
 
-// MapSubjectGroupsRequest defines model for MapSubjectGroupsRequest.
-type MapSubjectGroupsRequest struct {
-	AcademicGroupIds []openapi_types.UUID `json:"academic_group_ids"`
-}
-
-// MapSubjectGroupsResponse defines model for MapSubjectGroupsResponse.
-type MapSubjectGroupsResponse struct {
-	MappedCount     int                `json:"mapped_count"`
-	SubjectId       openapi_types.UUID `json:"subject_id"`
-	TotalGroupCount int                `json:"total_group_count"`
-}
-
 // MaterialSection defines model for MaterialSection.
 type MaterialSection struct {
 	CreatedAt time.Time          `json:"created_at"`
@@ -1109,7 +1098,10 @@ type PasswordLoginRequest struct {
 
 // PeopleListResponse defines model for PeopleListResponse.
 type PeopleListResponse struct {
-	Items []PersonSummary `json:"items"`
+	Items      []PersonSummary `json:"items"`
+	Limit      int             `json:"limit"`
+	Offset     int             `json:"offset"`
+	TotalCount int             `json:"total_count"`
 }
 
 // PersonDashboard defines model for PersonDashboard.
@@ -1121,6 +1113,7 @@ type PersonDashboard struct {
 	Email              openapi_types.Email    `json:"email"`
 	EmployeeId         *string                `json:"employee_id"`
 	EnrollmentNumber   *string                `json:"enrollment_number"`
+	GoogleLinked       bool                   `json:"google_linked"`
 	Id                 openapi_types.UUID     `json:"id"`
 	Name               string                 `json:"name"`
 	Phone              *string                `json:"phone"`
@@ -1364,7 +1357,8 @@ type SpecialGroupDetail struct {
 
 // SpecialGroupListResponse defines model for SpecialGroupListResponse.
 type SpecialGroupListResponse struct {
-	Items []SpecialGroup `json:"items"`
+	Items      []SpecialGroup `json:"items"`
+	TotalCount int            `json:"total_count"`
 }
 
 // SpecialGroupMember defines model for SpecialGroupMember.
@@ -1470,7 +1464,8 @@ type Subject struct {
 
 // SubjectListResponse defines model for SubjectListResponse.
 type SubjectListResponse struct {
-	Items []Subject `json:"items"`
+	Items      []Subject `json:"items"`
+	TotalCount int       `json:"total_count"`
 }
 
 // SwitchContextRequest defines model for SwitchContextRequest.
@@ -1571,8 +1566,16 @@ type UpdateMaterialSectionRequest struct {
 
 // UpdatePasswordRequest defines model for UpdatePasswordRequest.
 type UpdatePasswordRequest struct {
-	CurrentPassword *string `json:"current_password"`
-	NewPassword     string  `json:"new_password"`
+	NewPassword string `json:"new_password"`
+}
+
+// UpdatePersonRequest defines model for UpdatePersonRequest.
+type UpdatePersonRequest struct {
+	Email            openapi_types.Email `json:"email"`
+	EmployeeId       *string             `json:"employee_id"`
+	EnrollmentNumber *string             `json:"enrollment_number"`
+	Name             string              `json:"name"`
+	Phone            *string             `json:"phone"`
 }
 
 // UpdateSessionGroupsRequest defines model for UpdateSessionGroupsRequest.
@@ -1672,6 +1675,8 @@ type ListPeopleParams struct {
 	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
 	Status *AccountStatus `form:"status,omitempty" json:"status,omitempty"`
 	Role   *Role          `form:"role,omitempty" json:"role,omitempty"`
+	Limit  *int           `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int           `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -1682,6 +1687,7 @@ type ListSessionsParams struct {
 	SubjectId       *openapi_types.UUID     `form:"subject_id,omitempty" json:"subject_id,omitempty"`
 	LifecycleState  *SessionLifecycleFilter `form:"lifecycle_state,omitempty" json:"lifecycle_state,omitempty"`
 	Q               *string                 `form:"q,omitempty" json:"q,omitempty"`
+	IncludeContent  *bool                   `form:"include_content,omitempty" json:"include_content,omitempty"`
 	SubBatchId      *openapi_types.UUID     `form:"sub_batch_id,omitempty" json:"sub_batch_id,omitempty"`
 	From            *time.Time              `form:"from,omitempty" json:"from,omitempty"`
 	To              *time.Time              `form:"to,omitempty" json:"to,omitempty"`
@@ -1701,12 +1707,15 @@ type GetSessionsCalendarSummaryParams struct {
 	SubjectId       *openapi_types.UUID     `form:"subject_id,omitempty" json:"subject_id,omitempty"`
 	LifecycleState  *SessionLifecycleFilter `form:"lifecycle_state,omitempty" json:"lifecycle_state,omitempty"`
 	Q               *string                 `form:"q,omitempty" json:"q,omitempty"`
+	IncludeContent  *bool                   `form:"include_content,omitempty" json:"include_content,omitempty"`
 }
 
 // ListSpecialGroupsParams defines parameters for ListSpecialGroups.
 type ListSpecialGroupsParams struct {
 	Lifecycle *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
 	Q         *string               `form:"q,omitempty" json:"q,omitempty"`
+	Limit     *int                  `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset    *int                  `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // ListSubjectsParams defines parameters for ListSubjects.
@@ -1715,6 +1724,8 @@ type ListSubjectsParams struct {
 	AcademicGroupId *openapi_types.UUID `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
 	IncludeGroupIds *bool               `form:"include_group_ids,omitempty" json:"include_group_ids,omitempty"`
 	ForSessionStart *bool               `form:"for_session_start,omitempty" json:"for_session_start,omitempty"`
+	Limit           *int                `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset          *int                `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // CreateAcademicGroupJSONRequestBody defines body for CreateAcademicGroup for application/json ContentType.
@@ -1813,6 +1824,9 @@ type ParseSpreadsheetImportMultipartRequestBody ParseSpreadsheetImportMultipartB
 // CreatePersonJSONRequestBody defines body for CreatePerson for application/json ContentType.
 type CreatePersonJSONRequestBody = CreatePersonRequest
 
+// UpdatePersonJSONRequestBody defines body for UpdatePerson for application/json ContentType.
+type UpdatePersonJSONRequestBody = UpdatePersonRequest
+
 // AddPersonRoleJSONRequestBody defines body for AddPersonRole for application/json ContentType.
 type AddPersonRoleJSONRequestBody = AddRoleRequest
 
@@ -1863,9 +1877,6 @@ type CreateSubjectJSONRequestBody = CreateSubjectRequest
 
 // UpdateSubjectJSONRequestBody defines body for UpdateSubject for application/json ContentType.
 type UpdateSubjectJSONRequestBody = UpdateSubjectRequest
-
-// MapSubjectToGroupsJSONRequestBody defines body for MapSubjectToGroups for application/json ContentType.
-type MapSubjectToGroupsJSONRequestBody = MapSubjectGroupsRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -1959,7 +1970,7 @@ type ServerInterface interface {
 	// ListAuditLogs Query append-only mutation audit logs (ADMIN and MANAGEMENT only)
 	// (GET /api/v1/audit-logs)
 	ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams)
-	// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+	// GetAuthConfig Get public authentication and upload configuration (and ensure Google CSRF cookie when configured)
 	// (GET /api/v1/auth/config)
 	GetAuthConfig(w http.ResponseWriter, r *http.Request)
 	// PostAuthGoogle Sign in with Google Identity Services ID token
@@ -1977,7 +1988,7 @@ type ServerInterface interface {
 	// PostAuthSwitchContext Switch server-authoritative active role for current session
 	// (POST /api/v1/auth/switch-context)
 	PostAuthSwitchContext(w http.ResponseWriter, r *http.Request)
-	// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+	// CompleteFileUpload Verify S3 StatObject size, SHA-256 digest, magic-byte MIME, and ZIP/macro safety, then mark file COMPLETE
 	// (POST /api/v1/files/complete)
 	CompleteFileUpload(w http.ResponseWriter, r *http.Request)
 	// PresignFileUpload Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
@@ -1992,9 +2003,6 @@ type ServerInterface interface {
 	// MoveFileObject Move a file object to another material section in the same non-locked session
 	// (PATCH /api/v1/files/{id}/move)
 	MoveFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-	// GetAPIHealth API v1 readiness check
-	// (GET /api/v1/health)
-	GetAPIHealth(w http.ResponseWriter, r *http.Request)
 	// ExecuteImport Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
 	// (POST /api/v1/imports/execute)
 	ExecuteImport(w http.ResponseWriter, r *http.Request)
@@ -2022,12 +2030,18 @@ type ServerInterface interface {
 	// GetPersonDashboard Get uniform read-only person dashboard
 	// (GET /api/v1/persons/{id})
 	GetPersonDashboard(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// UpdatePerson Update person profile and affiliations with hierarchy enforcement
+	// (PATCH /api/v1/persons/{id})
+	UpdatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// DeactivatePerson Deactivate person and revoke all active sessions
 	// (POST /api/v1/persons/{id}/deactivate)
 	DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
 	// (DELETE /api/v1/persons/{id}/google)
 	UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// ReactivatePerson Reactivate a deactivated person account
+	// (POST /api/v1/persons/{id}/reactivate)
+	ReactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// AddPersonRole Grant a role to an existing person
 	// (POST /api/v1/persons/{id}/roles)
 	AddPersonRole(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
@@ -2121,15 +2135,9 @@ type ServerInterface interface {
 	// UpdateSubject Update canonical subject name
 	// (PATCH /api/v1/subjects/{id})
 	UpdateSubject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-	// MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
-	// (POST /api/v1/subjects/{id}/map-groups)
-	MapSubjectToGroups(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
 	// (GET /api/v1/workspace-summary)
 	GetWorkspaceSummary(w http.ResponseWriter, r *http.Request)
-	// GetHealth Process liveness summary
-	// (GET /health)
-	GetHealth(w http.ResponseWriter, r *http.Request)
 	// GetHealthLive Liveness probe
 	// (GET /health/live)
 	GetHealthLive(w http.ResponseWriter, r *http.Request)
@@ -2321,7 +2329,7 @@ func (_ Unimplemented) ListAuditLogs(w http.ResponseWriter, r *http.Request, par
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+// GetAuthConfig Get public authentication and upload configuration (and ensure Google CSRF cookie when configured)
 // (GET /api/v1/auth/config)
 func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2357,7 +2365,7 @@ func (_ Unimplemented) PostAuthSwitchContext(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+// CompleteFileUpload Verify S3 StatObject size, SHA-256 digest, magic-byte MIME, and ZIP/macro safety, then mark file COMPLETE
 // (POST /api/v1/files/complete)
 func (_ Unimplemented) CompleteFileUpload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2384,12 +2392,6 @@ func (_ Unimplemented) PresignFileDownload(w http.ResponseWriter, r *http.Reques
 // MoveFileObject Move a file object to another material section in the same non-locked session
 // (PATCH /api/v1/files/{id}/move)
 func (_ Unimplemented) MoveFileObject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// GetAPIHealth API v1 readiness check
-// (GET /api/v1/health)
-func (_ Unimplemented) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2447,6 +2449,12 @@ func (_ Unimplemented) GetPersonDashboard(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// UpdatePerson Update person profile and affiliations with hierarchy enforcement
+// (PATCH /api/v1/persons/{id})
+func (_ Unimplemented) UpdatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // DeactivatePerson Deactivate person and revoke all active sessions
 // (POST /api/v1/persons/{id}/deactivate)
 func (_ Unimplemented) DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
@@ -2456,6 +2464,12 @@ func (_ Unimplemented) DeactivatePerson(w http.ResponseWriter, r *http.Request, 
 // UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
 // (DELETE /api/v1/persons/{id}/google)
 func (_ Unimplemented) UnlinkPersonGoogle(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReactivatePerson Reactivate a deactivated person account
+// (POST /api/v1/persons/{id}/reactivate)
+func (_ Unimplemented) ReactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2645,21 +2659,9 @@ func (_ Unimplemented) UpdateSubject(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
-// (POST /api/v1/subjects/{id}/map-groups)
-func (_ Unimplemented) MapSubjectToGroups(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // GetWorkspaceSummary Get role-scoped workspace counts and institution business date
 // (GET /api/v1/workspace-summary)
 func (_ Unimplemented) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// GetHealth Process liveness summary
-// (GET /health)
-func (_ Unimplemented) GetHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3645,20 +3647,6 @@ func (siw *ServerInterfaceWrapper) MoveFileObject(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// GetAPIHealth operation middleware
-func (siw *ServerInterfaceWrapper) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAPIHealth(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ExecuteImport operation middleware
 func (siw *ServerInterfaceWrapper) ExecuteImport(w http.ResponseWriter, r *http.Request) {
 
@@ -3818,6 +3806,32 @@ func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListPeople(w, r, params)
 	}))
@@ -3883,6 +3897,32 @@ func (siw *ServerInterfaceWrapper) GetPersonDashboard(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// UpdatePerson operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePerson(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeactivatePerson operation middleware
 func (siw *ServerInterfaceWrapper) DeactivatePerson(w http.ResponseWriter, r *http.Request) {
 
@@ -3926,6 +3966,32 @@ func (siw *ServerInterfaceWrapper) UnlinkPersonGoogle(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UnlinkPersonGoogle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReactivatePerson operation middleware
+func (siw *ServerInterfaceWrapper) ReactivatePerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReactivatePerson(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4079,6 +4145,19 @@ func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "include_content" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_content", r.URL.Query(), &params.IncludeContent, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_content"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_content", Err: err})
 		}
 		return
 	}
@@ -4308,6 +4387,19 @@ func (siw *ServerInterfaceWrapper) GetSessionsCalendarSummary(w http.ResponseWri
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "include_content" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_content", r.URL.Query(), &params.IncludeContent, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_content"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_content", Err: err})
 		}
 		return
 	}
@@ -4741,6 +4833,32 @@ func (siw *ServerInterfaceWrapper) ListSpecialGroups(w http.ResponseWriter, r *h
 		return
 	}
 
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSpecialGroups(w, r, params)
 	}))
@@ -5029,6 +5147,32 @@ func (siw *ServerInterfaceWrapper) ListSubjects(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSubjects(w, r, params)
 	}))
@@ -5080,51 +5224,11 @@ func (siw *ServerInterfaceWrapper) UpdateSubject(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
-// MapSubjectToGroups operation middleware
-func (siw *ServerInterfaceWrapper) MapSubjectToGroups(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.MapSubjectToGroups(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetWorkspaceSummary operation middleware
 func (siw *ServerInterfaceWrapper) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetWorkspaceSummary(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetHealth operation middleware
-func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetHealth(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5277,16 +5381,10 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/health", wrapper.GetHealth)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/health/live", wrapper.GetHealthLive)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/health/ready", wrapper.GetHealthReady)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/health", wrapper.GetAPIHealth)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/workspace-summary", wrapper.GetWorkspaceSummary)
@@ -5320,6 +5418,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/persons/{id}", wrapper.GetPersonDashboard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/persons/{id}", wrapper.UpdatePerson)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/persons/{id}/reactivate", wrapper.ReactivatePerson)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/persons/{id}/deactivate", wrapper.DeactivatePerson)
@@ -5458,9 +5562,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/subjects/{id}", wrapper.UpdateSubject)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/subjects/{id}/map-groups", wrapper.MapSubjectToGroups)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/sessions", wrapper.ListSessions)
@@ -8281,6 +8382,20 @@ func (response CompleteFileUpload409JSONResponse) VisitCompleteFileUploadRespons
 	return err
 }
 
+type CompleteFileUpload503JSONResponse ErrorResponse
+
+func (response CompleteFileUpload503JSONResponse) VisitCompleteFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PresignFileUploadRequestObject struct {
 	Body *PresignFileUploadJSONRequestBody
 }
@@ -8369,6 +8484,20 @@ func (response PresignFileUpload409JSONResponse) VisitPresignFileUploadResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignFileUpload503JSONResponse ErrorResponse
+
+func (response PresignFileUpload503JSONResponse) VisitPresignFileUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8501,6 +8630,20 @@ func (response PresignFileDownload404JSONResponse) VisitPresignFileDownloadRespo
 	return err
 }
 
+type PresignFileDownload503JSONResponse ErrorResponse
+
+func (response PresignFileDownload503JSONResponse) VisitPresignFileDownloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type MoveFileObjectRequestObject struct {
 	Id   openapi_types.UUID `json:"id"`
 	Body *MoveFileObjectJSONRequestBody
@@ -8590,41 +8733,6 @@ func (response MoveFileObject409JSONResponse) VisitMoveFileObjectResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAPIHealthRequestObject struct {
-}
-
-type GetAPIHealthResponseObject interface {
-	VisitGetAPIHealthResponse(w http.ResponseWriter) error
-}
-
-type GetAPIHealth200JSONResponse ReadinessResponse
-
-func (response GetAPIHealth200JSONResponse) VisitGetAPIHealthResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAPIHealth503JSONResponse ErrorResponse
-
-func (response GetAPIHealth503JSONResponse) VisitGetAPIHealthResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9254,6 +9362,99 @@ func (response GetPersonDashboard404JSONResponse) VisitGetPersonDashboardRespons
 	return err
 }
 
+type UpdatePersonRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdatePersonJSONRequestBody
+}
+
+type UpdatePersonResponseObject interface {
+	VisitUpdatePersonResponse(w http.ResponseWriter) error
+}
+
+type UpdatePerson200JSONResponse PersonSummary
+
+func (response UpdatePerson200JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePerson400JSONResponse ErrorResponse
+
+func (response UpdatePerson400JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePerson401JSONResponse ErrorResponse
+
+func (response UpdatePerson401JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePerson403JSONResponse ErrorResponse
+
+func (response UpdatePerson403JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePerson404JSONResponse ErrorResponse
+
+func (response UpdatePerson404JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePerson409JSONResponse ErrorResponse
+
+func (response UpdatePerson409JSONResponse) VisitUpdatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeactivatePersonRequestObject struct {
 	Id openapi_types.UUID `json:"id"`
 }
@@ -9399,6 +9600,84 @@ func (response UnlinkPersonGoogle403JSONResponse) VisitUnlinkPersonGoogleRespons
 type UnlinkPersonGoogle404JSONResponse ErrorResponse
 
 func (response UnlinkPersonGoogle404JSONResponse) VisitUnlinkPersonGoogleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReactivatePersonRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type ReactivatePersonResponseObject interface {
+	VisitReactivatePersonResponse(w http.ResponseWriter) error
+}
+
+type ReactivatePerson200JSONResponse PersonSummary
+
+func (response ReactivatePerson200JSONResponse) VisitReactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReactivatePerson400JSONResponse ErrorResponse
+
+func (response ReactivatePerson400JSONResponse) VisitReactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReactivatePerson401JSONResponse ErrorResponse
+
+func (response ReactivatePerson401JSONResponse) VisitReactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReactivatePerson403JSONResponse ErrorResponse
+
+func (response ReactivatePerson403JSONResponse) VisitReactivatePersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReactivatePerson404JSONResponse ErrorResponse
+
+func (response ReactivatePerson404JSONResponse) VisitReactivatePersonResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -11778,85 +12057,6 @@ func (response UpdateSubject404JSONResponse) VisitUpdateSubjectResponse(w http.R
 	return err
 }
 
-type MapSubjectToGroupsRequestObject struct {
-	Id   openapi_types.UUID `json:"id"`
-	Body *MapSubjectToGroupsJSONRequestBody
-}
-
-type MapSubjectToGroupsResponseObject interface {
-	VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error
-}
-
-type MapSubjectToGroups200JSONResponse MapSubjectGroupsResponse
-
-func (response MapSubjectToGroups200JSONResponse) VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type MapSubjectToGroups400JSONResponse ErrorResponse
-
-func (response MapSubjectToGroups400JSONResponse) VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type MapSubjectToGroups401JSONResponse ErrorResponse
-
-func (response MapSubjectToGroups401JSONResponse) VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type MapSubjectToGroups403JSONResponse ErrorResponse
-
-func (response MapSubjectToGroups403JSONResponse) VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type MapSubjectToGroups404JSONResponse ErrorResponse
-
-func (response MapSubjectToGroups404JSONResponse) VisitMapSubjectToGroupsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetWorkspaceSummaryRequestObject struct {
 }
 
@@ -11888,27 +12088,6 @@ func (response GetWorkspaceSummary401JSONResponse) VisitGetWorkspaceSummaryRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetHealthRequestObject struct {
-}
-
-type GetHealthResponseObject interface {
-	VisitGetHealthResponse(w http.ResponseWriter) error
-}
-
-type GetHealth200JSONResponse HealthResponse
-
-func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12061,7 +12240,7 @@ type StrictServerInterface interface {
 	// ListAuditLogs Query append-only mutation audit logs (ADMIN and MANAGEMENT only)
 	// (GET /api/v1/audit-logs)
 	ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error)
-	// GetAuthConfig Get public authentication configuration and ensure Google CSRF cookie
+	// GetAuthConfig Get public authentication and upload configuration (and ensure Google CSRF cookie when configured)
 	// (GET /api/v1/auth/config)
 	GetAuthConfig(ctx context.Context, request GetAuthConfigRequestObject) (GetAuthConfigResponseObject, error)
 	// PostAuthGoogle Sign in with Google Identity Services ID token
@@ -12079,7 +12258,7 @@ type StrictServerInterface interface {
 	// PostAuthSwitchContext Switch server-authoritative active role for current session
 	// (POST /api/v1/auth/switch-context)
 	PostAuthSwitchContext(ctx context.Context, request PostAuthSwitchContextRequestObject) (PostAuthSwitchContextResponseObject, error)
-	// CompleteFileUpload Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+	// CompleteFileUpload Verify S3 StatObject size, SHA-256 digest, magic-byte MIME, and ZIP/macro safety, then mark file COMPLETE
 	// (POST /api/v1/files/complete)
 	CompleteFileUpload(ctx context.Context, request CompleteFileUploadRequestObject) (CompleteFileUploadResponseObject, error)
 	// PresignFileUpload Validate upload preflight and issue a vanilla S3 PresignedPutObject URL
@@ -12094,9 +12273,6 @@ type StrictServerInterface interface {
 	// MoveFileObject Move a file object to another material section in the same non-locked session
 	// (PATCH /api/v1/files/{id}/move)
 	MoveFileObject(ctx context.Context, request MoveFileObjectRequestObject) (MoveFileObjectResponseObject, error)
-	// GetAPIHealth API v1 readiness check
-	// (GET /api/v1/health)
-	GetAPIHealth(ctx context.Context, request GetAPIHealthRequestObject) (GetAPIHealthResponseObject, error)
 	// ExecuteImport Run Stage 4 per-row transactions and generate Stage 5 formula-safe error CSV
 	// (POST /api/v1/imports/execute)
 	ExecuteImport(ctx context.Context, request ExecuteImportRequestObject) (ExecuteImportResponseObject, error)
@@ -12124,12 +12300,18 @@ type StrictServerInterface interface {
 	// GetPersonDashboard Get uniform read-only person dashboard
 	// (GET /api/v1/persons/{id})
 	GetPersonDashboard(ctx context.Context, request GetPersonDashboardRequestObject) (GetPersonDashboardResponseObject, error)
+	// UpdatePerson Update person profile and affiliations with hierarchy enforcement
+	// (PATCH /api/v1/persons/{id})
+	UpdatePerson(ctx context.Context, request UpdatePersonRequestObject) (UpdatePersonResponseObject, error)
 	// DeactivatePerson Deactivate person and revoke all active sessions
 	// (POST /api/v1/persons/{id}/deactivate)
 	DeactivatePerson(ctx context.Context, request DeactivatePersonRequestObject) (DeactivatePersonResponseObject, error)
 	// UnlinkPersonGoogle Unlink Google SSO identity from a person (ADMIN only)
 	// (DELETE /api/v1/persons/{id}/google)
 	UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoogleRequestObject) (UnlinkPersonGoogleResponseObject, error)
+	// ReactivatePerson Reactivate a deactivated person account
+	// (POST /api/v1/persons/{id}/reactivate)
+	ReactivatePerson(ctx context.Context, request ReactivatePersonRequestObject) (ReactivatePersonResponseObject, error)
 	// AddPersonRole Grant a role to an existing person
 	// (POST /api/v1/persons/{id}/roles)
 	AddPersonRole(ctx context.Context, request AddPersonRoleRequestObject) (AddPersonRoleResponseObject, error)
@@ -12223,15 +12405,9 @@ type StrictServerInterface interface {
 	// UpdateSubject Update canonical subject name
 	// (PATCH /api/v1/subjects/{id})
 	UpdateSubject(ctx context.Context, request UpdateSubjectRequestObject) (UpdateSubjectResponseObject, error)
-	// MapSubjectToGroups Idempotently map a global subject onto explicit academic_group_ids
-	// (POST /api/v1/subjects/{id}/map-groups)
-	MapSubjectToGroups(ctx context.Context, request MapSubjectToGroupsRequestObject) (MapSubjectToGroupsResponseObject, error)
 	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
 	// (GET /api/v1/workspace-summary)
 	GetWorkspaceSummary(ctx context.Context, request GetWorkspaceSummaryRequestObject) (GetWorkspaceSummaryResponseObject, error)
-	// GetHealth Process liveness summary
-	// (GET /health)
-	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
 	// GetHealthLive Liveness probe
 	// (GET /health/live)
 	GetHealthLive(ctx context.Context, request GetHealthLiveRequestObject) (GetHealthLiveResponseObject, error)
@@ -13496,30 +13672,6 @@ func (sh *strictHandler) MoveFileObject(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// GetAPIHealth operation middleware
-func (sh *strictHandler) GetAPIHealth(w http.ResponseWriter, r *http.Request) {
-	var request GetAPIHealthRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetAPIHealth(ctx, request.(GetAPIHealthRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetAPIHealth")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetAPIHealthResponseObject); ok {
-		if err := validResponse.VisitGetAPIHealthResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // ExecuteImport operation middleware
 func (sh *strictHandler) ExecuteImport(w http.ResponseWriter, r *http.Request) {
 	var request ExecuteImportRequestObject
@@ -13771,6 +13923,39 @@ func (sh *strictHandler) GetPersonDashboard(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// UpdatePerson operation middleware
+func (sh *strictHandler) UpdatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UpdatePersonRequestObject
+
+	request.Id = id
+
+	var body UpdatePersonJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdatePerson(ctx, request.(UpdatePersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePersonResponseObject); ok {
+		if err := validResponse.VisitUpdatePersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeactivatePerson operation middleware
 func (sh *strictHandler) DeactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	var request DeactivatePersonRequestObject
@@ -13816,6 +14001,32 @@ func (sh *strictHandler) UnlinkPersonGoogle(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UnlinkPersonGoogleResponseObject); ok {
 		if err := validResponse.VisitUnlinkPersonGoogleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReactivatePerson operation middleware
+func (sh *strictHandler) ReactivatePerson(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request ReactivatePersonRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReactivatePerson(ctx, request.(ReactivatePersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReactivatePerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReactivatePersonResponseObject); ok {
+		if err := validResponse.VisitReactivatePersonResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14746,39 +14957,6 @@ func (sh *strictHandler) UpdateSubject(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
-// MapSubjectToGroups operation middleware
-func (sh *strictHandler) MapSubjectToGroups(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	var request MapSubjectToGroupsRequestObject
-
-	request.Id = id
-
-	var body MapSubjectToGroupsJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.MapSubjectToGroups(ctx, request.(MapSubjectToGroupsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "MapSubjectToGroups")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(MapSubjectToGroupsResponseObject); ok {
-		if err := validResponse.VisitMapSubjectToGroupsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // GetWorkspaceSummary operation middleware
 func (sh *strictHandler) GetWorkspaceSummary(w http.ResponseWriter, r *http.Request) {
 	var request GetWorkspaceSummaryRequestObject
@@ -14796,30 +14974,6 @@ func (sh *strictHandler) GetWorkspaceSummary(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetWorkspaceSummaryResponseObject); ok {
 		if err := validResponse.VisitGetWorkspaceSummaryResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetHealth operation middleware
-func (sh *strictHandler) GetHealth(w http.ResponseWriter, r *http.Request) {
-	var request GetHealthRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetHealth(ctx, request.(GetHealthRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetHealth")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetHealthResponseObject); ok {
-		if err := validResponse.VisitGetHealthResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -4,79 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/boobachad/elearning/internal/api"
 	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
-	"github.com/boobachad/elearning/web"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/api/idtoken"
 )
-
-func newAuthTestServer(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
-	t.Helper()
-	pool := pgtest.NewPool(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	authSvc := auth.NewService(pool, auth.Config{
-		GoogleClientID: "test-google-client",
-		SessionIdleTTL: 14 * 24 * time.Hour,
-		SessionMaxTTL:  30 * 24 * time.Hour,
-	})
-	authSvc.ValidateIDToken = func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
-		switch token {
-		case "unknown-tok":
-			return &idtoken.Payload{
-				Subject: "sub-unknown",
-				Claims:  map[string]any{"email": "unknown@example.edu", "email_verified": true},
-			}, nil
-		case "admin-tok":
-			return &idtoken.Payload{
-				Subject: "sub-admin",
-				Claims:  map[string]any{"email": "admin@example.edu", "email_verified": true},
-			}, nil
-		case "mgmt-tok":
-			return &idtoken.Payload{
-				Subject: "sub-mgmt",
-				Claims:  map[string]any{"email": "mgmt@example.edu", "email_verified": true},
-			}, nil
-		case "faculty-tok":
-			return &idtoken.Payload{
-				Subject: "sub-faculty",
-				Claims:  map[string]any{"email": "faculty@example.edu", "email_verified": true},
-			}, nil
-		case "student-tok":
-			return &idtoken.Payload{
-				Subject: "sub-student",
-				Claims:  map[string]any{"email": "student@example.edu", "email_verified": true},
-			}, nil
-		default:
-			return nil, errors.New("bad token")
-		}
-	}
-
-	router := api.NewRouter(api.RouterOptions{
-		Pool:                pool,
-		WebFS:               web.DistFS,
-		Logger:              logger,
-		InstitutionLocation: time.UTC,
-		AuthService:         authSvc,
-		PersonService:       person.NewService(pool, time.UTC),
-	})
-
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
-	return srv, pool
-}
 
 type authCookies struct {
 	session string
@@ -482,7 +420,10 @@ func TestListPeopleRoleFilterAPI(t *testing.T) {
 	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr1 := person.NewService(pool, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 	empG := "EMP-GR1"
 	guest, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name: "Guest Prof", Email: "guest-role@example.edu", Roles: []auth.Role{auth.RoleGuestInstructor}, EmployeeID: &empG,
@@ -515,5 +456,79 @@ func TestListPeopleRoleFilterAPI(t *testing.T) {
 	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people?role=INVALID_ROLE", nil, &adminCookies)
 	if res.status != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid role query, got %d (%s)", res.status, res.body)
+	}
+}
+
+func TestPeoplePaginationUpdateAndReactivateAPI(t *testing.T) {
+	t.Parallel()
+	srv, pool := newAuthTestServer(t)
+	ctx := context.Background()
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc, svcErr2 := person.NewService(pool, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
+	enrA, enrB := "ENR-PAG1", "ENR-PAG2"
+	stuA, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Alice Pag", Email: "alice-pag@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrA,
+	})
+	if err != nil {
+		t.Fatalf("create Alice: %v", err)
+	}
+	if _, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Bob Pag", Email: "bob-pag@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enrB,
+	}); err != nil {
+		t.Fatalf("create Bob: %v", err)
+	}
+
+	loginRes := googleSignIn(t, srv.URL, "admin-tok", false)
+	if loginRes.status != http.StatusOK {
+		t.Fatalf("admin login: %d (%s)", loginRes.status, loginRes.body)
+	}
+	adminCookies := extractAuthCookies(t, loginRes.cookies)
+
+	// Paginated GET /api/v1/people returns total_count, limit, offset cleanly.
+	pageRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people?limit=1&offset=1", nil, &adminCookies)
+	if pageRes.status != http.StatusOK {
+		t.Fatalf("GET /people paginated: %d (%s)", pageRes.status, pageRes.body)
+	}
+	var page api.PeopleListResponse
+	if err := json.Unmarshal(pageRes.body, &page); err != nil {
+		t.Fatalf("decode page: %v", err)
+	}
+	if page.TotalCount != 3 || page.Limit != 1 || page.Offset != 1 || len(page.Items) != 1 {
+		t.Fatalf("unexpected paginated PeopleListResponse: %+v", page)
+	}
+
+	// PATCH /api/v1/persons/{id}
+	patchRes := doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/persons/"+stuA.ID.String(), map[string]any{
+		"name":              "Alice Updated",
+		"email":             "alice-updated@example.edu",
+		"phone":             "+919999999999",
+		"enrollment_number": "ENR-PAG1-NEW",
+	}, &adminCookies)
+	if patchRes.status != http.StatusOK {
+		t.Fatalf("PATCH /persons/{id}: %d (%s)", patchRes.status, patchRes.body)
+	}
+	var updated api.PersonSummary
+	if err := json.Unmarshal(patchRes.body, &updated); err != nil || updated.Name != "Alice Updated" || updated.Email != "alice-updated@example.edu" {
+		t.Fatalf("unexpected PATCH person summary: %+v err=%v", updated, err)
+	}
+
+	// Deactivate then POST /api/v1/persons/{id}/reactivate
+	deactRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/persons/"+stuA.ID.String()+"/deactivate", nil, &adminCookies)
+	if deactRes.status != http.StatusOK {
+		t.Fatalf("deactivate: %d (%s)", deactRes.status, deactRes.body)
+	}
+	reactRes := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/persons/"+stuA.ID.String()+"/reactivate", nil, &adminCookies)
+	if reactRes.status != http.StatusOK {
+		t.Fatalf("reactivate: %d (%s)", reactRes.status, reactRes.body)
+	}
+	var reactivated api.PersonSummary
+	if err := json.Unmarshal(reactRes.body, &reactivated); err != nil || reactivated.AccountStatus != api.ACTIVE {
+		t.Fatalf("expected ACTIVE after reactivate, got %+v err=%v", reactivated, err)
 	}
 }

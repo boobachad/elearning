@@ -13,19 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boobachad/elearning/internal/academic"
-	"github.com/boobachad/elearning/internal/api"
-	"github.com/boobachad/elearning/internal/audit"
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/csvimport"
-	"github.com/boobachad/elearning/internal/db/pgtest"
-	"github.com/boobachad/elearning/internal/person"
-	"github.com/boobachad/elearning/internal/session"
-	"github.com/boobachad/elearning/internal/storage"
-	"github.com/boobachad/elearning/web"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/api/idtoken"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db/pgtest"
+	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/storage"
+	"github.com/boobachad/elearning/web"
 )
 
 func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.T) {
@@ -37,7 +35,10 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 	if err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	personSvc := person.NewService(pool, time.UTC)
+	personSvc, svcErr1 := person.NewService(pool, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 	mgmt, err := personSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
 		Name:  "Mgmt One",
 		Email: "mgmt@example.edu",
@@ -168,11 +169,12 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 		t.Fatalf("decode subject: %v", err)
 	}
 
-	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects/"+subj.Id.String()+"/map-groups", map[string]any{
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-map-subjects", map[string]any{
+		"subject_ids":        []uuid.UUID{subj.Id},
 		"academic_group_ids": []uuid.UUID{ag.Id},
 	}, &adminCookies)
 	if res.status != http.StatusOK {
-		t.Fatalf("map subject: %d (%s)", res.status, res.body)
+		t.Fatalf("bulk map subject: %d (%s)", res.status, res.body)
 	}
 
 	// CSV Import execute -> csv_import.execute; preflight -> NOT audited
@@ -331,10 +333,8 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 	}
 
 	readPaths := []string{
-		"/health",
 		"/health/live",
 		"/health/ready",
-		"/api/v1/health",
 		"/api/v1/persons/me",
 		"/api/v1/people",
 		"/api/v1/persons/" + student.ID.String(),
@@ -395,7 +395,7 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 		"academic_hierarchy.manage",
 		"academic_group.create",
 		"subject.create",
-		"subject.context_assignment.add",
+		"subject.bulk_context_assignment.add",
 		"csv_import.execute",
 		"session.create",
 		"session.blocks.create",
@@ -522,11 +522,12 @@ func TestCanonicalAnchorSlugParityAfterTitleAndNameRenames(t *testing.T) {
 	if err := json.Unmarshal(res.body, &subj); err != nil {
 		t.Fatalf("decode subject: %v", err)
 	}
-	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects/"+subj.Id.String()+"/map-groups", map[string]any{
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-map-subjects", map[string]any{
+		"subject_ids":        []uuid.UUID{subj.Id},
 		"academic_group_ids": []uuid.UUID{ag.Id},
 	}, &adminCookies)
 	if res.status != http.StatusOK {
-		t.Fatalf("map subject: %d", res.status)
+		t.Fatalf("bulk map subject: %d", res.status)
 	}
 
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
@@ -597,11 +598,11 @@ func TestRouterRateLimitingAndSlogRedaction(t *testing.T) {
 		Logger:              rawLogger,
 		InstitutionLocation: time.UTC,
 		AuthService:         authSvc,
-		PersonService:       person.NewService(pool, time.UTC),
+		PersonService:       mustNewPersonService(t, pool),
 		AcademicService:     academicSvc,
 		StorageService:      storageSvc,
-		SessionService:      session.NewService(pool, storageSvc, time.UTC),
-		CSVImportService:    csvimport.NewService(pool, academicSvc, time.UTC),
+		SessionService:      mustNewSessionService(t, pool, storageSvc),
+		CSVImportService:    mustNewCSVImportService(t, pool, academicSvc),
 		RateLimit: api.RateLimitConfig{
 			AuthBurst:    3,
 			AuthWindow:   time.Minute,
@@ -672,20 +673,27 @@ func TestRouterRateLimitingAndSlogRedaction(t *testing.T) {
 		t.Fatalf("expected Retry-After header on presign 429")
 	}
 
-	// Verify router wraps logger with RedactingHandler: logged query params and secrets are masked.
+	// Verify router itself wraps rawLogger with RedactingHandler: logged requests,
+	// query params, and error details containing secrets are masked without manual wrapping.
 	recGet := httptest.NewRecorder()
-	qReq := httptest.NewRequest(http.MethodGet, "/api/v1/health?token=secret-query-leak", nil)
+	qReq := httptest.NewRequest(http.MethodGet, "/health/live?token=secret-query-leak", nil)
 	qReq.RemoteAddr = "198.51.100.88:1234"
 	router.ServeHTTP(recGet, qReq)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /health/live, got %d (%s)", recGet.Code, recGet.Body.String())
+	}
 
-	redacting := slog.New(audit.NewRedactingHandler(rawLogger.Handler()))
-	redacting.Info("probe log line",
-		"token", "leak-me-token",
-		"password", "leak-me-pw",
-		"url", "https://inst.edu/cb?token=secret-url-leak",
-	)
+	recErr := httptest.NewRecorder()
+	errReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google?token=secret-url-leak", strings.NewReader(`{"id_token":"super-secret-jwt"}`))
+	errReq.Header.Set("Content-Type", "application/json")
+	errReq.RemoteAddr = "198.51.100.89:1234"
+	router.ServeHTTP(recErr, errReq)
+
 	loggedStr := logBuf.String()
-	for _, secret := range []string{"leak-me-token", "leak-me-pw", "secret-url-leak", "secret-query-leak"} {
+	if !strings.Contains(loggedStr, `"http_request"`) {
+		t.Fatalf("expected router to emit http_request logs via rawLogger, got: %s", loggedStr)
+	}
+	for _, secret := range []string{"wrong-password-attempt", "super-secret-jwt", "secret-url-leak", "secret-query-leak"} {
 		if strings.Contains(loggedStr, secret) {
 			t.Fatalf("expected %q to be redacted from router logs: %s", secret, loggedStr)
 		}

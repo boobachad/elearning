@@ -1,7 +1,9 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { ReactNode } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { cn } from "@/lib/utils";
 
-export type AlertVariant = "info" | "success" | "warning" | "error";
+type AlertVariant = "info" | "success" | "warning" | "error";
 
 interface AlertBannerProps {
   variant: AlertVariant;
@@ -11,14 +13,12 @@ interface AlertBannerProps {
   className?: string;
 }
 
-const VARIANT_CLASSES: Record<AlertVariant, string> = {
-  info: "border-border-hairline bg-surface-tint text-ink-strong",
-  success:
-    "border-status-green-border bg-status-green-soft text-status-green-text",
-  warning:
-    "border-status-amber-border bg-status-amber-soft text-status-amber-text",
-  error: "border-status-red-border bg-status-red-soft text-status-red-text",
-};
+const ALERT_VARIANT_MAP = {
+  info: "default",
+  success: "success",
+  warning: "warning",
+  error: "destructive",
+} as const;
 
 function VariantIcon({ variant }: { variant: AlertVariant }) {
   switch (variant) {
@@ -33,7 +33,7 @@ function VariantIcon({ variant }: { variant: AlertVariant }) {
   }
 }
 
-/** Inline alert banner with uniform 1px semantic border and tinted surface. */
+/** Inline alert banner wrapping shadcn/ui Alert with Editorial Academic Ledger semantic variants. */
 export function AlertBanner({
   variant,
   title,
@@ -44,17 +44,22 @@ export function AlertBanner({
   const role =
     variant === "error" || variant === "warning" ? "alert" : "status";
   return (
-    <div
+    <Alert
       role={role}
-      className={`rounded-sm border px-4 py-3 ${VARIANT_CLASSES[variant]} ${className}`.trim()}
+      variant={ALERT_VARIANT_MAP[variant]}
+      className={cn("rounded-sm", className)}
     >
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
           <VariantIcon variant={variant} />
         </div>
         <div className="min-w-0 flex-1 space-y-2">
-          {title ? <p className="text-sm font-semibold">{title}</p> : null}
-          <div className="text-sm leading-snug">{message}</div>
+          {title ? (
+            <AlertTitle className="mb-0 text-sm">{title}</AlertTitle>
+          ) : null}
+          <AlertDescription className="text-sm leading-snug">
+            {message}
+          </AlertDescription>
           {action ? (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {action}
@@ -62,6 +67,6 @@ export function AlertBanner({
           ) : null}
         </div>
       </div>
-    </div>
+    </Alert>
   );
 }

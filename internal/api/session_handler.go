@@ -2,14 +2,18 @@ package api
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/session"
 	"github.com/boobachad/elearning/internal/storage"
-	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 func (s *Server) ListSessions(ctx context.Context, request ListSessionsRequestObject) (ListSessionsResponseObject, error) {
@@ -18,56 +22,10 @@ func (s *Server) ListSessions(ctx context.Context, request ListSessionsRequestOb
 		return ListSessions401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 
-	var filter session.ListSessionsFilter
-	if request.Params.GroupType != nil {
-		filter.GroupType = string(*request.Params.GroupType)
+	filter, badMsg := parseListSessionsFilter(request.Params)
+	if badMsg != "" {
+		return ListSessions400JSONResponse{Code: session.ErrCodeBadRequest, Message: badMsg}, nil
 	}
-	if request.Params.AcademicGroupId != nil {
-		id := uuid.UUID(*request.Params.AcademicGroupId)
-		filter.AcademicGroupID = &id
-	}
-	if request.Params.SpecialGroupId != nil {
-		id := uuid.UUID(*request.Params.SpecialGroupId)
-		filter.SpecialGroupID = &id
-	}
-	if request.Params.SubBatchId != nil {
-		id := uuid.UUID(*request.Params.SubBatchId)
-		filter.SubBatchID = &id
-	}
-	if request.Params.SubjectId != nil {
-		id := uuid.UUID(*request.Params.SubjectId)
-		filter.SubjectID = &id
-	}
-	if request.Params.LifecycleState != nil {
-		filter.LifecycleState = string(*request.Params.LifecycleState)
-	}
-	if request.Params.Q != nil {
-		filter.Query = *request.Params.Q
-	}
-	if request.Params.From != nil {
-		t := *request.Params.From
-		filter.From = &t
-	}
-	if request.Params.To != nil {
-		t := *request.Params.To
-		filter.To = &t
-	}
-	limit := 100
-	if request.Params.Limit != nil {
-		if *request.Params.Limit < 1 || *request.Params.Limit > 200 {
-			return ListSessions400JSONResponse{Code: session.ErrCodeBadRequest, Message: "limit must be between 1 and 200"}, nil
-		}
-		limit = *request.Params.Limit
-	}
-	offset := 0
-	if request.Params.Offset != nil {
-		if *request.Params.Offset < 0 {
-			return ListSessions400JSONResponse{Code: session.ErrCodeBadRequest, Message: "offset must be >= 0"}, nil
-		}
-		offset = *request.Params.Offset
-	}
-	filter.Limit = limit
-	filter.Offset = offset
 
 	res, err := s.session.ListSessions(ctx, viewer, filter)
 	if err != nil {
@@ -122,6 +80,9 @@ func (s *Server) GetSessionsCalendarSummary(ctx context.Context, request GetSess
 	}
 	if request.Params.Q != nil {
 		filter.Query = *request.Params.Q
+	}
+	if request.Params.IncludeContent != nil {
+		filter.IncludeContent = *request.Params.IncludeContent
 	}
 
 	res, err := s.session.GetCalendarSummary(ctx, viewer, filter)
@@ -644,8 +605,10 @@ func (s *Server) PresignFileUpload(ctx context.Context, request PresignFileUploa
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
+			s.metrics.incUpload("failed")
 			return nil, err
 		}
+		s.metrics.incUpload("rejected")
 		switch status {
 		case http.StatusBadRequest:
 			return PresignFileUpload400JSONResponse(errResp), nil
@@ -655,11 +618,14 @@ func (s *Server) PresignFileUpload(ctx context.Context, request PresignFileUploa
 			return PresignFileUpload404JSONResponse(errResp), nil
 		case http.StatusConflict:
 			return PresignFileUpload409JSONResponse(errResp), nil
+		case http.StatusServiceUnavailable:
+			return PresignFileUpload503JSONResponse(errResp), nil
 		default:
 			return nil, err
 		}
 	}
 
+	s.metrics.incUpload("presigned")
 	s.recordActorAudit(ctx, actor, "session.materials.file.presign", "file_object", res.FileID.String(), audit.OutcomeSuccess, map[string]any{
 		"material_section_id": res.MaterialSectionID.String(),
 		"filename":            request.Body.Filename,
@@ -682,13 +648,21 @@ func (s *Server) CompleteFileUpload(ctx context.Context, request CompleteFileUpl
 	if request.Body == nil {
 		return CompleteFileUpload400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
+	if w, hasWriter := responseWriterFromContext(ctx); hasWriter {
+		// Extend write deadline so streaming SHA-256 verification on large S3 objects does not time out mid-request.
+		if deadlineErr := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute)); deadlineErr != nil && !errors.Is(deadlineErr, http.ErrNotSupported) {
+			slog.WarnContext(ctx, "extend upload verification write deadline failed", "error", deadlineErr)
+		}
+	}
 
 	completed, err := s.storage.CompleteUpload(ctx, actor, uuid.UUID(request.Body.FileId))
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
+			s.metrics.incUpload("failed")
 			return nil, err
 		}
+		s.metrics.incUpload("rejected")
 		switch status {
 		case http.StatusBadRequest:
 			return CompleteFileUpload400JSONResponse(errResp), nil
@@ -698,10 +672,13 @@ func (s *Server) CompleteFileUpload(ctx context.Context, request CompleteFileUpl
 			return CompleteFileUpload404JSONResponse(errResp), nil
 		case http.StatusConflict:
 			return CompleteFileUpload409JSONResponse(errResp), nil
+		case http.StatusServiceUnavailable:
+			return CompleteFileUpload503JSONResponse(errResp), nil
 		default:
 			return nil, err
 		}
 	}
+	s.metrics.incUpload("completed")
 	s.recordActorAudit(ctx, actor, "session.materials.file.complete", "file_object", completed.ID.String(), audit.OutcomeSuccess, map[string]any{
 		"session_id": completed.SessionID.String(),
 		"filename":   completed.Filename,
@@ -726,6 +703,8 @@ func (s *Server) PresignFileDownload(ctx context.Context, request PresignFileDow
 			return PresignFileDownload403JSONResponse(errResp), nil
 		case http.StatusNotFound:
 			return PresignFileDownload404JSONResponse(errResp), nil
+		case http.StatusServiceUnavailable:
+			return PresignFileDownload503JSONResponse(errResp), nil
 		default:
 			return nil, err
 		}
@@ -918,4 +897,49 @@ func toAPISessionDetail(d session.SessionDetail) TeachingSessionDetail {
 		TextBlocks:       blocks,
 		MaterialSections: sections,
 	}
+}
+
+func parseListSessionsFilter(params ListSessionsParams) (session.ListSessionsFilter, string) {
+	filter := session.ListSessionsFilter{
+		AcademicGroupID: uuidPtrFromOpenAPI(params.AcademicGroupId),
+		SpecialGroupID:  uuidPtrFromOpenAPI(params.SpecialGroupId),
+		SubBatchID:      uuidPtrFromOpenAPI(params.SubBatchId),
+		SubjectID:       uuidPtrFromOpenAPI(params.SubjectId),
+		From:            params.From,
+		To:              params.To,
+		Limit:           100,
+	}
+	if params.GroupType != nil {
+		filter.GroupType = string(*params.GroupType)
+	}
+	if params.LifecycleState != nil {
+		filter.LifecycleState = string(*params.LifecycleState)
+	}
+	if params.Q != nil {
+		filter.Query = *params.Q
+	}
+	if params.IncludeContent != nil {
+		filter.IncludeContent = *params.IncludeContent
+	}
+	if params.Limit != nil {
+		if *params.Limit < 1 || *params.Limit > 200 {
+			return session.ListSessionsFilter{}, "limit must be between 1 and 200"
+		}
+		filter.Limit = *params.Limit
+	}
+	if params.Offset != nil {
+		if *params.Offset < 0 {
+			return session.ListSessionsFilter{}, "offset must be >= 0"
+		}
+		filter.Offset = *params.Offset
+	}
+	return filter, ""
+}
+
+func uuidPtrFromOpenAPI(raw *openapi_types.UUID) *uuid.UUID {
+	if raw == nil {
+		return nil
+	}
+	id := uuid.UUID(*raw)
+	return &id
 }

@@ -1,1 +1,7 @@
+# Default owner (add a secondary reviewer or @org/team once additional maintainers join)
 * @boobachad
+
+# Security-critical paths
+/.github/ @boobachad
+/migrations/ @boobachad
+/internal/auth/ @boobachad

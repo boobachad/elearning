@@ -7,20 +7,21 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/xuri/excelize/v2"
+
+	"github.com/boobachad/elearning/internal/ziputil"
 )
 
 const (
-	maxSpreadsheetRawRows     = 10000
-	maxSpreadsheetUnzipBytes  = 32 << 20
-	maxSpreadsheetUnzipXML    = 8 << 20
-	maxExcelDateSerial        = 2958465.0
+	maxSpreadsheetRawRows    = 10000
+	maxSpreadsheetUnzipBytes = 32 << 20
+	maxSpreadsheetUnzipXML   = 8 << 20
+	maxExcelDateSerial       = 2958465.0
 )
 
 var excelFormulaErrorTokens = map[string]struct{}{
@@ -116,49 +117,83 @@ func ParseSpreadsheet(r io.Reader, sheetName string) (res ParseSpreadsheetResult
 		return ParseSpreadsheetResult{}, badRequestError(ErrCodeInvalidSpreadsheet, "Workbook contains no worksheets")
 	}
 
-	visibleNonEmpty, err := collectVisibleNonEmptySheets(f, allSheets)
-	if err != nil {
-		return ParseSpreadsheetResult{}, err
+	visibleSheets := make([]string, 0, len(allSheets))
+	for _, name := range allSheets {
+		visible, visErr := f.GetSheetVisible(name)
+		if visErr != nil {
+			return ParseSpreadsheetResult{}, badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Unable to inspect worksheet %q visibility: %v", name, visErr))
+		}
+		if visible {
+			visibleSheets = append(visibleSheets, name)
+		}
 	}
 
-	requested := strings.TrimSpace(sheetName)
-	var selectedSheet string
-	var reportedSheets []string
-	if requested != "" {
-		if !slices.Contains(allSheets, requested) {
-			return ParseSpreadsheetResult{}, badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q was not found in workbook", requested))
+	return resolveWorkbookSheetAndCSV(f, allSheets, visibleSheets, strings.TrimSpace(sheetName))
+}
+
+func resolveWorkbookSheetAndCSV(f *excelize.File, allSheets, visibleSheets []string, requested string) (ParseSpreadsheetResult, error) {
+	if requested == "" && len(visibleSheets) == 1 {
+		// Fast path: single visible sheet — stream and normalize in one pass.
+		selectedSheet := visibleSheets[0]
+		csvText, err := extractNormalizedSheetCSV(f, selectedSheet)
+		if err != nil {
+			return ParseSpreadsheetResult{}, err
 		}
-		selectedSheet = requested
-		reportedSheets = visibleNonEmpty
-		if len(reportedSheets) == 0 {
-			reportedSheets = []string{selectedSheet}
-		}
-	} else {
-		if len(visibleNonEmpty) == 0 {
+		if strings.TrimSpace(csvText) == "" {
 			return ParseSpreadsheetResult{}, badRequestError(ErrCodeInvalidSpreadsheet, "Workbook contains no visible non-empty worksheets")
 		}
-		if len(visibleNonEmpty) > 1 {
-			return ParseSpreadsheetResult{}, &Error{
-				Status:     http.StatusBadRequest,
-				Code:       ErrCodeAmbiguousWorkbookSheets,
-				Message:    "Workbook contains multiple visible non-empty worksheets; select a worksheet to import",
-				SheetNames: visibleNonEmpty,
-			}
-		}
-		selectedSheet = visibleNonEmpty[0]
-		reportedSheets = visibleNonEmpty
+		return ParseSpreadsheetResult{
+			SheetNames:    []string{selectedSheet},
+			SelectedSheet: selectedSheet,
+			CSVText:       csvText,
+		}, nil
+	}
+
+	visibleNonEmpty, scanErr := collectVisibleNonEmptySheets(f, visibleSheets)
+	if scanErr != nil {
+		return ParseSpreadsheetResult{}, scanErr
+	}
+
+	selectedSheet, reportedSheets, selErr := selectTargetWorksheet(allSheets, visibleSheets, visibleNonEmpty, requested)
+	if selErr != nil {
+		return ParseSpreadsheetResult{}, selErr
 	}
 
 	csvText, err := extractNormalizedSheetCSV(f, selectedSheet)
 	if err != nil {
 		return ParseSpreadsheetResult{}, err
 	}
-
 	return ParseSpreadsheetResult{
 		SheetNames:    reportedSheets,
 		SelectedSheet: selectedSheet,
 		CSVText:       csvText,
 	}, nil
+}
+
+func selectTargetWorksheet(allSheets, visibleSheets, visibleNonEmpty []string, requested string) (string, []string, error) {
+	if requested != "" {
+		if !slices.Contains(allSheets, requested) {
+			return "", nil, badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q was not found in workbook", requested))
+		}
+		if !slices.Contains(visibleSheets, requested) {
+			return "", nil, badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q is hidden and cannot be imported", requested))
+		}
+		reported := visibleNonEmpty
+		if len(reported) == 0 {
+			reported = []string{requested}
+		}
+		return requested, reported, nil
+	}
+	if len(visibleNonEmpty) == 0 {
+		return "", nil, badRequestError(ErrCodeInvalidSpreadsheet, "Workbook contains no visible non-empty worksheets")
+	}
+	if len(visibleNonEmpty) > 1 {
+		return "", nil, &AmbiguousWorkbookSheetsError{
+			Err:        badRequestError(ErrCodeAmbiguousWorkbookSheets, "Workbook contains multiple visible non-empty worksheets; select a worksheet to import"),
+			SheetNames: visibleNonEmpty,
+		}
+	}
+	return visibleNonEmpty[0], visibleNonEmpty, nil
 }
 
 func validateXLSXArchive(raw []byte) error {
@@ -186,7 +221,7 @@ func validateXLSXArchive(raw []byte) error {
 			return badRequestError(ErrCodeInvalidSpreadsheet, "Macro-enabled workbooks (.xlsm) are not supported; save as .xlsx")
 		case "[content_types].xml":
 			hasContentTypes = true
-			ctBytes, readErr := readZipEntryBounded(entry, maxSpreadsheetUnzipXML)
+			ctBytes, readErr := ziputil.ReadEntryBounded(entry, maxSpreadsheetUnzipXML)
 			if readErr != nil {
 				return badRequestError(ErrCodeInvalidSpreadsheet, "Malformed [Content_Types].xml in .xlsx archive")
 			}
@@ -207,26 +242,6 @@ func validateXLSXArchive(raw []byte) error {
 		return badRequestError(ErrCodeInvalidSpreadsheet, "Uploaded archive is not a valid .xlsx workbook")
 	}
 	return nil
-}
-
-func readZipEntryBounded(entry *zip.File, limit int64) (data []byte, err error) {
-	rc, err := entry.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if cerr := rc.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
-	data, err = io.ReadAll(io.LimitReader(rc, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("entry %s exceeds limit", entry.Name)
-	}
-	return data, nil
 }
 
 func collectVisibleNonEmptySheets(f *excelize.File, sheets []string) ([]string, error) {
@@ -312,26 +327,8 @@ func extractNormalizedSheetCSV(f *excelize.File, sheet string) (csvOut string, e
 			return "", badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Malformed row %d in worksheet %q: %v", rawRowIdx, sheet, colErr))
 		}
 
-		for colIdx, rawCell := range cols {
-			trimmed := strings.TrimSpace(rawCell)
-			if trimmed == "" {
-				continue
-			}
-			if _, isErrTok := excelFormulaErrorTokens[strings.ToUpper(trimmed)]; isErrTok {
-				return "", badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q row %d column %d contains Excel formula error %s", sheet, rawRowIdx, colIdx+1, trimmed))
-			}
-			if serial, ok := parseDateSerialCandidate(trimmed); ok {
-				isDate, dateCheckErr := isCellDateFormatted(f, sheet, colIdx+1, rawRowIdx, styleDateCache)
-				if dateCheckErr != nil {
-					return "", dateCheckErr
-				}
-				if isDate {
-					t, tErr := excelize.ExcelDateToTime(serial, date1904)
-					if tErr == nil {
-						cols[colIdx] = formatExcelDateTime(t)
-					}
-				}
-			}
+		if normErr := normalizeSheetRowCells(f, sheet, rawRowIdx, cols, date1904, styleDateCache); normErr != nil {
+			return "", normErr
 		}
 
 		if !headerSeen {
@@ -364,6 +361,30 @@ func extractNormalizedSheetCSV(f *excelize.File, sheet string) (csvOut string, e
 		return "", badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q contains no header or data rows", sheet))
 	}
 
+	return encodeNormalizedSheetCSV(collected)
+}
+
+func normalizeSheetRowCells(f *excelize.File, sheet string, rawRowIdx int, cols []string, date1904 bool, styleDateCache map[int]bool) error {
+	for colIdx, rawCell := range cols {
+		trimmed := strings.TrimSpace(rawCell)
+		if trimmed == "" {
+			continue
+		}
+		if _, isErrTok := excelFormulaErrorTokens[strings.ToUpper(trimmed)]; isErrTok {
+			return badRequestError(ErrCodeInvalidSpreadsheet, fmt.Sprintf("Worksheet %q row %d column %d contains Excel formula error %s", sheet, rawRowIdx, colIdx+1, trimmed))
+		}
+		serial, ok := parseDateSerialCandidate(trimmed)
+		if !ok || !isCellDateFormatted(f, sheet, colIdx+1, rawRowIdx, styleDateCache) {
+			continue
+		}
+		if t, tErr := excelize.ExcelDateToTime(serial, date1904); tErr == nil {
+			cols[colIdx] = formatExcelDateTime(t)
+		}
+	}
+	return nil
+}
+
+func encodeNormalizedSheetCSV(collected [][]string) (string, error) {
 	headerWidth := len(collected[0])
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
@@ -430,26 +451,26 @@ func parseDateSerialCandidate(trimmed string) (float64, bool) {
 	return serial, true
 }
 
-func isCellDateFormatted(f *excelize.File, sheet string, col1Based, row1Based int, cache map[int]bool) (bool, error) {
+func isCellDateFormatted(f *excelize.File, sheet string, col1Based, row1Based int, cache map[int]bool) bool {
 	cellRef, err := excelize.CoordinatesToCellName(col1Based, row1Based)
 	if err != nil {
-		return false, nil
+		return false
 	}
 	styleID, err := f.GetCellStyle(sheet, cellRef)
 	if err != nil || styleID == 0 {
-		return false, nil
+		return false
 	}
 	if cached, ok := cache[styleID]; ok {
-		return cached, nil
+		return cached
 	}
 	st, err := f.GetStyle(styleID)
 	if err != nil || st == nil {
 		cache[styleID] = false
-		return false, nil
+		return false
 	}
 	isDate := isBuiltInDateNumFmt(st.NumFmt) || (st.CustomNumFmt != nil && isCustomDateFormat(*st.CustomNumFmt))
 	cache[styleID] = isDate
-	return isDate, nil
+	return isDate
 }
 
 func isBuiltInDateNumFmt(numFmt int) bool {
@@ -481,7 +502,7 @@ func isCustomDateFormat(fmtCode string) bool {
 	inBracket := false
 	bracketStart := 0
 	escaped := false
-	for i := 0; i < len(trimmed); i++ {
+	for i := range len(trimmed) {
 		ch := trimmed[i]
 		if escaped {
 			escaped = false
@@ -504,11 +525,8 @@ func isCustomDateFormat(fmtCode string) bool {
 			continue
 		}
 		if ch == ']' {
-			if inBracket {
-				inner := strings.ToLower(trimmed[bracketStart:i])
-				if inner == "h" || inner == "hh" || inner == "m" || inner == "mm" || inner == "s" || inner == "ss" {
-					return true
-				}
+			if inBracket && isElapsedDurationToken(strings.ToLower(trimmed[bracketStart:i])) {
+				return true
 			}
 			inBracket = false
 			continue
@@ -520,6 +538,15 @@ func isCustomDateFormat(fmtCode string) bool {
 	}
 	lower := strings.ToLower(cleaned.String())
 	return strings.ContainsAny(lower, "ydhs")
+}
+
+func isElapsedDurationToken(inner string) bool {
+	switch inner {
+	case "h", "hh", "m", "mm", "s", "ss":
+		return true
+	default:
+		return false
+	}
 }
 
 func formatExcelDateTime(t time.Time) string {

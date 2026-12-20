@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boobachad/elearning/internal/auth"
-	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/idtoken"
+
+	"github.com/boobachad/elearning/internal/auth"
+	"github.com/boobachad/elearning/internal/db/pgtest"
 )
 
 func seedPersonWithRoles(t *testing.T, pool *pgxpool.Pool, name, email, status string, roles ...auth.Role) uuid.UUID {
@@ -407,24 +408,14 @@ func TestPasswordUpdateLogoutExpiryAndDebouncedTouch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Google login failed: %v", err)
 	}
-	if err := svc.UpdatePassword(ctx, personID, nil, "short"); err == nil {
+	if err := svc.UpdatePassword(ctx, personID, "short"); err == nil {
 		t.Fatalf("expected error for weak password")
 	}
-	if err := svc.UpdatePassword(ctx, personID, nil, "first-secret-password"); err != nil {
+	if err := svc.UpdatePassword(ctx, personID, "first-secret-password"); err != nil {
 		t.Fatalf("set initial password: %v", err)
 	}
-
-	// Updating an existing password requires valid current_password.
-	if err := svc.UpdatePassword(ctx, personID, nil, "second-secret-password"); err == nil {
-		t.Fatalf("expected error when current_password omitted")
-	}
-	wrongCurrent := "wrong-current-password"
-	if err := svc.UpdatePassword(ctx, personID, &wrongCurrent, "second-secret-password"); err == nil {
-		t.Fatalf("expected error when current_password wrong")
-	}
-	rightCurrent := "first-secret-password"
-	if err := svc.UpdatePassword(ctx, personID, &rightCurrent, "second-secret-password"); err != nil {
-		t.Fatalf("update password with valid current_password: %v", err)
+	if err := svc.UpdatePassword(ctx, personID, "second-secret-password"); err != nil {
+		t.Fatalf("update existing password directly: %v", err)
 	}
 
 	// Simulate stale last_seen_at (>5m ago) and old created_at (25d ago) to verify debounced touch + 30d max clamp.
@@ -464,3 +455,54 @@ func TestPasswordUpdateLogoutExpiryAndDebouncedTouch(t *testing.T) {
 	}
 }
 
+func TestVerifyPasswordRejectsUnboundedArgon2Params(t *testing.T) {
+	t.Parallel()
+
+	validSalt := "AAAAAAAAAAAAAAAAAAAAAA"
+	validDigest := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+	cases := []struct {
+		name      string
+		password  string
+		hash      string
+		wantError bool
+	}{
+		{
+			name:      "memory exceeds 262144 KiB",
+			password:  "valid-password-123",
+			hash:      "$argon2id$v=19$m=262145,t=2,p=1$" + validSalt + "$" + validDigest,
+			wantError: true,
+		},
+		{
+			name:      "iterations exceeds 10",
+			password:  "valid-password-123",
+			hash:      "$argon2id$v=19$m=19456,t=11,p=1$" + validSalt + "$" + validDigest,
+			wantError: true,
+		},
+		{
+			name:      "parallelism exceeds 8",
+			password:  "valid-password-123",
+			hash:      "$argon2id$v=19$m=19456,t=2,p=9$" + validSalt + "$" + validDigest,
+			wantError: true,
+		},
+		{
+			name:      "password exceeds 256 runes",
+			password:  strings.Repeat("a", 257),
+			hash:      "$argon2id$v=19$m=19456,t=2,p=1$" + validSalt + "$" + validDigest,
+			wantError: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ok, err := auth.VerifyPassword(tc.password, tc.hash)
+			if ok {
+				t.Fatalf("expected ok=false for %s, got ok=true", tc.name)
+			}
+			if tc.wantError && err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

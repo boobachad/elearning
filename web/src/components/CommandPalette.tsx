@@ -1,157 +1,70 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   BookOpen,
   CalendarClock,
   FolderKanban,
   GraduationCap,
-  Search,
   User,
   UserCog,
-  X,
 } from "lucide-react";
-import {
-  type KeyboardEvent,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { buildWorkspaceNavItems } from "@/lib/nav";
+import { type ThemePreference, useThemeStore } from "@/stores/useThemeStore";
+import { useUiStore } from "@/stores/useUiStore";
 import {
   ApiRequestError,
   apiClient,
   type CurrentPersonResponse,
   type Role,
 } from "../api/client";
-import {
-  canInspectAllSessions,
-  canManageAcademic,
-  canManagePeople,
-  canReadAuditLogs,
-  canViewSessionContent,
-  canViewSubjects,
-} from "../auth/roles";
-import { startViewTransitionIfSupported } from "../lib/prefetch";
+import { canViewSessionContent, canViewSubjects } from "../auth/roles";
 
 export interface CommandPaletteProps {
-  open: boolean;
-  onClose: () => void;
   person: CurrentPersonResponse;
   onSwitchRole: (role: Role) => Promise<unknown>;
 }
 
+type PaletteGroup =
+  | "Navigation"
+  | "Teaching Sessions"
+  | "Academic Groups"
+  | "Special Groups"
+  | "Subjects"
+  | "People"
+  | "Switch Role"
+  | "Appearance";
+
 interface PaletteItem {
   id: string;
-  group:
-    | "Navigation"
-    | "Teaching Sessions"
-    | "Academic Groups"
-    | "Special Groups"
-    | "Subjects"
-    | "People"
-    | "Switch Role";
+  group: PaletteGroup;
   label: string;
   meta?: string;
   code?: string;
   to?: string;
   roleSwitch?: Role;
+  themeSwitch?: ThemePreference;
 }
 
 function buildStaticItems(person: CurrentPersonResponse): PaletteItem[] {
   const role = person.active_role;
-  const items: PaletteItem[] = [
-    {
-      id: "nav-home",
-      group: "Navigation",
-      label: "Home",
-      meta: "G H",
-      to: "/",
-    },
-    {
-      id: "nav-profile",
-      group: "Navigation",
-      label: "My Profile",
-      to: `/persons/${person.id}`,
-    },
-    {
-      id: "nav-groups",
-      group: "Navigation",
-      label: role === "STUDENT" ? "Academic Cohort" : "Academic Groups",
-      meta: "G G",
-      to: "/groups",
-    },
-    {
-      id: "nav-special-groups",
-      group: "Navigation",
-      label: "Special Groups",
-      to: "/special-groups",
-    },
-  ];
-
-  if (canViewSubjects(role)) {
-    items.push({
-      id: "nav-subjects",
-      group: "Navigation",
-      label: "Subjects",
-      to: "/subjects",
-    });
-  }
-
-  items.push({
-    id: "nav-sessions",
+  const items: PaletteItem[] = buildWorkspaceNavItems(person).map((nav) => ({
+    id: nav.id,
     group: "Navigation",
-    label:
-      role === "STUDENT" || canInspectAllSessions(role)
-        ? "Sessions"
-        : "My Sessions",
-    meta: "G S",
-    to: "/sessions",
-  });
-
-  if (canManageAcademic(role)) {
-    items.push({
-      id: "nav-imports",
-      group: "Navigation",
-      label: "Bulk Imports",
-      to: "/imports",
-    });
-  }
-
-  items.push({
-    id: "nav-people",
-    group: "Navigation",
-    label: "People",
-    meta: "G P",
-    to: "/people",
-  });
-
-  if (canManagePeople(role)) {
-    items.push({
-      id: "nav-manage-people",
-      group: "Navigation",
-      label: "Manage People",
-      to: "/manage/people",
-    });
-  }
-
-  if (canReadAuditLogs(role)) {
-    items.push({
-      id: "nav-audit-logs",
-      group: "Navigation",
-      label: "Audit Logs",
-      to: "/audit-logs",
-    });
-  }
-
-  items.push({
-    id: "nav-settings",
-    group: "Navigation",
-    label: "Settings",
-    to: "/settings",
-  });
+    label: nav.label,
+    ...(nav.shortcut ? { meta: nav.shortcut } : {}),
+    to: nav.to,
+  }));
 
   for (const targetRole of person.roles) {
     if (targetRole !== role) {
@@ -165,10 +78,31 @@ function buildStaticItems(person: CurrentPersonResponse): PaletteItem[] {
     }
   }
 
+  items.push(
+    {
+      id: "theme-dark",
+      group: "Appearance",
+      label: "Switch to dark mode",
+      themeSwitch: "dark",
+    },
+    {
+      id: "theme-light",
+      group: "Appearance",
+      label: "Switch to light mode",
+      themeSwitch: "light",
+    },
+    {
+      id: "theme-system",
+      group: "Appearance",
+      label: "Use system color theme",
+      themeSwitch: "system",
+    },
+  );
+
   return items;
 }
 
-function GroupIcon({ group }: { group: PaletteItem["group"] }) {
+function GroupIcon({ group }: { group: PaletteGroup }) {
   switch (group) {
     case "Teaching Sessions":
       return (
@@ -219,90 +153,26 @@ function GroupIcon({ group }: { group: PaletteItem["group"] }) {
   }
 }
 
-/** Keyboard-driven native dialog command palette reusing role-scoped ?q= endpoints. */
-export function CommandPalette({
-  open,
-  onClose,
-  person,
-  onSwitchRole,
-}: CommandPaletteProps) {
+/** Keyboard-driven command palette backed by CommandDialog (Radix + cmdk) and useUiStore. */
+export function CommandPalette({ person, onSwitchRole }: CommandPaletteProps) {
+  const open = useUiStore((s) => s.commandPaletteOpen);
+  const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const [remoteItems, setRemoteItems] = useState<PaletteItem[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const trimmed = deferredQuery.trim();
 
-  const dialogRef = useCallback(
-    (dialog: HTMLDialogElement | null) => {
-      if (!dialog) {
-        return;
-      }
-      if (!dialog.open) {
-        previousFocusRef.current =
-          document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null;
-        if (typeof dialog.showModal === "function") {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute("open", "");
-        }
-      }
-      inputRef.current?.focus();
-
-      const handleBackdropClick = (event: MouseEvent) => {
-        if (event.target === dialog) {
-          onClose();
-        }
-      };
-      dialog.addEventListener("click", handleBackdropClick);
-      return () => {
-        dialog.removeEventListener("click", handleBackdropClick);
-        if (dialog.open) {
-          if (typeof dialog.close === "function") {
-            dialog.close();
-          } else {
-            dialog.removeAttribute("open");
-          }
-        }
-        previousFocusRef.current?.focus();
-      };
-    },
-    [onClose],
-  );
-
-  useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setRemoteItems([]);
-      setIsSearching(false);
-      setActiveIndex(0);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const trimmed = deferredQuery.trim();
-    if (trimmed.length < 2) {
-      setRemoteItems([]);
-      setIsSearching(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setIsSearching(true);
-
-    const runSearch = async () => {
+  const searchQuery = useQuery({
+    queryKey: ["command-palette", trimmed, person.active_role, person.id],
+    enabled: open && trimmed.length >= 2,
+    placeholderData: keepPreviousData,
+    retry: false,
+    queryFn: async ({ signal }): Promise<PaletteItem[]> => {
       const fetchSubjects = canViewSubjects(person.active_role)
         ? apiClient.GET("/api/v1/subjects", {
-            params: { query: { q: trimmed } },
-            signal: controller.signal,
+            params: { query: { q: trimmed, limit: 5 } },
+            signal,
           })
         : Promise.resolve(null);
 
@@ -310,26 +180,22 @@ export function CommandPalette({
         await Promise.allSettled([
           apiClient.GET("/api/v1/sessions", {
             params: { query: { q: trimmed, limit: 5 } },
-            signal: controller.signal,
+            signal,
           }),
           apiClient.GET("/api/v1/academic-groups", {
-            params: { query: { q: trimmed } },
-            signal: controller.signal,
+            params: { query: { q: trimmed, limit: 5 } },
+            signal,
           }),
           apiClient.GET("/api/v1/special-groups", {
-            params: { query: { q: trimmed } },
-            signal: controller.signal,
+            params: { query: { q: trimmed, limit: 5 } },
+            signal,
           }),
           fetchSubjects,
           apiClient.GET("/api/v1/people", {
-            params: { query: { q: trimmed } },
-            signal: controller.signal,
+            params: { query: { q: trimmed, limit: 5 } },
+            signal,
           }),
         ]);
-
-      if (controller.signal.aborted) {
-        return;
-      }
 
       const collected: PaletteItem[] = [];
 
@@ -399,60 +265,66 @@ export function CommandPalette({
 
       if (peopleRes.status === "fulfilled" && peopleRes.value.data) {
         for (const member of peopleRes.value.data.items.slice(0, 4)) {
+          const code = member.enrollment_number ?? member.employee_id;
           collected.push({
             id: `person-${member.id}`,
             group: "People",
             label: member.name,
-            code: member.enrollment_number ?? member.employee_id ?? undefined,
+            ...(code ? { code } : {}),
             meta: member.email,
             to: `/persons/${member.id}`,
           });
         }
       }
 
-      setRemoteItems(collected);
-      setIsSearching(false);
-    };
+      return collected;
+    },
+  });
 
-    void runSearch().catch(() => {
-      if (!controller.signal.aborted) {
-        setIsSearching(false);
-      }
-    });
-
-    return () => {
-      controller.abort();
-    };
-  }, [deferredQuery, open, person.active_role, person.id]);
+  const remoteItems = trimmed.length >= 2 ? (searchQuery.data ?? []) : [];
+  const isSearching = trimmed.length >= 2 && searchQuery.isFetching;
 
   const staticItems = useMemo(() => buildStaticItems(person), [person]);
 
-  const visibleItems = useMemo(() => {
-    const trimmed = deferredQuery.trim().toLowerCase();
-    const filteredStatic = trimmed
+  const groupedItems = useMemo(() => {
+    const lower = deferredQuery.trim().toLowerCase();
+    const filteredStatic = lower
       ? staticItems.filter(
           (item) =>
-            item.label.toLowerCase().includes(trimmed) ||
-            item.group.toLowerCase().includes(trimmed),
+            item.label.toLowerCase().includes(lower) ||
+            item.group.toLowerCase().includes(lower),
         )
       : staticItems;
-    return trimmed.length >= 2
-      ? [...remoteItems, ...filteredStatic]
-      : filteredStatic;
+    const all =
+      lower.length >= 2 ? [...remoteItems, ...filteredStatic] : filteredStatic;
+
+    const groups = new Map<PaletteGroup, PaletteItem[]>();
+    for (const item of all) {
+      const existing = groups.get(item.group);
+      if (existing) {
+        existing.push(item);
+      } else {
+        groups.set(item.group, [item]);
+      }
+    }
+    return Array.from(groups.entries());
   }, [deferredQuery, remoteItems, staticItems]);
 
-  const safeActiveIndex =
-    visibleItems.length === 0
-      ? 0
-      : Math.min(activeIndex, visibleItems.length - 1);
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setQuery("");
+    }
+  };
 
   const activateItem = async (item: PaletteItem) => {
-    onClose();
+    handleOpenChange(false);
+    if (item.themeSwitch) {
+      useThemeStore.getState().setPreference(item.themeSwitch);
+      return;
+    }
     if (item.to) {
-      const target = item.to;
-      startViewTransitionIfSupported(() => {
-        navigate(target);
-      });
+      void navigate(item.to);
       return;
     }
     if (item.roleSwitch) {
@@ -468,120 +340,44 @@ export function CommandPalette({
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (visibleItems.length === 0) {
-      return;
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % visibleItems.length);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActiveIndex(
-        (prev) => (prev - 1 + visibleItems.length) % visibleItems.length,
-      );
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      const selected = visibleItems[safeActiveIndex];
-      if (selected) {
-        void activateItem(selected);
-      }
-    }
-  };
-
-  if (!open) {
-    return null;
-  }
-
-  const activeItem = visibleItems[safeActiveIndex];
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-label="Command palette"
-      onClose={onClose}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      className="mx-auto mt-16 w-[calc(100%-2rem)] max-w-xl rounded-md border border-border-hairline bg-surface p-0 shadow-popover overscroll-contain"
+    <CommandDialog
+      open={open}
+      onOpenChange={handleOpenChange}
+      title="Command palette"
+      shouldFilter={false}
     >
-      <div className="flex items-center gap-2.5 border-b border-border-hairline px-3.5 py-2.5">
-        <Search
-          className="h-4 w-4 shrink-0 text-ink-muted"
-          aria-hidden="true"
-        />
-        <input
-          ref={inputRef}
-          type="text"
-          role="combobox"
-          aria-label="Search workspace"
-          aria-expanded={true}
-          aria-controls="command-palette-listbox"
-          aria-activedescendant={
-            activeItem ? `cmd-opt-${activeItem.id}` : undefined
-          }
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActiveIndex(0);
-          }}
-          onKeyDown={handleKeyDown}
-          placeholder="Search groups, subjects, sessions, people, or jump..."
-          className="h-8 flex-1 bg-transparent text-sm text-ink-strong placeholder:text-ink-muted focus:outline-none"
-        />
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close command palette"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
+      <CommandInput
+        aria-label="Search workspace"
+        value={query}
+        onValueChange={setQuery}
+        placeholder="Search groups, subjects, sessions, people, or jump..."
+      />
 
-      <div
-        id="command-palette-listbox"
-        role="listbox"
-        aria-label="Command results"
-        className="max-h-96 overflow-y-auto p-2"
-      >
-        {isSearching && visibleItems.length === 0 ? (
+      <CommandList className="scrollbar-stable">
+        {isSearching && groupedItems.length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-ink-muted">
             Searching workspace...
           </p>
-        ) : visibleItems.length === 0 ? (
-          <p className="px-3 py-6 text-center text-sm text-ink-muted">
-            No matching destinations.
-          </p>
         ) : (
-          <ul className="space-y-0.5">
-            {visibleItems.map((item, idx) => {
-              const isSelected = idx === safeActiveIndex;
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    id={`cmd-opt-${item.id}`}
-                    role="option"
-                    aria-selected={isSelected}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => {
+          <>
+            <CommandEmpty>No matching destinations.</CommandEmpty>
+            {groupedItems.map(([group, items]) => (
+              <CommandGroup key={group} heading={group}>
+                {items.map((item) => (
+                  <CommandItem
+                    key={item.id}
+                    value={item.id}
+                    onSelect={() => {
                       void activateItem(item);
                     }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-sm px-3 py-2 text-left text-sm transition-colors duration-150 ${
-                      isSelected
-                        ? "bg-surface-tint text-ink-strong"
-                        : "text-ink-body hover:bg-surface-muted"
-                    }`}
+                    className="justify-between gap-3"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <GroupIcon group={item.group} />
-                      <span className="truncate font-medium">{item.label}</span>
+                      <span title={item.label} className="truncate font-medium">
+                        {item.label}
+                      </span>
                       {item.code ? (
                         <span className="mono-id shrink-0 rounded-xs border border-border-hairline bg-canvas-well px-1.5 py-0.5 text-xs text-ink-strong">
                           {item.code}
@@ -591,18 +387,18 @@ export function CommandPalette({
                     <span className="shrink-0 text-xs text-ink-muted">
                       {item.meta ?? item.group}
                     </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ))}
+          </>
         )}
-      </div>
+      </CommandList>
 
       <div className="flex items-center justify-between border-t border-border-hairline bg-surface-muted px-3.5 py-2 text-xs text-ink-muted">
         <span>Role scope: {person.active_role}</span>
-        <span className="mono-id">↑↓ select · ↵ open · Esc close</span>
+        <span className="mono-id">Up/Down select · Enter open · Esc close</span>
       </div>
-    </dialog>
+    </CommandDialog>
   );
 }

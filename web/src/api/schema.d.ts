@@ -4,23 +4,6 @@
  */
 
 export interface paths {
-  "/health": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Process liveness summary */
-    get: operations["getHealth"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/health/live": {
     parameters: {
       query?: never;
@@ -55,23 +38,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/health": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** API v1 readiness check */
-    get: operations["getAPIHealth"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/workspace-summary": {
     parameters: {
       query?: never;
@@ -96,7 +62,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Get public authentication configuration and ensure Google CSRF cookie */
+    /** Get public authentication and upload configuration (and ensure Google CSRF cookie when configured) */
     get: operations["getAuthConfig"];
     put?: never;
     post?: never;
@@ -253,6 +219,24 @@ export interface paths {
     get: operations["getPersonDashboard"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Update person profile and affiliations with hierarchy enforcement */
+    patch: operations["updatePerson"];
+    trace?: never;
+  };
+  "/api/v1/persons/{id}/reactivate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reactivate a deactivated person account */
+    post: operations["reactivatePerson"];
     delete?: never;
     options?: never;
     head?: never;
@@ -913,23 +897,6 @@ export interface paths {
     patch: operations["updateSubject"];
     trace?: never;
   };
-  "/api/v1/subjects/{id}/map-groups": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Idempotently map a global subject onto explicit academic_group_ids */
-    post: operations["mapSubjectToGroups"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/sessions": {
     parameters: {
       query?: never;
@@ -1148,7 +1115,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE */
+    /** Verify S3 StatObject size, SHA-256 digest, magic-byte MIME, and ZIP/macro safety, then mark file COMPLETE */
     post: operations["completeFileUpload"];
     delete?: never;
     options?: never;
@@ -1323,6 +1290,8 @@ export interface components {
     };
     AuthConfigResponse: {
       google_client_id: string;
+      /** Format: int64 */
+      max_upload_bytes: number;
     };
     GoogleAuthRequest: {
       credential: string;
@@ -1339,7 +1308,6 @@ export interface components {
       role: components["schemas"]["Role"];
     };
     UpdatePasswordRequest: {
-      current_password?: string | null;
       new_password: string;
     };
     CreatePersonRequest: {
@@ -1348,6 +1316,14 @@ export interface components {
       email: string;
       phone?: string | null;
       roles: components["schemas"]["Role"][];
+      enrollment_number?: string | null;
+      employee_id?: string | null;
+    };
+    UpdatePersonRequest: {
+      name: string;
+      /** Format: email */
+      email: string;
+      phone?: string | null;
       enrollment_number?: string | null;
       employee_id?: string | null;
     };
@@ -1373,6 +1349,9 @@ export interface components {
     };
     PeopleListResponse: {
       items: components["schemas"]["PersonSummary"][];
+      total_count: number;
+      limit: number;
+      offset: number;
     };
     AcademicGroupSummary: {
       /** Format: uuid */
@@ -1414,6 +1393,7 @@ export interface components {
       /** Format: email */
       email: string;
       phone?: string | null;
+      google_linked: boolean;
       account_status: components["schemas"]["AccountStatus"];
       roles: components["schemas"]["Role"][];
       enrollment_number?: string | null;
@@ -1793,6 +1773,7 @@ export interface components {
     };
     SpecialGroupListResponse: {
       items: components["schemas"]["SpecialGroup"][];
+      total_count: number;
     };
     SpecialGroupMember: {
       /** Format: uuid */
@@ -1929,6 +1910,7 @@ export interface components {
     };
     SubjectListResponse: {
       items: components["schemas"]["Subject"][];
+      total_count: number;
     };
     CreateSubjectRequest: {
       subject_code: string;
@@ -2435,26 +2417,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-  getHealth: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Service is running */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HealthResponse"];
-        };
-      };
-    };
-  };
   getHealthLive: {
     parameters: {
       query?: never;
@@ -2485,35 +2447,6 @@ export interface operations {
     requestBody?: never;
     responses: {
       /** @description Service and database are ready */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ReadinessResponse"];
-        };
-      };
-      /** @description Database dependency is unavailable */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-    };
-  };
-  getAPIHealth: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description API and database are ready */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2868,6 +2801,8 @@ export interface operations {
         q?: string;
         status?: components["schemas"]["AccountStatus"];
         role?: components["schemas"]["Role"];
+        limit?: number;
+        offset?: number;
       };
       header?: never;
       path?: never;
@@ -2995,6 +2930,135 @@ export interface operations {
       };
       /** @description Authentication required */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Person not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  updatePerson: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdatePersonRequest"];
+      };
+    };
+    responses: {
+      /** @description Person updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonSummary"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability or vertical hierarchy violation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Person not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Duplicate email, enrollment number, or employee ID */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  reactivatePerson: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Person reactivated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonSummary"];
+        };
+      };
+      /** @description Invalid person ID */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Insufficient capability or vertical hierarchy violation */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -4962,6 +5026,8 @@ export interface operations {
       query?: {
         lifecycle?: components["schemas"]["GroupLifecycleFilter"];
         q?: string;
+        limit?: number;
+        offset?: number;
       };
       header?: never;
       path?: never;
@@ -5556,6 +5622,8 @@ export interface operations {
         academic_group_id?: string;
         include_group_ids?: boolean;
         for_session_start?: boolean;
+        limit?: number;
+        offset?: number;
       };
       header?: never;
       path?: never;
@@ -5714,68 +5782,6 @@ export interface operations {
       };
     };
   };
-  mapSubjectToGroups: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["MapSubjectGroupsRequest"];
-      };
-    };
-    responses: {
-      /** @description Subject mapping result */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["MapSubjectGroupsResponse"];
-        };
-      };
-      /** @description Empty academic_group_ids */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Authentication required */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Insufficient capability */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      /** @description Subject or academic group not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-    };
-  };
   listSessions: {
     parameters: {
       query?: {
@@ -5785,6 +5791,7 @@ export interface operations {
         subject_id?: string;
         lifecycle_state?: components["schemas"]["SessionLifecycleFilter"];
         q?: string;
+        include_content?: boolean;
         sub_batch_id?: string;
         from?: string;
         to?: string;
@@ -5908,6 +5915,7 @@ export interface operations {
         subject_id?: string;
         lifecycle_state?: components["schemas"]["SessionLifecycleFilter"];
         q?: string;
+        include_content?: boolean;
       };
       header?: never;
       path?: never;
@@ -6798,6 +6806,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Object storage service unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   completeFileUpload: {
@@ -6822,7 +6839,7 @@ export interface operations {
           "application/json": components["schemas"]["FileObject"];
         };
       };
-      /** @description Missing upload, size mismatch, or prohibited archive magic bytes */
+      /** @description Missing upload, size mismatch, CHECKSUM_MISMATCH, MACRO_DOCUMENT_REJECTED, INVALID_FILE_TYPE, or prohibited archive magic bytes */
       400: {
         headers: {
           [name: string]: unknown;
@@ -6860,6 +6877,15 @@ export interface operations {
       };
       /** @description Upload failed or filename conflict */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Object storage service unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -6909,6 +6935,15 @@ export interface operations {
       };
       /** @description File not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Object storage service unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };

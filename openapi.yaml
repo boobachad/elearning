@@ -7,22 +7,14 @@ info:
 servers:
   - url: /
 
-paths:
-  /health:
-    get:
-      operationId: getHealth
-      summary: Process liveness summary
-      responses:
-        "200":
-          description: Service is running
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HealthResponse"
+security:
+  - sessionCookie: []
 
+paths:
   /health/live:
     get:
       operationId: getHealthLive
+      security: []
       summary: Liveness probe
       responses:
         "200":
@@ -35,28 +27,11 @@ paths:
   /health/ready:
     get:
       operationId: getHealthReady
+      security: []
       summary: Readiness probe verifying PostgreSQL connectivity
       responses:
         "200":
           description: Service and database are ready
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReadinessResponse"
-        "503":
-          description: Database dependency is unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /api/v1/health:
-    get:
-      operationId: getAPIHealth
-      summary: API v1 readiness check
-      responses:
-        "200":
-          description: API and database are ready
           content:
             application/json:
               schema:
@@ -89,7 +64,8 @@ paths:
   /api/v1/auth/config:
     get:
       operationId: getAuthConfig
-      summary: Get public authentication configuration and ensure Google CSRF cookie
+      security: []
+      summary: Get public authentication and upload configuration (and ensure Google CSRF cookie when configured)
       responses:
         "200":
           description: Public authentication configuration
@@ -310,6 +286,21 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/Role"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: Uniform people directory
@@ -398,6 +389,102 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updatePerson
+      summary: Update person profile and affiliations with hierarchy enforcement
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePersonRequest"
+      responses:
+        "200":
+          description: Person updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Person not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate email, enrollment number, or employee ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/persons/{id}/reactivate:
+    post:
+      operationId: reactivatePerson
+      summary: Reactivate a deactivated person account
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Person reactivated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSummary"
+        "400":
+          description: Invalid person ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient capability or vertical hierarchy violation
           content:
             application/json:
               schema:
@@ -1875,6 +1962,20 @@ paths:
           required: false
           schema:
             type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: Matching special groups
@@ -2333,6 +2434,20 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: Subjects list
@@ -2442,55 +2557,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /api/v1/subjects/{id}/map-groups:
-    post:
-      operationId: mapSubjectToGroups
-      summary: Idempotently map a global subject onto explicit academic_group_ids
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MapSubjectGroupsRequest"
-      responses:
-        "200":
-          description: Subject mapping result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MapSubjectGroupsResponse"
-        "400":
-          description: Empty academic_group_ids
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Insufficient capability
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Subject or academic group not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
   /api/v1/sessions:
     get:
       operationId: listSessions
@@ -2529,6 +2595,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: include_content
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
         - name: sub_batch_id
           in: query
           required: false
@@ -2690,6 +2762,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: include_content
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Per-day teaching session totals and live counts
@@ -3367,11 +3445,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Object storage service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/v1/files/complete:
     post:
       operationId: completeFileUpload
-      summary: Verify S3 StatObject size and magic-byte MIME, and mark file COMPLETE
+      summary: Verify S3 StatObject size, SHA-256 digest, magic-byte MIME, and ZIP/macro safety, then mark file COMPLETE
       requestBody:
         required: true
         content:
@@ -3386,7 +3470,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/FileObject"
         "400":
-          description: Missing upload, size mismatch, or prohibited archive magic bytes
+          description: Missing upload, size mismatch, CHECKSUM_MISMATCH, MACRO_DOCUMENT_REJECTED, INVALID_FILE_TYPE, or prohibited archive magic bytes
           content:
             application/json:
               schema:
@@ -3411,6 +3495,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: Upload failed or filename conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Object storage service unavailable
           content:
             application/json:
               schema:
@@ -3448,6 +3538,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: File not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Object storage service unavailable
           content:
             application/json:
               schema:
@@ -3837,6 +3933,15 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
 
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: elearning_session
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
   schemas:
     Role:
       type: string
@@ -3869,9 +3974,13 @@ components:
       additionalProperties: false
       required:
         - google_client_id
+        - max_upload_bytes
       properties:
         google_client_id:
           type: string
+        max_upload_bytes:
+          type: integer
+          format: int64
 
     GoogleAuthRequest:
       type: object
@@ -3917,9 +4026,6 @@ components:
       required:
         - new_password
       properties:
-        current_password:
-          type: string
-          nullable: true
         new_password:
           type: string
           minLength: 12
@@ -3945,6 +4051,28 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/Role"
+        enrollment_number:
+          type: string
+          nullable: true
+        employee_id:
+          type: string
+          nullable: true
+
+    UpdatePersonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - email
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
         enrollment_number:
           type: string
           nullable: true
@@ -4013,11 +4141,20 @@ components:
       additionalProperties: false
       required:
         - items
+        - total_count
+        - limit
+        - offset
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/PersonSummary"
+        total_count:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
 
     AcademicGroupSummary:
       type: object
@@ -4112,6 +4249,7 @@ components:
         - email
         - account_status
         - roles
+        - google_linked
         - created_at
         - academic_group_count
         - special_group_count
@@ -4129,6 +4267,8 @@ components:
         phone:
           type: string
           nullable: true
+        google_linked:
+          type: boolean
         account_status:
           $ref: "#/components/schemas/AccountStatus"
         roles:
@@ -5165,11 +5305,14 @@ components:
       additionalProperties: false
       required:
         - items
+        - total_count
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/SpecialGroup"
+        total_count:
+          type: integer
 
     SpecialGroupMember:
       type: object
@@ -5559,11 +5702,14 @@ components:
       additionalProperties: false
       required:
         - items
+        - total_count
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/Subject"
+        total_count:
+          type: integer
 
     CreateSubjectRequest:
       type: object

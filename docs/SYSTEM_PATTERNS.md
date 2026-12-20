@@ -41,7 +41,7 @@ Architectural baseline for `elearn/` (grounded in `docs/adr/` and `PRODUCT.md`).
 
 ## 4. Sessions, Flat Materials & Portable Storage Seam
 - **Dependency Direction**: `05` (Storage & Preflight) is independent; `04` (Teaching Sessions & Material Sections) depends on `05`.
-- **Portable S3 Storage (`minio-go/v7`)**: Single concrete `minio-go/v7` client configured by 4 env vars (`S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, plus `S3_REGION`/`S3_USE_SSL`). Works uniformly against local MinIO (`compose.yml`), AWS S3, Cloudflare R2, and GCS XML API (HMAC keys + CORS). Zero `storage_providers` DB table.
+- **Portable S3 Storage (`minio-go/v7`)**: Single concrete `minio-go/v7` client configured by 4 env vars (`S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, plus `S3_REGION`/`S3_USE_SSL`). Works uniformly against local SeaweedFS (`compose.yml`), AWS S3, Cloudflare R2, and GCS XML API (HMAC keys + CORS). Zero `storage_providers` DB table.
 - **Upload Integrity**: Vanilla `PresignedPutObject` (no `x-amz-checksum-sha256` signed header so GCS/R2 remain compatible) + client Web Crypto SHA-256 stored in `file_objects` + `StatObject` size/existence verification before `upload_status = 'COMPLETE'` + 24h `PENDING` orphan cleanup worker. Never treat S3/R2 `ETag` as SHA-256.
 - **Depth-2 Material Upload & Preflight**:
   - Timeline drop (`+ Upload Folder(s)`): single folder `Lectures/` -> section `Lectures`; parent folder `Week_3/` with `Slides/` + `Readings/` -> sections `Slides`, `Readings` (+ `Week_3` **only** if `Week_3` has direct root files). Reject depth `>=3` (`A/B/C/file.pdf`) in client preflight.

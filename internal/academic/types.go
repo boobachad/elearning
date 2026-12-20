@@ -1,43 +1,43 @@
 package academic
 
 import (
-	"errors"
-	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/apperr"
 )
 
 // Domain error codes returned by academic cohort, placement, special group, and subject operations.
 const (
-	ErrCodeBadRequest                 = "BAD_REQUEST"
-	ErrCodeForbidden                  = "FORBIDDEN"
-	ErrCodeNotFound                   = "NOT_FOUND"
-	ErrCodeHierarchyNotConfigured     = "HIERARCHY_NOT_CONFIGURED"
-	ErrCodeHierarchyTierInUse         = "HIERARCHY_TIER_IN_USE"
-	ErrCodeHierarchyTierHasNulls      = "HIERARCHY_TIER_HAS_NULLS"
-	ErrCodeIntakeTierRequired         = "INTAKE_TIER_REQUIRED"
-	ErrCodeMultipleTermTiers          = "MULTIPLE_TERM_TIERS"
-	ErrCodeRequiredTierMissing        = "REQUIRED_TIER_MISSING"
-	ErrCodeInvalidTierKey             = "INVALID_TIER_KEY"
+	ErrCodeBadRequest                     = "BAD_REQUEST"
+	ErrCodeForbidden                      = "FORBIDDEN"
+	ErrCodeNotFound                       = "NOT_FOUND"
+	ErrCodeHierarchyNotConfigured         = "HIERARCHY_NOT_CONFIGURED"
+	ErrCodeHierarchyTierInUse             = "HIERARCHY_TIER_IN_USE"
+	ErrCodeHierarchyTierHasNulls          = "HIERARCHY_TIER_HAS_NULLS"
+	ErrCodeIntakeTierRequired             = "INTAKE_TIER_REQUIRED"
+	ErrCodeMultipleTermTiers              = "MULTIPLE_TERM_TIERS"
+	ErrCodeRequiredTierMissing            = "REQUIRED_TIER_MISSING"
+	ErrCodeInvalidTierKey                 = "INVALID_TIER_KEY"
 	ErrCodeBatchLimitExceeded             = "BATCH_LIMIT_EXCEEDED"
 	ErrCodeTargetMappingMissing           = "TARGET_MAPPING_MISSING"
 	ErrCodeAutoCreateConfirmationRequired = "AUTO_CREATE_CONFIRMATION_REQUIRED"
-	ErrCodeAcademicGroupAlreadyExists = "ACADEMIC_GROUP_ALREADY_EXISTS"
-	ErrCodeSpecialGroupAlreadyExists  = "SPECIAL_GROUP_ALREADY_EXISTS"
-	ErrCodeSubBatchAlreadyExists      = "SUB_BATCH_ALREADY_EXISTS"
-	ErrCodeSubjectAlreadyExists       = "SUBJECT_ALREADY_EXISTS"
-	ErrCodeSubjectNameMismatch        = "SUBJECT_NAME_MISMATCH"
-	ErrCodeGroupNotOpen               = "GROUP_NOT_OPEN"
-	ErrCodeNoActivePlacement          = "NO_ACTIVE_PLACEMENT"
-	ErrCodeAlreadyInTargetGroup       = "ALREADY_IN_TARGET_GROUP"
-	ErrCodeActivePlacementExists      = "ACTIVE_PLACEMENT_EXISTS"
-	ErrCodePlacementOverlap           = "PLACEMENT_OVERLAP"
-	ErrCodeInvalidPlacementInterval   = "INVALID_PLACEMENT_INTERVAL"
-	ErrCodeInvalidDateRange           = "INVALID_DATE_RANGE"
-	ErrCodeInvalidRole                = "INVALID_ROLE"
-	ErrCodePersonDeactivated          = "PERSON_DEACTIVATED"
-	ErrCodeRevisionConflict           = "REVISION_CONFLICT"
+	ErrCodeAcademicGroupAlreadyExists     = "ACADEMIC_GROUP_ALREADY_EXISTS"
+	ErrCodeSpecialGroupAlreadyExists      = "SPECIAL_GROUP_ALREADY_EXISTS"
+	ErrCodeSubBatchAlreadyExists          = "SUB_BATCH_ALREADY_EXISTS"
+	ErrCodeSubjectAlreadyExists           = "SUBJECT_ALREADY_EXISTS"
+	ErrCodeSubjectNameMismatch            = "SUBJECT_NAME_MISMATCH"
+	ErrCodeGroupNotOpen                   = "GROUP_NOT_OPEN"
+	ErrCodeNoActivePlacement              = "NO_ACTIVE_PLACEMENT"
+	ErrCodeAlreadyInTargetGroup           = "ALREADY_IN_TARGET_GROUP"
+	ErrCodeActivePlacementExists          = "ACTIVE_PLACEMENT_EXISTS"
+	ErrCodePlacementOverlap               = "PLACEMENT_OVERLAP"
+	ErrCodeInvalidPlacementInterval       = "INVALID_PLACEMENT_INTERVAL"
+	ErrCodeInvalidDateRange               = "INVALID_DATE_RANGE"
+	ErrCodeInvalidRole                    = "INVALID_ROLE"
+	ErrCodePersonDeactivated              = "PERSON_DEACTIVATED"
+	ErrCodeRevisionConflict               = "REVISION_CONFLICT"
 )
 
 // Lifecycle states for AcademicGroup and SpecialGroup.
@@ -58,58 +58,41 @@ const (
 // NoneTierSentinel represents an explicit filter for omitted optional tiers.
 const NoneTierSentinel = "__none__"
 
-// Error represents a domain error in academic operations mapped to an HTTP status.
-type Error struct {
-	Status    int
-	Code      string
-	Message   string
-	Err       error
+// RosterValidationError wraps an *apperr.Error with per-row validation errors
+// returned when applying a special-group roster overhaul fails validation.
+type RosterValidationError struct {
+	Err       *apperr.Error
 	RowErrors []SpecialGroupRosterRowError
 }
 
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
+func (e *RosterValidationError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
 	}
-	return e.Code + ": " + e.Message
+	return e.Err.Error()
 }
 
-func (e *Error) Unwrap() error {
+func (e *RosterValidationError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
 }
 
-// AsError extracts an *academic.Error from err if present.
-func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+func badRequestError(code, message string) *apperr.Error {
+	return apperr.BadRequest(code, message)
 }
 
-func newError(status int, code, message string, cause error) *Error {
-	return &Error{
-		Status:  status,
-		Code:    code,
-		Message: message,
-		Err:     cause,
-	}
+func forbiddenError(message string) *apperr.Error {
+	return apperr.Forbidden(ErrCodeForbidden, message)
 }
 
-func badRequestError(code, message string) *Error {
-	return newError(http.StatusBadRequest, code, message, nil)
+func notFoundError(message string) *apperr.Error {
+	return apperr.NotFound(ErrCodeNotFound, message)
 }
 
-func forbiddenError(message string) *Error {
-	return newError(http.StatusForbidden, ErrCodeForbidden, message, nil)
-}
-
-func notFoundError(message string) *Error {
-	return newError(http.StatusNotFound, ErrCodeNotFound, message, nil)
-}
-
-func conflictError(code, message string) *Error {
-	return newError(http.StatusConflict, code, message, nil)
+func conflictError(code, message string) *apperr.Error {
+	return apperr.Conflict(code, message)
 }
 
 // HierarchyLevel describes a configured tier in academic_hierarchy_levels.
@@ -235,6 +218,26 @@ type ListAcademicGroupsFilter struct {
 // ListAcademicGroupsResult holds paginated AcademicGroups and the total matching count.
 type ListAcademicGroupsResult struct {
 	Items      []AcademicGroup
+	TotalCount int
+}
+
+// ListSpecialGroupsFilter holds optional filters and pagination for listing visible SpecialGroups.
+type ListSpecialGroupsFilter struct {
+	Lifecycle string
+	Query     string
+	Limit     *int
+	Offset    int
+}
+
+// ListSpecialGroupsResult holds matching SpecialGroups and the total matching count.
+type ListSpecialGroupsResult struct {
+	Items      []SpecialGroup
+	TotalCount int
+}
+
+// ListSubjectsResult holds matching Subjects and the total matching count.
+type ListSubjectsResult struct {
+	Items      []Subject
 	TotalCount int
 }
 

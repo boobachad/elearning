@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -16,11 +17,20 @@ import (
 const (
 	defaultPort                = 8080
 	defaultS3Region            = "us-east-1"
+	defaultS3BucketLookup      = "auto"
+	defaultMaxUploadBytes      = int64(200 * 1024 * 1024)
 	defaultSessionIdleTTL      = 14 * 24 * time.Hour
 	defaultSessionMaxTTL       = 30 * 24 * time.Hour
 	defaultLogLevel            = slog.LevelInfo
 	defaultInstitutionTimezone = "UTC"
 	dotEnvFile                 = ".env"
+)
+
+// S3BucketLookup modes supported by portable S3 configuration.
+const (
+	S3BucketLookupAuto = "auto"
+	S3BucketLookupPath = "path"
+	S3BucketLookupDNS  = "dns"
 )
 
 // Config holds validated runtime configuration loaded from process environment and optional .env.
@@ -35,6 +45,7 @@ type Config struct {
 	S3Region            string
 	S3UseSSL            bool
 	S3PublicUseSSL      bool
+	S3BucketLookup      string
 	Port                int
 	SessionCookieSecure bool
 	SessionIdleTTL      time.Duration
@@ -42,6 +53,8 @@ type Config struct {
 	LogLevel            slog.Level
 	InstitutionTimezone string
 	InstitutionLocation *time.Location
+	MaxUploadBytes      int64
+	TrustedProxies      []netip.Prefix
 }
 
 // LogValue redacts credentials and connection strings when Config is logged with slog.
@@ -55,12 +68,15 @@ func (c Config) LogValue() slog.Value {
 		slog.String("s3_region", c.S3Region),
 		slog.Bool("s3_use_ssl", c.S3UseSSL),
 		slog.Bool("s3_public_use_ssl", c.S3PublicUseSSL),
+		slog.String("s3_bucket_lookup", c.S3BucketLookup),
 		slog.Int("port", c.Port),
 		slog.Bool("session_cookie_secure", c.SessionCookieSecure),
 		slog.Duration("session_idle_ttl", c.SessionIdleTTL),
 		slog.Duration("session_max_ttl", c.SessionMaxTTL),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.String("institution_timezone", c.InstitutionTimezone),
+		slog.Int64("max_upload_bytes", c.MaxUploadBytes),
+		slog.Int("trusted_proxies_count", len(c.TrustedProxies)),
 	)
 }
 
@@ -73,10 +89,7 @@ func Load() (Config, error) {
 	}
 
 	lookup := func(key string) string {
-		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
-			return val
-		}
-		return strings.TrimSpace(dotEnvValues[key])
+		return LookupEnv(dotEnvValues, key)
 	}
 
 	var missing []string
@@ -90,7 +103,7 @@ func Load() (Config, error) {
 
 	cfg := Config{
 		DatabaseURL:    require("DATABASE_URL"),
-		GoogleClientID: require("GOOGLE_CLIENT_ID"),
+		GoogleClientID: lookup("GOOGLE_CLIENT_ID"),
 		S3Endpoint:     require("S3_ENDPOINT"),
 		S3Bucket:       require("S3_BUCKET"),
 		S3AccessKey:    require("S3_ACCESS_KEY"),
@@ -108,6 +121,11 @@ func Load() (Config, error) {
 	cfg.S3Region = lookup("S3_REGION")
 	if cfg.S3Region == "" {
 		cfg.S3Region = defaultS3Region
+	}
+
+	cfg.S3BucketLookup, err = parseS3BucketLookup(lookup("S3_BUCKET_LOOKUP"))
+	if err != nil {
+		return Config{}, err
 	}
 
 	cfg.Port, err = parsePort(lookup("PORT"))
@@ -154,6 +172,16 @@ func Load() (Config, error) {
 	}
 	cfg.InstitutionTimezone = tz
 	cfg.InstitutionLocation = loc
+
+	cfg.MaxUploadBytes, err = parsePositiveInt64("MAX_UPLOAD_BYTES", lookup("MAX_UPLOAD_BYTES"), defaultMaxUploadBytes)
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.TrustedProxies, err = parseTrustedProxies(lookup("TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
 }
@@ -241,4 +269,76 @@ func parseInstitutionTimezone(raw string) (string, *time.Location, error) {
 		return "", nil, fmt.Errorf("invalid INSTITUTION_TIMEZONE %q: %w", tz, err)
 	}
 	return tz, loc, nil
+}
+
+func parseS3BucketLookup(raw string) (string, error) {
+	if raw == "" {
+		return defaultS3BucketLookup, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case S3BucketLookupAuto:
+		return S3BucketLookupAuto, nil
+	case S3BucketLookupPath:
+		return S3BucketLookupPath, nil
+	case S3BucketLookupDNS:
+		return S3BucketLookupDNS, nil
+	default:
+		return "", fmt.Errorf("invalid S3_BUCKET_LOOKUP %q: must be auto, path, or dns", raw)
+	}
+}
+
+func parsePositiveInt64(key, raw string, fallback int64) (int64, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be a positive integer", key, raw)
+	}
+	return v, nil
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		if strings.Contains(token, "/") {
+			pfx, err := netip.ParsePrefix(token)
+			if err != nil {
+				return nil, fmt.Errorf("invalid TRUSTED_PROXIES CIDR %q: %w", token, err)
+			}
+			if pfx.Addr().Is4In6() {
+				if pfx.Bits() < 96 {
+					return nil, fmt.Errorf("invalid TRUSTED_PROXIES IPv4-mapped IPv6 CIDR %q: prefix length must be >= 96", token)
+				}
+				prefixes = append(prefixes, netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96).Masked())
+				continue
+			}
+			prefixes = append(prefixes, pfx.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(token)
+		if err != nil {
+			return nil, fmt.Errorf("invalid TRUSTED_PROXIES IP %q: %w", token, err)
+		}
+		unmapped := addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(unmapped, unmapped.BitLen()))
+	}
+	return prefixes, nil
+}
+
+// LookupEnv returns the trimmed value of key from the process environment,
+// falling back to dotEnv when unset or blank.
+func LookupEnv(dotEnv map[string]string, key string) string {
+	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+		return val
+	}
+	return strings.TrimSpace(dotEnv[key])
 }

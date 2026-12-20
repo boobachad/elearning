@@ -21,6 +21,12 @@ const (
 	argon2SaltLen          = 16
 	argon2KeyLen    uint32 = 32
 
+	// Strict upper bounds enforced during verification to prevent OOM/CPU DoS.
+	maxArgon2MemoryKiB uint32 = 262144 // 256 MiB
+	maxArgon2Time      uint32 = 10
+	maxArgon2Threads   uint64 = 8
+	maxArgon2KeyLen           = 64
+
 	MinPasswordLength = 12
 	MaxPasswordLength = 256
 )
@@ -87,16 +93,17 @@ func VerifyPassword(password, encodedHash string) (bool, error) {
 	}
 
 	expectedKey, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil || len(expectedKey) == 0 {
+	keyLen := len(expectedKey)
+	if err != nil || keyLen <= 0 || keyLen > maxArgon2KeyLen {
 		return false, errors.New("decode argon2 digest")
 	}
 
-	derivedKey := argon2.IDKey([]byte(password), salt, iterations, memory, threads, uint32(len(expectedKey)))
+	derivedKey := argon2.IDKey([]byte(password), salt, iterations, memory, threads, uint32(keyLen))
 	return subtle.ConstantTimeCompare(derivedKey, expectedKey) == 1, nil
 }
 
 func parseArgon2Params(raw string) (memory, iterations uint32, threads uint8, err error) {
-	for _, kv := range strings.Split(raw, ",") {
+	for kv := range strings.SplitSeq(raw, ",") {
 		pair := strings.SplitN(kv, "=", 2)
 		if len(pair) != 2 {
 			return 0, 0, 0, errors.New("malformed argon2 parameters")
@@ -107,11 +114,17 @@ func parseArgon2Params(raw string) (memory, iterations uint32, threads uint8, er
 		}
 		switch pair[0] {
 		case "m":
+			if val > uint64(maxArgon2MemoryKiB) {
+				return 0, 0, 0, errors.New("argon2 memory parameter exceeds maximum")
+			}
 			memory = uint32(val)
 		case "t":
+			if val > uint64(maxArgon2Time) {
+				return 0, 0, 0, errors.New("argon2 iterations parameter exceeds maximum")
+			}
 			iterations = uint32(val)
 		case "p":
-			if val > 255 {
+			if val > maxArgon2Threads {
 				return 0, 0, 0, errors.New("invalid argon2 parallelism")
 			}
 			threads = uint8(val)

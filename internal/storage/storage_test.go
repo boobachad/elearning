@@ -12,6 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/minio/minio-go/v7"
+
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
@@ -19,9 +23,6 @@ import (
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/storage"
 	"github.com/boobachad/elearning/internal/storage/s3test"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/minio/minio-go/v7"
 )
 
 func getTestMinIOClient(t *testing.T) (*minio.Client, string) {
@@ -69,7 +70,10 @@ func setupStorageFixture(t *testing.T) storageFixture {
 		t.Fatalf("EnsureBucket: %v", err)
 	}
 
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr1 := person.NewService(pool, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 	acSvc := academic.NewService(pool, time.UTC)
 
 	adminSum, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
@@ -209,14 +213,15 @@ func sha256Of(data []byte) string {
 
 func httpPutPresigned(t *testing.T, rawURL string, data []byte, contentType string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPut, rawURL, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, rawURL, bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("new PUT request: %v", err)
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("PUT presigned url: %v", err)
 	}
@@ -233,11 +238,12 @@ func httpPutPresigned(t *testing.T, rawURL string, data []byte, contentType stri
 
 func httpGetPresigned(t *testing.T, rawURL string) ([]byte, http.Header) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
 	if err != nil {
 		t.Fatalf("new GET request: %v", err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("GET presigned url: %v", err)
 	}
@@ -317,7 +323,7 @@ func TestPresignCompleteDownloadReplaceMoveDeleteAndNoPeeping(t *testing.T) {
 		t.Fatalf("expected UPLOAD_NOT_FOUND before PUT, got %v", err)
 	}
 
-	// Upload directly to MinIO using vanilla presigned PUT.
+	// Upload directly to S3 using vanilla presigned PUT.
 	httpPutPresigned(t, presignRes.UploadURL, pdfPayload, "application/pdf")
 
 	completed, err := fx.svc.CompleteUpload(ctx, fx.faculty, presignRes.FileID)
@@ -665,5 +671,109 @@ func TestSubBatchSwitchStrictTenureFileDownload(t *testing.T) {
 
 	if _, err := fx.svc.PresignDownload(ctx, fx.student, comp.ID); !isForbidden(err) {
 		t.Fatalf("expected 403 for student downloading pre-switch A2 file, got %v", err)
+	}
+}
+
+func makeZipEntriesBytes(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("zip create %s: %v", name, err)
+		}
+		if _, err := io.WriteString(w, content); err != nil {
+			t.Fatalf("zip write %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestCompleteUploadRejectsSHA256MismatchMacroDocsAndMaintenanceGC(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupStorageFixture(t)
+	sec := "Security"
+
+	// 1. A1: Streaming SHA-256 verification rejects wrong bytes even when size matches.
+	declaredPayload := []byte("expected pdf content payload bytes!!")
+	actualPayload := []byte("tampered pdf content payload bytes!!")
+	pre, err := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+		SessionID: fx.academicSessID, SectionName: &sec, Filename: "verified.txt",
+		ContentType: "text/plain", SizeBytes: int64(len(declaredPayload)), SHA256Hex: sha256Of(declaredPayload),
+	})
+	if err != nil {
+		t.Fatalf("PresignUpload: %v", err)
+	}
+	httpPutPresigned(t, pre.UploadURL, actualPayload, "text/plain")
+	if _, err := fx.svc.CompleteUpload(ctx, fx.faculty, pre.FileID); err == nil {
+		t.Fatalf("expected CHECKSUM_MISMATCH error")
+	} else if sErr, ok := storage.AsError(err); !ok || sErr.Status != http.StatusBadRequest || sErr.Code != storage.ErrCodeChecksumMismatch {
+		t.Fatalf("expected 400 CHECKSUM_MISMATCH, got %v", err)
+	}
+	var uploadStatus string
+	if err := fx.pool.QueryRow(ctx, `SELECT upload_status FROM file_objects WHERE id = $1`, pre.FileID).Scan(&uploadStatus); err != nil || uploadStatus != storage.UploadStatusFailed {
+		t.Fatalf("expected FAILED upload_status after checksum mismatch, got %q err=%v", uploadStatus, err)
+	}
+
+	// 2. A5: Presign rejects .docm/.xlsm/.pptm macro extensions; CompleteUpload rejects disguised ZIP with vbaProject.bin.
+	macroData := makeZipEntriesBytes(t, map[string]string{
+		"[Content_Types].xml": "<Types></Types>",
+		"word/vbaProject.bin": "dummy vba macro",
+	})
+	for _, badExt := range []string{"sheet.docm", "budget.xlsm", "deck.pptm"} {
+		_, mErr := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+			SessionID: fx.academicSessID, SectionName: &sec, Filename: badExt,
+			ContentType: "application/octet-stream", SizeBytes: int64(len(macroData)), SHA256Hex: sha256Of(macroData),
+		})
+		if sErr, ok := storage.AsError(mErr); !ok || sErr.Code != storage.ErrCodeMacroDocumentRejected {
+			t.Fatalf("expected MACRO_DOCUMENT_REJECTED for %s, got %v", badExt, mErr)
+		}
+	}
+
+	preDisguised, err := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+		SessionID: fx.academicSessID, SectionName: &sec, Filename: "disguised.docx",
+		ContentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		SizeBytes:   int64(len(macroData)), SHA256Hex: sha256Of(macroData),
+	})
+	if err != nil {
+		t.Fatalf("PresignUpload disguised.docx: %v", err)
+	}
+	httpPutPresigned(t, preDisguised.UploadURL, macroData, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	if _, err := fx.svc.CompleteUpload(ctx, fx.faculty, preDisguised.FileID); err == nil {
+		t.Fatalf("expected MACRO_DOCUMENT_REJECTED for disguised docx")
+	} else if sErr, ok := storage.AsError(err); !ok || sErr.Code != storage.ErrCodeMacroDocumentRejected {
+		t.Fatalf("expected 400 MACRO_DOCUMENT_REJECTED, got %v", err)
+	}
+
+	// 3. A8: Custom MaxUploadBytes cap enforced in PresignUpload.
+	fx.svc.WithMaxUploadBytes(16)
+	_, capErr := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+		SessionID: fx.academicSessID, SectionName: &sec, Filename: "toolarge.txt",
+		ContentType: "text/plain", SizeBytes: 17, SHA256Hex: sha256Of([]byte(strings.Repeat("x", 17))),
+	})
+	if sErr, ok := storage.AsError(capErr); !ok || sErr.Code != storage.ErrCodeFileTooLarge {
+		t.Fatalf("expected FILE_TOO_LARGE above custom limit, got %v", capErr)
+	}
+
+	// 4. D3: Maintenance pass prunes person_sessions > 90d and FAILED file_objects > 30d under advisory lock.
+	if _, err := fx.pool.Exec(ctx, `
+		INSERT INTO person_sessions (person_id, token_hash, active_role, created_at, last_seen_at, idle_expires_at, revoked_at)
+		VALUES ($1, '\x010203', 'FACULTY', now() - interval '95 days', now() - interval '95 days', now() - interval '91 days', NULL)
+	`, fx.faculty.PersonID); err != nil {
+		t.Fatalf("insert stale session: %v", err)
+	}
+	if _, err := fx.pool.Exec(ctx, `
+		UPDATE file_objects SET created_at = now() - interval '35 days' WHERE id = $1
+	`, pre.FileID); err != nil {
+		t.Fatalf("backdate failed file_object: %v", err)
+	}
+	stats, acquired, err := fx.svc.RunMaintenancePass(ctx, time.Hour, true)
+	if err != nil || !acquired || stats.SessionsPruned < 1 || stats.FailedFilesPruned < 1 {
+		t.Fatalf("unexpected RunMaintenancePass result: stats=%+v acquired=%v err=%v", stats, acquired, err)
 	}
 }

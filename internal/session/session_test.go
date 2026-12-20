@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
 	"github.com/boobachad/elearning/internal/session"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type sessionFixture struct {
@@ -36,14 +37,20 @@ type sessionFixture struct {
 	subUnmap academic.Subject
 }
 
-func strPtr(s string) *string { return &s }
+//go:fix inline
 
 func setupSessionFixture(t *testing.T) sessionFixture {
 	t.Helper()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := session.NewService(pool, nil, time.UTC)
-	pSvc := person.NewService(pool, time.UTC)
+	svc, svcErr1 := session.NewService(pool, nil, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
+	pSvc, svcErr2 := person.NewService(pool, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
 	acSvc := academic.NewService(pool, time.UTC)
 
 	mkPerson := func(name, email string, role auth.Role, affil string) auth.SessionPrincipal {
@@ -53,6 +60,7 @@ func setupSessionFixture(t *testing.T) sessionFixture {
 			in.EnrollmentNumber = &affil
 		case auth.RoleFaculty, auth.RoleGuestInstructor:
 			in.EmployeeID = &affil
+		case auth.RoleAdmin, auth.RoleManagement:
 		}
 		p, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, in)
 		if err != nil {
@@ -79,14 +87,14 @@ func setupSessionFixture(t *testing.T) sessionFixture {
 
 	today := time.Now().UTC()
 	ag1, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
-		Tiers:         map[string]*string{"college": strPtr("SOE"), "batch": strPtr("2026"), "division": strPtr("A")},
+		Tiers:         map[string]*string{"college": new("SOE"), "batch": new("2026"), "division": new("A")},
 		EffectiveFrom: today.AddDate(0, -1, 0),
 	})
 	if err != nil {
 		t.Fatalf("create ag1: %v", err)
 	}
 	ag2, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
-		Tiers:         map[string]*string{"college": strPtr("SOE"), "batch": strPtr("2026"), "division": strPtr("B")},
+		Tiers:         map[string]*string{"college": new("SOE"), "batch": new("2026"), "division": new("B")},
 		EffectiveFrom: today.AddDate(0, -1, 0),
 	})
 	if err != nil {
@@ -94,7 +102,7 @@ func setupSessionFixture(t *testing.T) sessionFixture {
 	}
 	closedTo := today.AddDate(0, 0, -2)
 	agClosed, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
-		Tiers:         map[string]*string{"college": strPtr("SOE"), "batch": strPtr("2025"), "division": strPtr("Z")},
+		Tiers:         map[string]*string{"college": new("SOE"), "batch": new("2025"), "division": new("Z")},
 		EffectiveFrom: today.AddDate(0, -6, 0),
 		EffectiveTo:   &closedTo,
 	})
@@ -868,5 +876,81 @@ func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
 	}
 	if wsSum.SessionCount != 2 {
 		t.Fatalf("expected student1 workspace summary session_count=2 (excluding pre-switch A2), got %d", wsSum.SessionCount)
+	}
+}
+
+func TestListSessionsSearchMatchesGroupNameAndOptionalContent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := setupSessionFixture(t)
+
+	// Place student1 only in ag1 and special group sg1 (NOT ag2 or sg2).
+	if _, err := fx.acSvc.CreateInitialPlacement(ctx, fx.student1.PersonID, fx.ag1.ID, time.Now().UTC().AddDate(0, 0, -1), nil); err != nil {
+		t.Fatalf("place student1 in ag1: %v", err)
+	}
+	if _, err := fx.acSvc.AddSpecialGroupMembers(ctx, fx.sg1.Slug, []uuid.UUID{fx.student1.PersonID}); err != nil {
+		t.Fatalf("add student1 to sg1: %v", err)
+	}
+	if _, err := fx.acSvc.MapSubjectToGroups(ctx, fx.subCS101.ID, []uuid.UUID{fx.ag1.ID, fx.ag2.ID}); err != nil {
+		t.Fatalf("map subject: %v", err)
+	}
+
+	sAcad1, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Morning Briefing", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+	})
+	if err != nil {
+		t.Fatalf("create sAcad1: %v", err)
+	}
+	sAcad2, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Other Cohort Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, AcademicGroupIDs: []uuid.UUID{fx.ag2.ID},
+	})
+	if err != nil {
+		t.Fatalf("create sAcad2: %v", err)
+	}
+	sSpec1, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title: "Club Session", GroupType: session.GroupTypeSpecial, SubjectID: &fx.subCS101.ID, SpecialGroupIDs: []uuid.UUID{fx.sg1.ID},
+	})
+	if err != nil {
+		t.Fatalf("create sSpec1: %v", err)
+	}
+	if _, err := fx.svc.CreateTextBlock(ctx, fx.facA, sAcad1.Slug, "Deep Dive Quantum NotesXYZ"); err != nil {
+		t.Fatalf("CreateTextBlock: %v", err)
+	}
+
+	// Searching by academic_groups.search_text matches sAcad1 for ADMIN and student1.
+	qAG1 := "SOE 2026 A"
+	adminAG1, err := fx.svc.ListSessions(ctx, fx.admin, session.ListSessionsFilter{Query: qAG1})
+	if err != nil || adminAG1.TotalCount != 1 || adminAG1.Items[0].ID != sAcad1.ID {
+		t.Fatalf("expected ADMIN search %q to match sAcad1, got %+v err=%v", qAG1, adminAG1, err)
+	}
+	stuAG1, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{Query: qAG1})
+	if err != nil || stuAG1.TotalCount != 1 || stuAG1.Items[0].ID != sAcad1.ID {
+		t.Fatalf("expected STUDENT search %q to match own cohort sAcad1, got %+v err=%v", qAG1, stuAG1, err)
+	}
+
+	// Searching by un-enrolled cohort ag2 returns sAcad2 for ADMIN, 0 for student1 (scoping preserved!).
+	adminAG2, err := fx.svc.ListSessions(ctx, fx.admin, session.ListSessionsFilter{Query: "SOE 2026 B"})
+	if err != nil || adminAG2.TotalCount != 1 || adminAG2.Items[0].ID != sAcad2.ID {
+		t.Fatalf("expected ADMIN search %q to match sAcad2, got %+v err=%v", "SOE 2026 B", adminAG2, err)
+	}
+	stuAG2, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{Query: "SOE 2026 B"})
+	if err != nil || stuAG2.TotalCount != 0 {
+		t.Fatalf("expected STUDENT search for un-enrolled cohort %q to return 0, got %+v err=%v", "SOE 2026 B", stuAG2, err)
+	}
+
+	// Searching by special_groups.name matches sSpec1.
+	stuSG1, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{Query: fx.sg1.Name})
+	if err != nil || stuSG1.TotalCount != 1 || stuSG1.Items[0].ID != sSpec1.ID {
+		t.Fatalf("expected STUDENT search by special group name %q to match sSpec1, got %+v err=%v", fx.sg1.Name, stuSG1, err)
+	}
+
+	// Optional include_content=true matches text block content; false omits it.
+	noContent, err := fx.svc.ListSessions(ctx, fx.admin, session.ListSessionsFilter{Query: "Quantum NotesXYZ", IncludeContent: false})
+	if err != nil || noContent.TotalCount != 0 {
+		t.Fatalf("expected IncludeContent=false not to match text block body, got %+v err=%v", noContent, err)
+	}
+	withContent, err := fx.svc.ListSessions(ctx, fx.admin, session.ListSessionsFilter{Query: "Quantum NotesXYZ", IncludeContent: true})
+	if err != nil || withContent.TotalCount != 1 || withContent.Items[0].ID != sAcad1.ID {
+		t.Fatalf("expected IncludeContent=true to match text block body, got %+v err=%v", withContent, err)
 	}
 }

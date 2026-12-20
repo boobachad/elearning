@@ -1,12 +1,12 @@
 package csvimport
 
 import (
-	"errors"
-	"net/http"
 	"time"
 
-	"github.com/boobachad/elearning/internal/academic"
 	"github.com/google/uuid"
+
+	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/apperr"
 )
 
 // Operation identifies one of the 9 supported CSV bulk import workflows.
@@ -96,49 +96,41 @@ const (
 	ErrCodeAmbiguousWorkbookSheets        = "AMBIGUOUS_WORKBOOK_SHEETS"
 )
 
-// Error represents a request-level domain failure mapped to an HTTP status.
-type Error struct {
-	Status     int
-	Code       string
-	Message    string
+// AmbiguousWorkbookSheetsError wraps an *apperr.Error with the list of visible
+// non-empty worksheet names when a workbook has multiple candidate sheets.
+type AmbiguousWorkbookSheetsError struct {
+	Err        *apperr.Error
 	SheetNames []string
-	Err        error
 }
 
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Code + ": " + e.Message + ": " + e.Err.Error()
+func (e *AmbiguousWorkbookSheetsError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
 	}
-	return e.Code + ": " + e.Message
+	return e.Err.Error()
 }
 
-func (e *Error) Unwrap() error {
+func (e *AmbiguousWorkbookSheetsError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
 }
 
-// AsError extracts a *csvimport.Error from err if present.
-func AsError(err error) (*Error, bool) {
-	var target *Error
-	if errors.As(err, &target) {
-		return target, true
-	}
-	return nil, false
+func badRequestError(code, message string) *apperr.Error {
+	return apperr.BadRequest(code, message)
 }
 
-func badRequestError(code, message string) *Error {
-	return &Error{Status: http.StatusBadRequest, Code: code, Message: message}
+func forbiddenError(message string) *apperr.Error {
+	return apperr.Forbidden(ErrCodeForbidden, message)
 }
 
-func forbiddenError(message string) *Error {
-	return &Error{Status: http.StatusForbidden, Code: ErrCodeForbidden, Message: message}
+func notFoundError(code, message string) *apperr.Error {
+	return apperr.NotFound(code, message)
 }
 
-func notFoundError(code, message string) *Error {
-	return &Error{Status: http.StatusNotFound, Code: code, Message: message}
-}
-
-func conflictError(code, message string) *Error {
-	return &Error{Status: http.StatusConflict, Code: code, Message: message}
+func conflictError(code, message string) *apperr.Error {
+	return apperr.Conflict(code, message)
 }
 
 // Template describes one downloadable bulk import template.

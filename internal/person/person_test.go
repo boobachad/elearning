@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"google.golang.org/api/idtoken"
+
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
-	"github.com/google/uuid"
-	"google.golang.org/api/idtoken"
 )
 
-func strPtr(s string) *string { return &s }
+//go:fix inline
 
 func TestBootstrapAdminIdempotencyAndValidation(t *testing.T) {
 	t.Parallel()
@@ -84,7 +85,10 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
 
-	svc := person.NewService(pool, time.UTC)
+	svc, svcErr1 := person.NewService(pool, time.UTC)
+	if svcErr1 != nil {
+		panic(svcErr1)
+	}
 
 	// MANAGEMENT cannot create ADMIN or MANAGEMENT accounts.
 	_, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
@@ -120,7 +124,7 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 		Name:       "Manager One",
 		Email:      "manager@example.edu",
 		Roles:      []auth.Role{auth.RoleManagement},
-		EmployeeID: strPtr("EMP-MGR-1"),
+		EmployeeID: new("EMP-MGR-1"),
 	})
 	if err != nil {
 		t.Fatalf("create management: %v", err)
@@ -130,7 +134,7 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 		Name:             "Student One",
 		Email:            "student@example.edu",
 		Roles:            []auth.Role{auth.RoleStudent},
-		EnrollmentNumber: strPtr("ENR-001"),
+		EnrollmentNumber: new("ENR-001"),
 	})
 	if err != nil {
 		t.Fatalf("create student: %v", err)
@@ -141,7 +145,7 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 		Name:             "Dup Email",
 		Email:            "STUDENT@EXAMPLE.EDU",
 		Roles:            []auth.Role{auth.RoleStudent},
-		EnrollmentNumber: strPtr("ENR-002"),
+		EnrollmentNumber: new("ENR-002"),
 	})
 	if pErr, ok := person.AsError(err); !ok || pErr.Status != http.StatusConflict || pErr.Code != person.ErrCodeEmailAlreadyExists {
 		t.Fatalf("expected 409 EMAIL_ALREADY_EXISTS, got %v", err)
@@ -151,7 +155,7 @@ func TestPersonCreateDirectoryDashboardAndVerticalGuards(t *testing.T) {
 		Name:             "Dup Enrollment",
 		Email:            "student2@example.edu",
 		Roles:            []auth.Role{auth.RoleStudent},
-		EnrollmentNumber: strPtr("enr-001"),
+		EnrollmentNumber: new("enr-001"),
 	})
 	if pErr, ok := person.AsError(err); !ok || pErr.Status != http.StatusConflict || pErr.Code != person.ErrCodeEnrollmentAlreadyExists {
 		t.Fatalf("expected 409 ENROLLMENT_NUMBER_ALREADY_EXISTS, got %v", err)
@@ -211,7 +215,10 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
 
-	svc := person.NewService(pool, time.UTC)
+	svc, svcErr2 := person.NewService(pool, time.UTC)
+	if svcErr2 != nil {
+		panic(svcErr2)
+	}
 	admin, err := person.BootstrapAdmin(ctx, pool, "Admin", "admin@example.edu")
 	if err != nil {
 		t.Fatalf("bootstrap admin: %v", err)
@@ -220,7 +227,7 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 		Name:       "Manager",
 		Email:      "mgr@example.edu",
 		Roles:      []auth.Role{auth.RoleManagement},
-		EmployeeID: strPtr("EMP-M1"),
+		EmployeeID: new("EMP-M1"),
 	})
 	if err != nil {
 		t.Fatalf("create mgmt: %v", err)
@@ -229,7 +236,7 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 		Name:       "Instructor",
 		Email:      "inst@example.edu",
 		Roles:      []auth.Role{auth.RoleFaculty},
-		EmployeeID: strPtr("EMP-I1"),
+		EmployeeID: new("EMP-I1"),
 	})
 	if err != nil {
 		t.Fatalf("create instructor: %v", err)
@@ -257,7 +264,7 @@ func TestRolesDeactivateAndGoogleUnlinkRevocation(t *testing.T) {
 	}
 	updated, err := svc.AddRole(ctx, auth.RoleManagement, instructor.ID, person.AddRoleInput{
 		Role:             auth.RoleStudent,
-		EnrollmentNumber: strPtr("ENR-INST-1"),
+		EnrollmentNumber: new("ENR-INST-1"),
 	})
 	if err != nil || len(updated.Roles) != 2 {
 		t.Fatalf("expected FACULTY + STUDENT roles, got %+v err=%v", updated, err)
@@ -333,13 +340,16 @@ func TestListPeopleRolePushdownAndValidation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	svc := person.NewService(pool, time.UTC)
+	svc, svcErr3 := person.NewService(pool, time.UTC)
+	if svcErr3 != nil {
+		panic(svcErr3)
+	}
 
 	if _, err := svc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
 		Name:       "Visiting Prof",
 		Email:      "guest@example.edu",
 		Roles:      []auth.Role{auth.RoleGuestInstructor},
-		EmployeeID: strPtr("EMP-G1"),
+		EmployeeID: new("EMP-G1"),
 	}); err != nil {
 		t.Fatalf("create guest: %v", err)
 	}
@@ -347,7 +357,7 @@ func TestListPeopleRolePushdownAndValidation(t *testing.T) {
 		Name:             "Student One",
 		Email:            "stu1@example.edu",
 		Roles:            []auth.Role{auth.RoleStudent},
-		EnrollmentNumber: strPtr("ENR-S1"),
+		EnrollmentNumber: new("ENR-S1"),
 	}); err != nil {
 		t.Fatalf("create student: %v", err)
 	}
@@ -368,13 +378,16 @@ func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := pgtest.NewPool(t)
-	pSvc := person.NewService(pool, time.UTC)
+	pSvc, svcErr4 := person.NewService(pool, time.UTC)
+	if svcErr4 != nil {
+		panic(svcErr4)
+	}
 
 	stu, err := pSvc.CreatePerson(ctx, auth.RoleManagement, person.CreatePersonInput{
 		Name:             "Timeline Student",
 		Email:            "timeline-stu@example.edu",
 		Roles:            []auth.Role{auth.RoleStudent},
-		EnrollmentNumber: strPtr("ENR-TL-1"),
+		EnrollmentNumber: new("ENR-TL-1"),
 	})
 	if err != nil {
 		t.Fatalf("create student: %v", err)
@@ -383,7 +396,7 @@ func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
 		Name:       "Timeline Instructor",
 		Email:      "timeline-inst@example.edu",
 		Roles:      []auth.Role{auth.RoleGuestInstructor},
-		EmployeeID: strPtr("EMP-TL-1"),
+		EmployeeID: new("EMP-TL-1"),
 	})
 	if err != nil {
 		t.Fatalf("create instructor: %v", err)
@@ -478,5 +491,69 @@ func TestPersonDashboardAcademicTimelineAndClosedSpecialGroups(t *testing.T) {
 	alloc := instDash.AcademicGroups[0]
 	if alloc.MembershipStartedAt != nil || alloc.MembershipEndedAt != nil || alloc.MembershipIsActive != nil {
 		t.Fatalf("expected nil membership timeline fields for pure instructor allocation, got %+v", alloc)
+	}
+}
+
+func TestUpdatePersonGoogleUnlinkOnEmailChangeAndReactivate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc, svcErr5 := person.NewService(pool, time.UTC)
+	if svcErr5 != nil {
+		panic(svcErr5)
+	}
+
+	admin, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "upd-admin@example.edu")
+	if err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	mgmt, err := svc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Mgmt", Email: "upd-mgmt@example.edu", Roles: []auth.Role{auth.RoleManagement},
+	})
+	if err != nil {
+		t.Fatalf("create mgmt: %v", err)
+	}
+	enr1 := "ENR-U1"
+	stu, err := svc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student One", Email: "upd-stu@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr1,
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE persons SET google_sub = 'sub-upd-stu' WHERE id = $1`, stu.ID); err != nil {
+		t.Fatalf("bind google_sub: %v", err)
+	}
+
+	// Hierarchy enforcement: MANAGEMENT cannot update ADMIN.
+	if _, err := svc.UpdatePerson(ctx, auth.RoleManagement, admin.ID, person.UpdatePersonInput{
+		Name: "Hijack Admin", Email: admin.Email,
+	}); err == nil {
+		t.Fatalf("expected MANAGEMENT updating ADMIN to fail")
+	}
+
+	// Same email preserves google_sub; changing email clears google_sub; updating affiliation persists.
+	newEnr := "ENR-U2"
+	sameEmail, err := svc.UpdatePerson(ctx, auth.RoleManagement, stu.ID, person.UpdatePersonInput{
+		Name: "Student Renamed", Email: "upd-stu@example.edu", Phone: new("+919876543210"), EnrollmentNumber: &newEnr,
+	})
+	if err != nil || !sameEmail.GoogleLinked || sameEmail.Name != "Student Renamed" || sameEmail.EnrollmentNumber == nil || *sameEmail.EnrollmentNumber != "ENR-U2" {
+		t.Fatalf("unexpected same-email update result: %+v err=%v", sameEmail, err)
+	}
+
+	changedEmail, err := svc.UpdatePerson(ctx, auth.RoleManagement, stu.ID, person.UpdatePersonInput{
+		Name: "Student Renamed", Email: "upd-stu-new@example.edu", EnrollmentNumber: &newEnr,
+	})
+	if err != nil || changedEmail.GoogleLinked || changedEmail.Email != "upd-stu-new@example.edu" {
+		t.Fatalf("expected google_sub cleared on email change, got %+v err=%v", changedEmail, err)
+	}
+
+	// Deactivate -> Reactivate restores ACTIVE account_status.
+	deactivated, err := svc.DeactivatePerson(ctx, mgmt.ID, auth.RoleManagement, stu.ID)
+	if err != nil || deactivated.AccountStatus != "DEACTIVATED" {
+		t.Fatalf("DeactivatePerson failed: %+v err=%v", deactivated, err)
+	}
+	reactivated, err := svc.ReactivatePerson(ctx, auth.RoleManagement, stu.ID)
+	if err != nil || reactivated.AccountStatus != "ACTIVE" {
+		t.Fatalf("ReactivatePerson failed: %+v err=%v", reactivated, err)
 	}
 }
