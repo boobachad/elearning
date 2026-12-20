@@ -133,6 +133,8 @@ jobs:
         with:
           bun-version: "1.4.5"
 
+      - uses: extractions/setup-just@v4
+
       - name: Download built SPA for go:embed
         uses: actions/download-artifact@v4
         with:
