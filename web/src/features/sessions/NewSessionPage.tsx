@@ -1,6 +1,11 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ArrowLeft, X } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -9,22 +14,26 @@ import {
   type AcademicSubBatch,
   ApiRequestError,
   apiClient,
+  type SessionAcademicAudienceInput,
   type SessionGroupType,
   type SpecialGroup,
   type Subject,
+  type TeachingSessionSummary,
   type TierLevelOptions,
   toApiRequestError,
 } from "@/api/client";
 import { useAuth } from "@/auth/AuthProvider";
 import { AlertBanner } from "@/components/AlertBanner";
+import { AudienceTreePicker } from "@/components/AudienceTreePicker";
 import {
   PrefixFilterBar,
   type TierSelectionMap,
 } from "@/components/PrefixFilterBar";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
+import { queryKeys } from "@/lib/queryKeys";
 
-interface GroupMeta {
+interface SpecialGroupMeta {
   id: string;
   slug: string;
   label: string;
@@ -36,6 +45,7 @@ const PICKER_PAGE_LIMIT = 50;
 /** Full-page route to start a new teaching session for route /sessions/new. */
 export function NewSessionPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { person } = useAuth();
   const viewerRole = person?.active_role ?? "FACULTY";
@@ -49,14 +59,35 @@ export function NewSessionPage() {
   const [groupType, setGroupType] =
     useState<SessionGroupType>(initialGroupType);
   const [title, setTitle] = useState("");
-  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(() =>
-    initialGroupId ? [initialGroupId] : [],
+  const [selectedAudiences, setSelectedAudiences] = useState<
+    SessionAcademicAudienceInput[]
+  >(() =>
+    initialGroupType === "ACADEMIC" && initialGroupId
+      ? [{ academic_group_id: initialGroupId, sub_batch_id: null }]
+      : [],
   );
-  const [knownGroups, setKnownGroups] = useState<Record<string, GroupMeta>>({});
+  const [knownAcademicGroups, setKnownAcademicGroups] = useState<
+    Record<string, AcademicGroup>
+  >({});
+  const [subBatchesByGroup, setSubBatchesByGroup] = useState<
+    Record<string, readonly AcademicSubBatch[]>
+  >({});
+  const [loadingSubBatchesByGroup, setLoadingSubBatchesByGroup] = useState<
+    Record<string, boolean>
+  >({});
+  const [subBatchErrorsByGroup, setSubBatchErrorsByGroup] = useState<
+    Record<string, string>
+  >({});
+
+  const [selectedSpecialIds, setSelectedSpecialIds] = useState<string[]>(() =>
+    initialGroupType === "SPECIAL" && initialGroupId ? [initialGroupId] : [],
+  );
+  const [knownSpecialGroups, setKnownSpecialGroups] = useState<
+    Record<string, SpecialGroupMeta>
+  >({});
   const [groupPickerValue, setGroupPickerValue] = useState("");
   const [groupSearch, setGroupSearch] = useState("");
   const [selectedTiers, setSelectedTiers] = useState<TierSelectionMap>({});
-  const [subBatchId, setSubBatchId] = useState("");
   const [subjectId, setSubjectId] = useState(initialSubjectId);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -70,10 +101,10 @@ export function NewSessionPage() {
   );
 
   const hierarchyQuery = useQuery({
-    queryKey: ["academic-hierarchy"],
+    queryKey: queryKeys.academicHierarchy(),
     enabled: groupType === "ACADEMIC",
-    queryFn: async (): Promise<AcademicHierarchyResponse> => {
-      const res = await apiClient.GET("/api/v1/academic-hierarchy");
+    queryFn: async ({ signal }): Promise<AcademicHierarchyResponse> => {
+      const res = await apiClient.GET("/api/v1/academic-hierarchy", { signal });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
@@ -83,13 +114,12 @@ export function NewSessionPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const tierOptionsQuery = useQuery({
     queryKey: ["academic-groups", "tier-options", "start-session", tierParams],
     enabled: groupType === "ACADEMIC" && Boolean(hierarchyQuery.data),
-    queryFn: async (): Promise<TierLevelOptions[]> => {
+    queryFn: async ({ signal }): Promise<TierLevelOptions[]> => {
       const res = await apiClient.GET("/api/v1/academic-groups/tier-options", {
         params: {
           query: {
@@ -97,6 +127,7 @@ export function NewSessionPage() {
             lifecycle: "OPEN",
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -107,7 +138,6 @@ export function NewSessionPage() {
       }
       return res.data.levels;
     },
-    retry: false,
   });
 
   const trimmedGroupSearch = groupSearch.trim();
@@ -140,7 +170,7 @@ export function NewSessionPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load OPEN academic groups.",
+          "Unable to load open academic groups.",
         );
       }
       const items = res.data.items.filter((g) => g.lifecycle_state === "OPEN");
@@ -149,7 +179,31 @@ export function NewSessionPage() {
         totalCount: res.data.total_count ?? items.length,
       };
     },
-    retry: false,
+  });
+
+  const liveSessionsQuery = useQuery({
+    queryKey: ["sessions", "live-for-conflict-check"],
+    enabled: groupType === "ACADEMIC",
+    queryFn: async ({ signal }): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: {
+          query: {
+            lifecycle_state: "LIVE",
+            group_type: "ACADEMIC",
+            limit: 100,
+          },
+        },
+        signal,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load live sessions for conflict checking.",
+        );
+      }
+      return res.data.items;
+    },
   });
 
   const openSpecialGroupsQuery = useQuery({
@@ -172,43 +226,30 @@ export function NewSessionPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load OPEN special groups.",
+          "Unable to load open special groups.",
         );
       }
       return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
     },
-    retry: false,
   });
 
-  const availableGroups = useMemo<GroupMeta[]>(() => {
-    if (groupType === "ACADEMIC") {
-      return (openAcademicGroupsQuery.data?.items ?? []).map((g) => ({
-        id: g.id,
-        slug: g.slug,
-        label: g.label,
-        hint: g.anchor_id,
-      }));
+  const selectedAcademicGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const aud of selectedAudiences) {
+      ids.add(aud.academic_group_id);
     }
-    return (openSpecialGroupsQuery.data ?? []).map((g) => ({
-      id: g.id,
-      slug: g.slug,
-      label: g.name,
-      hint: g.anchor_id,
-    }));
-  }, [
-    groupType,
-    openAcademicGroupsQuery.data?.items,
-    openSpecialGroupsQuery.data,
-  ]);
+    return Array.from(ids);
+  }, [selectedAudiences]);
 
   const mappedSubjectsQuery = useQuery({
-    queryKey: ["subjects", "mapped-to-groups", selectedGroupIds],
-    enabled: groupType === "ACADEMIC" && selectedGroupIds.length > 0,
-    queryFn: async (): Promise<Subject[]> => {
+    queryKey: ["subjects", "mapped-to-groups", selectedAcademicGroupIds],
+    enabled: groupType === "ACADEMIC" && selectedAcademicGroupIds.length > 0,
+    queryFn: async ({ signal }): Promise<Subject[]> => {
       const lists = await Promise.all(
-        selectedGroupIds.map(async (gid) => {
+        selectedAcademicGroupIds.map(async (gid) => {
           const res = await apiClient.GET("/api/v1/subjects", {
             params: { query: { academic_group_id: gid } },
+            signal,
           });
           if (res.error || !res.data) {
             throw toApiRequestError(
@@ -231,18 +272,17 @@ export function NewSessionPage() {
       }
       return common;
     },
-    retry: false,
   });
 
   const specialSubjectsQuery = useQuery({
     queryKey: ["subjects", "for-special-session", viewerRole],
     enabled: groupType === "SPECIAL",
-    queryFn: async (): Promise<Subject[]> => {
+    queryFn: async ({ signal }): Promise<Subject[]> => {
       const res = await apiClient.GET(
         "/api/v1/subjects",
         viewerRole === "GUEST_INSTRUCTOR"
-          ? { params: { query: { for_session_start: true } } }
-          : undefined,
+          ? { params: { query: { for_session_start: true } }, signal }
+          : { signal },
       );
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -253,78 +293,118 @@ export function NewSessionPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
-  const selectedSet = useMemo(
-    () => new Set(selectedGroupIds),
-    [selectedGroupIds],
-  );
-
-  const singleAcademicGroupId =
-    groupType === "ACADEMIC" && selectedGroupIds.length === 1
-      ? selectedGroupIds[0]
-      : null;
-
-  const singleAcademicGroupSlug = useMemo(() => {
-    if (!singleAcademicGroupId) {
-      return null;
-    }
-    const match =
-      availableGroups.find((g) => g.id === singleAcademicGroupId) ??
-      knownGroups[singleAcademicGroupId];
-    return match?.slug ?? null;
-  }, [availableGroups, knownGroups, singleAcademicGroupId]);
-
-  const subBatchesQuery = useQuery({
-    queryKey: ["academic-group", singleAcademicGroupSlug, "sub-batches"],
-    enabled: Boolean(singleAcademicGroupSlug),
-    queryFn: async (): Promise<AcademicSubBatch[]> => {
-      if (!singleAcademicGroupSlug) {
-        return [];
-      }
-      const res = await apiClient.GET(
-        "/api/v1/academic-groups/{slug}/sub-batches",
-        { params: { path: { slug: singleAcademicGroupSlug } } },
+  const handleExpandAcademicGroup = useCallback(
+    (group: AcademicGroup) => {
+      setKnownAcademicGroups((prev) =>
+        prev[group.id] ? prev : { ...prev, [group.id]: group },
       );
-      if (res.error || !res.data) {
-        throw toApiRequestError(
-          res.response.status,
-          res.error,
-          "Unable to load sub-batches.",
-        );
+      if (subBatchesByGroup[group.id] || loadingSubBatchesByGroup[group.id]) {
+        return;
       }
-      return res.data.items;
+      setLoadingSubBatchesByGroup((prev) => ({ ...prev, [group.id]: true }));
+      setSubBatchErrorsByGroup((prev) => {
+        if (!(group.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[group.id];
+        return next;
+      });
+      void queryClient
+        .fetchQuery({
+          queryKey: ["academic-group", group.slug, "sub-batches"],
+          queryFn: async ({ signal }): Promise<AcademicSubBatch[]> => {
+            const res = await apiClient.GET(
+              "/api/v1/academic-groups/{slug}/sub-batches",
+              { params: { path: { slug: group.slug } }, signal },
+            );
+            if (res.error || !res.data) {
+              throw toApiRequestError(
+                res.response.status,
+                res.error,
+                "Unable to load sub-batches.",
+              );
+            }
+            return res.data.items;
+          },
+        })
+        .then((items) => {
+          setSubBatchesByGroup((prev) => ({ ...prev, [group.id]: items }));
+        })
+        .catch(() => {
+          // Leave subBatchesByGroup[group.id] unset so re-expanding retries.
+          setSubBatchErrorsByGroup((prev) => ({
+            ...prev,
+            [group.id]:
+              "Unable to load sub-batches. Collapse and re-expand to retry.",
+          }));
+        })
+        .finally(() => {
+          setLoadingSubBatchesByGroup((prev) => ({
+            ...prev,
+            [group.id]: false,
+          }));
+        });
     },
-    retry: false,
-  });
+    [loadingSubBatchesByGroup, queryClient, subBatchesByGroup],
+  );
 
-  const subBatchOptions = useMemo<ComboboxOption[]>(
+  const handleAudiencesChange = useCallback(
+    (next: SessionAcademicAudienceInput[]) => {
+      const currentItems = openAcademicGroupsQuery.data?.items ?? [];
+      setKnownAcademicGroups((prev) => {
+        let changed = false;
+        const copy = { ...prev };
+        for (const item of currentItems) {
+          if (
+            next.some((a) => a.academic_group_id === item.id) &&
+            !copy[item.id]
+          ) {
+            copy[item.id] = item;
+            changed = true;
+          }
+        }
+        return changed ? copy : prev;
+      });
+      setSelectedAudiences(next);
+      setSubjectId("");
+    },
+    [openAcademicGroupsQuery.data?.items],
+  );
+
+  const availableSpecialGroups = useMemo<SpecialGroupMeta[]>(
     () =>
-      (subBatchesQuery.data ?? []).map((sb) => ({
-        value: sb.id,
-        label: sb.name,
-        hint: `${sb.active_student_count} active`,
+      (openSpecialGroupsQuery.data ?? []).map((g) => ({
+        id: g.id,
+        slug: g.slug,
+        label: g.name,
+        hint: g.anchor_id,
       })),
-    [subBatchesQuery.data],
+    [openSpecialGroupsQuery.data],
   );
 
-  const groupOptions = useMemo<ComboboxOption[]>(
+  const selectedSpecialSet = useMemo(
+    () => new Set(selectedSpecialIds),
+    [selectedSpecialIds],
+  );
+
+  const specialGroupOptions = useMemo<ComboboxOption[]>(
     () =>
-      availableGroups
-        .filter((g) => !selectedSet.has(g.id))
+      availableSpecialGroups
+        .filter((g) => !selectedSpecialSet.has(g.id))
         .map((g) => ({ value: g.id, label: g.label, hint: g.hint })),
-    [availableGroups, selectedSet],
+    [availableSpecialGroups, selectedSpecialSet],
   );
 
-  const selectedGroupDetails = useMemo(
+  const selectedSpecialDetails = useMemo(
     () =>
-      selectedGroupIds.map((id) => {
+      selectedSpecialIds.map((id) => {
         const match =
-          availableGroups.find((g) => g.id === id) ?? knownGroups[id];
+          availableSpecialGroups.find((g) => g.id === id) ??
+          knownSpecialGroups[id];
         return { id, label: match?.label ?? id };
       }),
-    [availableGroups, knownGroups, selectedGroupIds],
+    [availableSpecialGroups, knownSpecialGroups, selectedSpecialIds],
   );
 
   const subjectOptions = useMemo<ComboboxOption[]>(() => {
@@ -340,12 +420,12 @@ export function NewSessionPage() {
 
   const handleGroupTypeChange = (nextType: SessionGroupType) => {
     setGroupType(nextType);
-    setSelectedGroupIds([]);
-    setKnownGroups({});
+    setSelectedAudiences([]);
+    setSelectedSpecialIds([]);
+    setKnownSpecialGroups({});
     setGroupPickerValue("");
     setGroupSearch("");
     setSelectedTiers({});
-    setSubBatchId("");
     setSubjectId("");
     setErrorMessage(null);
   };
@@ -359,17 +439,13 @@ export function NewSessionPage() {
                 title: trimmedTitle,
                 group_type: "ACADEMIC",
                 subject_id: subjectId,
-                academic_group_ids: selectedGroupIds,
-                sub_batch_id:
-                  selectedGroupIds.length === 1 && subBatchId
-                    ? subBatchId
-                    : null,
+                audiences: selectedAudiences,
               }
             : {
                 title: trimmedTitle,
                 group_type: "SPECIAL",
                 subject_id: subjectId ? subjectId : null,
-                special_group_ids: selectedGroupIds,
+                special_group_ids: selectedSpecialIds,
               },
       });
       if (res.error || !res.data) {
@@ -404,8 +480,12 @@ export function NewSessionPage() {
       setErrorMessage("Session title is required.");
       return;
     }
-    if (selectedGroupIds.length === 0) {
-      setErrorMessage("Select at least one OPEN participating group.");
+    if (groupType === "ACADEMIC" && selectedAudiences.length === 0) {
+      setErrorMessage("Select at least one OPEN cohort or sub-batch.");
+      return;
+    }
+    if (groupType === "SPECIAL" && selectedSpecialIds.length === 0) {
+      setErrorMessage("Select at least one OPEN special group.");
       return;
     }
     if (groupType === "ACADEMIC" && !subjectId) {
@@ -416,7 +496,7 @@ export function NewSessionPage() {
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-6">
+    <div className="mx-auto max-w-2xl space-y-6 p-4 sm:p-6">
       <div className="space-y-2 border-b border-border-hairline pb-4">
         <Link
           to="/sessions"
@@ -429,12 +509,12 @@ export function NewSessionPage() {
           Start teaching session
         </h1>
         <p className="text-sm text-ink-muted">
-          Choose participating OPEN groups and a subject to create a new session
-          workspace.
+          Choose participating OPEN cohorts, sub-batches, or special groups and
+          a subject to create a new session workspace.
         </p>
       </div>
 
-      <div className="space-y-4 rounded-md border border-border-hairline bg-surface p-6">
+      <div className="space-y-4 rounded-md border border-border-hairline bg-surface p-5 sm:p-6">
         {errorMessage ? (
           <AlertBanner variant="error" message={errorMessage} />
         ) : null}
@@ -458,7 +538,9 @@ export function NewSessionPage() {
               }}
               className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong"
             >
-              <option value="ACADEMIC">Academic groups</option>
+              <option value="ACADEMIC">
+                Academic cohorts &amp; sub-batches
+              </option>
               <option value="SPECIAL">Special groups</option>
             </select>
           </div>
@@ -481,114 +563,98 @@ export function NewSessionPage() {
             />
           </div>
 
-          {groupType === "ACADEMIC" &&
-          hierarchyQuery.data &&
-          hierarchyQuery.data.levels.length > 0 ? (
-            <PrefixFilterBar
-              levels={hierarchyQuery.data.levels}
-              tierOptions={tierOptionsQuery.data ?? []}
-              selectedTiers={selectedTiers}
-              onTierChange={(next) => setSelectedTiers(next)}
-              lifecycle="OPEN"
-              onLifecycleChange={() => {}}
-              searchQuery=""
-              onSearchQueryChange={() => {}}
-              totalResults={
-                openAcademicGroupsQuery.isPending
-                  ? undefined
-                  : openAcademicGroupsQuery.data?.totalCount
-              }
-              isLoading={openAcademicGroupsQuery.isPending}
-              compact={true}
-            />
-          ) : null}
-
-          <div className="space-y-2">
-            <Combobox
-              id="new-session-group-picker"
-              label={
-                groupType === "ACADEMIC"
-                  ? "Participating OPEN academic groups"
-                  : "Participating OPEN special groups"
-              }
-              value={groupPickerValue}
-              options={groupOptions}
-              onQueryChange={setGroupSearch}
-              isLoading={
-                groupType === "ACADEMIC"
-                  ? openAcademicGroupsQuery.isFetching
-                  : openSpecialGroupsQuery.isFetching
-              }
-              onChange={(nextId) => {
-                if (nextId && !selectedSet.has(nextId)) {
-                  const found = availableGroups.find((g) => g.id === nextId);
-                  if (found) {
-                    setKnownGroups((prev) => ({ ...prev, [nextId]: found }));
+          {groupType === "ACADEMIC" ? (
+            <>
+              {hierarchyQuery.data && hierarchyQuery.data.levels.length > 0 ? (
+                <PrefixFilterBar
+                  levels={hierarchyQuery.data.levels}
+                  tierOptions={tierOptionsQuery.data ?? []}
+                  selectedTiers={selectedTiers}
+                  onTierChange={(next) => setSelectedTiers(next)}
+                  lifecycle="OPEN"
+                  onLifecycleChange={() => {}}
+                  searchQuery=""
+                  onSearchQueryChange={() => {}}
+                  totalResults={
+                    openAcademicGroupsQuery.isPending
+                      ? undefined
+                      : openAcademicGroupsQuery.data?.totalCount
                   }
-                  setSelectedGroupIds((prev) => [...prev, nextId]);
-                  setGroupPickerValue("");
-                  if (groupType === "ACADEMIC") {
-                    setSubBatchId("");
-                    setSubjectId("");
-                  }
-                }
-              }}
-              placeholder="Search OPEN groups to add..."
-              emptyText="No OPEN groups available"
-            />
+                  isLoading={openAcademicGroupsQuery.isPending}
+                  compact={true}
+                />
+              ) : null}
 
-            {selectedGroupDetails.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {selectedGroupDetails.map((grp) => (
-                  <span
-                    key={grp.id}
-                    className={
-                      selectedGroupDetails.length === 1
-                        ? "inline-flex items-center gap-1.5 rounded-sm border border-primary bg-surface-tint px-3.5 py-1.5 text-sm font-semibold text-primary-hover"
-                        : "inline-flex items-center gap-1.5 rounded-sm border border-border-hairline bg-surface-muted px-3 py-1 text-sm font-medium text-ink-strong"
+              <AudienceTreePicker
+                groups={openAcademicGroupsQuery.data?.items ?? []}
+                knownGroupsById={knownAcademicGroups}
+                subBatchesByGroup={subBatchesByGroup}
+                loadingSubBatchesByGroup={loadingSubBatchesByGroup}
+                subBatchErrorsByGroup={subBatchErrorsByGroup}
+                value={selectedAudiences}
+                onChange={handleAudiencesChange}
+                onExpandGroup={handleExpandAcademicGroup}
+                searchQuery={groupSearch}
+                onSearchQueryChange={setGroupSearch}
+                liveSessions={liveSessionsQuery.data ?? []}
+                isLoading={openAcademicGroupsQuery.isFetching}
+                disabled={submitting}
+              />
+            </>
+          ) : (
+            <div className="space-y-2">
+              <Combobox
+                id="new-session-group-picker"
+                label="Participating open special groups"
+                value={groupPickerValue}
+                options={specialGroupOptions}
+                onQueryChange={setGroupSearch}
+                isLoading={openSpecialGroupsQuery.isFetching}
+                onChange={(nextId) => {
+                  if (nextId && !selectedSpecialSet.has(nextId)) {
+                    const found = availableSpecialGroups.find(
+                      (g) => g.id === nextId,
+                    );
+                    if (found) {
+                      setKnownSpecialGroups((prev) => ({
+                        ...prev,
+                        [nextId]: found,
+                      }));
                     }
-                  >
-                    <span>{grp.label}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${grp.label}`}
-                      onClick={() => {
-                        setSelectedGroupIds((prev) =>
-                          prev.filter((id) => id !== grp.id),
-                        );
-                        if (groupType === "ACADEMIC") {
-                          setSubBatchId("");
-                          setSubjectId("");
-                        }
-                      }}
-                      className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-status-red-text"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
+                    setSelectedSpecialIds((prev) => [...prev, nextId]);
+                    setGroupPickerValue("");
+                  }
+                }}
+                placeholder="Search open special groups to add..."
+                emptyText="No open special groups available"
+              />
 
-          {groupType === "ACADEMIC" && selectedGroupIds.length === 1 ? (
-            <Combobox
-              id="new-session-sub-batch"
-              label="Sub-batch (optional)"
-              value={subBatchId}
-              options={subBatchOptions}
-              onChange={setSubBatchId}
-              clearable={true}
-              placeholder="Whole cohort (all students)"
-              emptyText="No sub-batches defined for this cohort"
-              helperText={
-                subBatchOptions.length === 0 && !subBatchesQuery.isFetching
-                  ? "No sub-batches defined for this cohort. Session will include all students."
-                  : "Optional. Target one sub-batch or leave blank for the whole cohort."
-              }
-              required={false}
-            />
-          ) : null}
+              {selectedSpecialDetails.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {selectedSpecialDetails.map((grp) => (
+                    <span
+                      key={grp.id}
+                      className="inline-flex items-center gap-1.5 rounded-sm border border-primary/40 bg-surface-tint px-3 py-1 text-sm font-medium text-primary-hover"
+                    >
+                      <span>{grp.label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${grp.label}`}
+                        onClick={() => {
+                          setSelectedSpecialIds((prev) =>
+                            prev.filter((id) => id !== grp.id),
+                          );
+                        }}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-status-red-text"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )}
 
           {groupType === "ACADEMIC" ? (
             <Combobox
@@ -597,18 +663,18 @@ export function NewSessionPage() {
               value={subjectId}
               options={subjectOptions}
               onChange={setSubjectId}
-              disabled={selectedGroupIds.length === 0}
+              disabled={selectedAcademicGroupIds.length === 0}
               placeholder={
-                selectedGroupIds.length === 0
-                  ? "Select an OPEN group first"
+                selectedAcademicGroupIds.length === 0
+                  ? "Select an OPEN cohort first"
                   : "Search mapped subjects..."
               }
               helperText={
-                selectedGroupIds.length === 0
-                  ? "Select at least one OPEN academic group to load mapped subjects."
+                selectedAcademicGroupIds.length === 0
+                  ? "Select at least one OPEN academic cohort or sub-batch to load mapped subjects."
                   : subjectOptions.length === 0 &&
                       !mappedSubjectsQuery.isFetching
-                    ? "No mapped subjects shared across selected groups."
+                    ? "No mapped subjects shared across selected cohorts."
                     : undefined
               }
               required={true}

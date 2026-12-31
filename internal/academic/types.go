@@ -124,19 +124,20 @@ type HierarchyConfig struct {
 
 // AcademicGroup represents a cohort across configured academic hierarchy tiers.
 type AcademicGroup struct {
-	ID                 uuid.UUID
-	AnchorID           string
-	Slug               string
-	Label              string
-	CanonicalKey       string
-	Tiers              map[string]*string
-	EffectiveFrom      time.Time
-	EffectiveTo        *time.Time
-	ClosedAt           *time.Time
-	ActiveStudentCount int
-	LifecycleState     string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	ID                     uuid.UUID
+	AnchorID               string
+	Slug                   string
+	Label                  string
+	CanonicalKey           string
+	Tiers                  map[string]*string
+	EffectiveFrom          time.Time
+	EffectiveTo            *time.Time
+	ClosedAt               *time.Time
+	ActiveStudentCount     int
+	UnassignedStudentCount int
+	LifecycleState         string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }
 
 // UpdateAcademicGroupInput holds optional patch fields for updating an AcademicGroup.
@@ -209,6 +210,7 @@ type BatchCreateAcademicGroupsResult struct {
 type ListAcademicGroupsFilter struct {
 	Tiers             map[string]string
 	Lifecycle         string
+	SubjectID         *uuid.UUID
 	HasActiveStudents *bool
 	Query             string
 	Limit             int
@@ -266,6 +268,12 @@ type BulkCloseResult struct {
 }
 
 // SubBatchRef identifies an intra-cohort sub-batch on roster and placement responses.
+// AcademicSubBatchListResult holds an academic group's sub-batches and unassigned active student count.
+type AcademicSubBatchListResult struct {
+	Items                  []AcademicSubBatch
+	UnassignedStudentCount int
+}
+
 type SubBatchRef struct {
 	ID   uuid.UUID
 	Name string

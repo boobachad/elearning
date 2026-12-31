@@ -26,13 +26,11 @@ export const useSelectionBasketStore = create<SelectionBasketState>()(
         ),
       toggleGroup: (group) =>
         set((state) => {
-          const next = { ...state.groupsById };
-          if (next[group.id]) {
-            delete next[group.id];
-          } else {
-            next[group.id] = group;
+          if (state.groupsById[group.id]) {
+            const { [group.id]: _removed, ...rest } = state.groupsById;
+            return { groupsById: rest };
           }
-          return { groupsById: next };
+          return { groupsById: { ...state.groupsById, [group.id]: group } };
         }),
       addGroups: (groups) =>
         set((state) => {
@@ -44,9 +42,8 @@ export const useSelectionBasketStore = create<SelectionBasketState>()(
         }),
       removeGroup: (groupId) =>
         set((state) => {
-          const next = { ...state.groupsById };
-          delete next[groupId];
-          return { groupsById: next };
+          const { [groupId]: _removed, ...rest } = state.groupsById;
+          return { groupsById: rest };
         }),
       syncResolved: (groups) =>
         set(() => {

@@ -179,7 +179,7 @@ export async function computeFileSha256(file: Blob): Promise<string> {
   ) {
     const digest = await globalThis.crypto.subtle.digest(
       "SHA-256",
-      await readBlobArrayBuffer(file),
+      new Uint8Array(await readBlobArrayBuffer(file)),
     );
     return Array.from(new Uint8Array(digest), (b) =>
       b.toString(16).padStart(2, "0"),

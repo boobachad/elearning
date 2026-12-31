@@ -78,9 +78,9 @@ func TestEscapeLike(t *testing.T) {
 func TestIsUniqueViolation(t *testing.T) {
 	t.Parallel()
 
-	uniqueErr := &pgconn.PgError{Code: "23505", ConstraintName: "users_email_key"}
-	fkErr := &pgconn.PgError{Code: "23503", ConstraintName: "fk_user"}
-	wrappedUnique := fmt.Errorf("insert user: %w", uniqueErr)
+	uniqueErr := &pgconn.PgError{Code: pgutil.ErrCodeUniqueViolation, ConstraintName: "persons_email_key"}
+	fkErr := &pgconn.PgError{Code: pgutil.ErrCodeForeignKeyViolation, ConstraintName: "fk_person"}
+	wrappedUnique := fmt.Errorf("insert person: %w", uniqueErr)
 
 	if !pgutil.IsUniqueViolation(uniqueErr) {
 		t.Fatalf("expected 23505 PgError to match")

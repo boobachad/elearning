@@ -21,12 +21,11 @@
     root.dataset.theme = resolved;
     root.style.colorScheme = resolved;
 
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute(
-        "content",
-        resolved === "dark" ? "#0a0a0a" : "#f7f6f2",
-      );
+    const themeColor = resolved === "dark" ? "#0a0a0a" : "#f7f6f2";
+    for (const metaTheme of document.querySelectorAll(
+      'meta[name="theme-color"]',
+    )) {
+      metaTheme.setAttribute("content", themeColor);
     }
   } catch {
     // Fallback gracefully to default light theme if storage is unavailable.

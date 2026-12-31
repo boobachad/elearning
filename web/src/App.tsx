@@ -4,6 +4,7 @@ import {
   QueryErrorResetBoundary,
 } from "@tanstack/react-query";
 import {
+  type CSSProperties,
   lazy,
   Suspense,
   useCallback,
@@ -21,6 +22,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { Toaster } from "sonner";
+import { ApiRequestError } from "@/api/client";
 import { THEME_STORAGE_KEY, useThemeStore } from "@/stores/useThemeStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
@@ -34,7 +36,8 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import "./index.css";
 import { prefetchRouteChunk, routeLoaders } from "./lib/prefetch";
-import { LoginPage } from "./pages/LoginPage";
+
+const LoginPage = lazy(routeLoaders.login);
 
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({
@@ -58,6 +61,7 @@ const SessionDetailPage = lazy(routeLoaders.sessionDetail);
 const SessionsPage = lazy(routeLoaders.sessions);
 const SettingsPage = lazy(routeLoaders.settings);
 const SpecialGroupsPage = lazy(routeLoaders.specialGroups);
+const StudentAttendancePage = lazy(routeLoaders.studentAttendance);
 const SubjectsPage = lazy(routeLoaders.subjects);
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -135,6 +139,30 @@ function RequireSubjectsRole() {
   return <Outlet />;
 }
 
+function RequirePeopleDirectoryRole() {
+  const { person } = useAuth();
+  if (!person || person.active_role === "STUDENT") {
+    return <Navigate to="/" replace />;
+  }
+  return <Outlet />;
+}
+
+function RequireSessionCreatorRole() {
+  const { person } = useAuth();
+  if (!person || person.active_role === "STUDENT") {
+    return <Navigate to="/sessions" replace />;
+  }
+  return <Outlet />;
+}
+
+function RequireStudentRole() {
+  const { person } = useAuth();
+  if (person?.active_role !== "STUDENT") {
+    return <Navigate to="/" replace />;
+  }
+  return <Outlet />;
+}
+
 function RequireAuditLogsRole() {
   const { person } = useAuth();
   if (!person || !canReadAuditLogs(person.active_role)) {
@@ -158,6 +186,28 @@ function isDenseWorkspaceRoute(pathname: string): boolean {
   return false;
 }
 
+function resolveRouteTitle(pathname: string): string {
+  if (pathname === "/") return "Home · eLearn";
+  if (pathname === "/groups") return "Academic Groups · eLearn";
+  if (pathname === "/groups/bulk-actions") return "Bulk Actions · eLearn";
+  if (pathname === "/groups/hierarchy") return "Academic Hierarchy · eLearn";
+  if (pathname.startsWith("/groups/")) return "Cohort Detail · eLearn";
+  if (pathname === "/special-groups") return "Special Groups · eLearn";
+  if (pathname.endsWith("/overhaul")) return "Roster Overhaul · eLearn";
+  if (pathname.startsWith("/special-groups/")) return "Special Group · eLearn";
+  if (pathname === "/subjects") return "Subjects · eLearn";
+  if (pathname === "/sessions") return "Teaching Sessions · eLearn";
+  if (pathname === "/sessions/new") return "New Session · eLearn";
+  if (pathname.startsWith("/sessions/")) return "Session Detail · eLearn";
+  if (pathname === "/attendance") return "My Attendance · eLearn";
+  if (pathname === "/people") return "People Directory · eLearn";
+  if (pathname.startsWith("/persons/")) return "Person Profile · eLearn";
+  if (pathname === "/imports") return "Bulk Imports · eLearn";
+  if (pathname === "/audit-logs") return "Audit Logs · eLearn";
+  if (pathname === "/settings") return "Settings · eLearn";
+  return "eLearn Workspace";
+}
+
 function AuthenticatedLayout() {
   const { person, switchRole, logout } = useAuth();
   const location = useLocation();
@@ -165,6 +215,8 @@ function AuthenticatedLayout() {
   const denseRoute = isDenseWorkspaceRoute(location.pathname);
 
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
+  const filePreviewDocked = useUiStore((s) => s.filePreviewDocked);
+  const filePreviewWidth = useUiStore((s) => s.filePreviewWidth);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   void denseRoute;
@@ -241,8 +293,10 @@ function AuthenticatedLayout() {
           targetRoute = "/groups";
         } else if (key === "s") {
           targetRoute = "/sessions";
-        } else if (key === "p") {
+        } else if (key === "p" && person.active_role !== "STUDENT") {
           targetRoute = "/people";
+        } else if (key === "a" && person.active_role === "STUDENT") {
+          targetRoute = "/attendance";
         }
         if (targetRoute) {
           event.preventDefault();
@@ -271,8 +325,19 @@ function AuthenticatedLayout() {
     return <Navigate to="/login" replace />;
   }
 
+  const dockedStyle: CSSProperties | undefined = filePreviewDocked
+    ? ({ "--file-preview-w": `${filePreviewWidth}px` } as CSSProperties)
+    : undefined;
+
   return (
-    <div className="min-h-dvh bg-canvas text-ink-body flex">
+    <div className="min-h-dvh overflow-x-clip bg-canvas text-ink-body flex">
+      <title>{resolveRouteTitle(location.pathname)}</title>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-sm focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-popover"
+      >
+        Skip to main content
+      </a>
       <Sidebar
         person={person}
         mobileOpen={mobileNavOpen}
@@ -280,7 +345,12 @@ function AuthenticatedLayout() {
         onCloseMobile={() => setMobileNavOpen(false)}
       />
 
-      <div className="min-w-0 flex-1 flex flex-col">
+      <div
+        style={dockedStyle}
+        className={`min-w-0 flex-1 flex flex-col transition-[padding] duration-150 ${
+          filePreviewDocked ? "workspace-docked-preview" : ""
+        }`}
+      >
         <TopBar
           person={person}
           onOpenMobileNav={() => setMobileNavOpen(true)}
@@ -290,7 +360,11 @@ function AuthenticatedLayout() {
           onRoleMenuOpenChange={setRoleMenuOpen}
         />
 
-        <main className="flex-1 p-4 pb-20 md:p-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 p-4 pb-24 md:p-6"
+        >
           <div className="mx-auto w-full max-w-7xl">
             <QueryErrorResetBoundary>
               {({ reset }) => (
@@ -361,6 +435,17 @@ export function AppShell() {
         defaultOptions: {
           queries: {
             refetchOnWindowFocus: false,
+            staleTime: 30_000,
+            retry: (failureCount, error) => {
+              if (
+                error instanceof ApiRequestError &&
+                error.status >= 400 &&
+                error.status < 500
+              ) {
+                return false;
+              }
+              return failureCount < 2;
+            },
           },
         },
       }),
@@ -372,7 +457,18 @@ export function AppShell() {
         <Toaster
           position="bottom-right"
           theme={resolvedTheme}
-          richColors
+          toastOptions={{
+            classNames: {
+              toast:
+                "rounded-md border border-border-hairline bg-popover text-ink-strong shadow-popover",
+              title: "text-sm font-medium text-ink-strong",
+              description: "text-xs text-ink-muted",
+              actionButton:
+                "rounded-sm bg-primary px-2.5 py-1 text-xs font-medium text-surface hover:bg-primary-hover",
+              cancelButton:
+                "rounded-sm border border-border-control bg-surface px-2.5 py-1 text-xs font-medium text-ink-strong hover:bg-surface-muted",
+            },
+          }}
           mobileOffset={{
             bottom: "calc(4.5rem + env(safe-area-inset-bottom, 0px))",
             left: "16px",
@@ -380,7 +476,15 @@ export function AppShell() {
           }}
         />
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/login"
+            element={
+              <Suspense fallback={null}>
+                <title>Sign in · eLearn</title>
+                <LoginPage />
+              </Suspense>
+            }
+          />
           <Route element={<RequireAuth />}>
             <Route element={<AuthenticatedLayout />}>
               <Route path="/" element={<HomePage />} />
@@ -399,10 +503,17 @@ export function AppShell() {
                 <Route path="/subjects" element={<SubjectsPage />} />
               </Route>
               <Route path="/sessions" element={<SessionsPage />} />
-              <Route path="/sessions/new" element={<NewSessionPage />} />
+              <Route element={<RequireSessionCreatorRole />}>
+                <Route path="/sessions/new" element={<NewSessionPage />} />
+              </Route>
               <Route path="/sessions/:slug" element={<SessionDetailPage />} />
               <Route path="/persons/:id" element={<PersonDashboardPage />} />
-              <Route path="/people" element={<PeoplePage />} />
+              <Route element={<RequireStudentRole />}>
+                <Route path="/attendance" element={<StudentAttendancePage />} />
+              </Route>
+              <Route element={<RequirePeopleDirectoryRole />}>
+                <Route path="/people" element={<PeoplePage />} />
+              </Route>
               <Route element={<RequireManagementRole />}>
                 <Route
                   path="/groups/bulk-actions"

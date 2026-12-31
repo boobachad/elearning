@@ -41,7 +41,7 @@ export function ImportsGroupPicker({
   const openGroupsQuery = useQuery({
     queryKey: ["imports", "open-academic-groups", trimmedSearch],
     enabled: showGroupPicker,
-    queryFn: async (): Promise<AcademicGroup[]> => {
+    queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
       const res = await apiClient.GET("/api/v1/academic-groups", {
         params: {
           query: {
@@ -51,6 +51,7 @@ export function ImportsGroupPicker({
             offset: 0,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -61,7 +62,6 @@ export function ImportsGroupPicker({
       }
       return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
     },
-    retry: false,
   });
 
   const availableGroupOptions = useMemo<ComboboxOption[]>(() => {

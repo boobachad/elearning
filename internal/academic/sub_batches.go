@@ -52,33 +52,33 @@ func validateSubBatchInGroupTx(ctx context.Context, qtx *db.Queries, groupID, su
 	}, nil
 }
 
-// ListSubBatches lists intra-cohort sub-batches for an AcademicGroup visible to viewer.
-func (s *Service) ListSubBatches(ctx context.Context, viewer auth.SessionPrincipal, slug string) ([]AcademicSubBatch, error) {
+// ListSubBatches lists intra-cohort sub-batches and unassigned active student count for an AcademicGroup visible to viewer.
+func (s *Service) ListSubBatches(ctx context.Context, viewer auth.SessionPrincipal, slug string) (AcademicSubBatchListResult, error) {
 	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
 	if err != nil {
-		return nil, err
+		return AcademicSubBatchListResult{}, err
 	}
 	group, err := s.resolveAcademicGroup(ctx, s.queries, cfg.Levels, slug)
 	if err != nil {
-		return nil, err
+		return AcademicSubBatchListResult{}, err
 	}
 	if err := ensureAcademicGroupVisible(ctx, s.queries, group.ID, viewer); err != nil {
-		return nil, err
+		return AcademicSubBatchListResult{}, err
 	}
 
 	rows, err := s.queries.ListAcademicSubBatchesByGroupID(ctx, pgutil.UUID(group.ID))
 	if err != nil {
-		return nil, fmt.Errorf("list academic sub-batches: %w", err)
+		return AcademicSubBatchListResult{}, fmt.Errorf("list academic sub-batches: %w", err)
 	}
 	out := make([]AcademicSubBatch, 0, len(rows))
 	for _, r := range rows {
 		id, err := pgutil.UUIDFromPG(r.ID)
 		if err != nil {
-			return nil, fmt.Errorf("decode sub-batch id: %w", err)
+			return AcademicSubBatchListResult{}, fmt.Errorf("decode sub-batch id: %w", err)
 		}
 		gid, err := pgutil.UUIDFromPG(r.AcademicGroupID)
 		if err != nil {
-			return nil, fmt.Errorf("decode sub-batch academic_group_id: %w", err)
+			return AcademicSubBatchListResult{}, fmt.Errorf("decode sub-batch academic_group_id: %w", err)
 		}
 		out = append(out, AcademicSubBatch{
 			ID:                 id,
@@ -90,7 +90,14 @@ func (s *Service) ListSubBatches(ctx context.Context, viewer auth.SessionPrincip
 			UpdatedAt:          r.UpdatedAt.Time.UTC(),
 		})
 	}
-	return out, nil
+	unassignedCount, err := s.queries.CountUnassignedStudentsInAcademicGroup(ctx, pgutil.UUID(group.ID))
+	if err != nil {
+		return AcademicSubBatchListResult{}, fmt.Errorf("count unassigned students: %w", err)
+	}
+	return AcademicSubBatchListResult{
+		Items:                  out,
+		UnassignedStudentCount: int(unassignedCount),
+	}, nil
 }
 
 // CreateSubBatch creates a new intra-cohort sub-batch within the target AcademicGroup.

@@ -7,6 +7,13 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { NONE_TIER_VALUE } from "@/lib/academicGroups";
 import type {
   AcademicHierarchyLevel,
@@ -74,8 +81,8 @@ export function reconcileCompatibleTiers(
     }
     if (selected === NONE_TIER_VALUE) {
       if (level.is_required || !opts.has_none) {
-        delete nextTiers[level.key];
         clearedLabels.push(level.label);
+        nextTiers[level.key] = "";
       }
       continue;
     }
@@ -83,12 +90,15 @@ export function reconcileCompatibleTiers(
       (candidate) => candidate.toLowerCase() === selected.toLowerCase(),
     );
     if (!matchesValue) {
-      delete nextTiers[level.key];
+      nextTiers[level.key] = "";
       clearedLabels.push(level.label);
     }
   }
 
-  return { nextTiers, clearedLabels };
+  const prunedTiers: TierSelectionMap = Object.fromEntries(
+    Object.entries(nextTiers).filter(([, v]) => v !== ""),
+  );
+  return { nextTiers: prunedTiers, clearedLabels };
 }
 
 /** Faceted dynamic prefix combobox bar with lifecycle filter, chips, and zero-result recovery. */
@@ -213,12 +223,12 @@ export function PrefixFilterBar({
       : null;
 
   const handleTierUpdate = (key: string, value: string) => {
-    const next: TierSelectionMap = { ...selectedTiers };
-    if (value === "") {
-      delete next[key];
-    } else {
-      next[key] = value;
-    }
+    const next: TierSelectionMap =
+      value === ""
+        ? Object.fromEntries(
+            Object.entries(selectedTiers).filter(([k]) => k !== key),
+          )
+        : { ...selectedTiers, [key]: value };
     onTierChange(next, key);
   };
 
@@ -308,8 +318,8 @@ export function PrefixFilterBar({
           <button
             type="button"
             aria-expanded={mobileFiltersOpen}
-            onClick={() => setMobileFiltersOpen((prev) => !prev)}
-            className="inline-flex h-8 items-center gap-2 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            onClick={() => setMobileFiltersOpen(true)}
+            className="btn-tactile inline-flex h-8 pointer-coarse:min-h-11 items-center gap-2 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <SlidersHorizontal
               className="h-3.5 w-3.5 text-ink-muted"
@@ -322,7 +332,7 @@ export function PrefixFilterBar({
             <button
               type="button"
               onClick={handleClearAll}
-              className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="btn-tactile inline-flex h-7 pointer-coarse:min-h-11 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               Clear all
             </button>
@@ -330,13 +340,7 @@ export function PrefixFilterBar({
         </div>
       ) : null}
 
-      <div
-        className={
-          compact || mobileFiltersOpen
-            ? "space-y-4"
-            : "hidden space-y-4 md:block"
-        }
-      >
+      <div className={compact ? "space-y-4" : "hidden space-y-4 md:block"}>
         {inlineLevels.length > 0 ? (
           <div className="flex flex-wrap items-end gap-4">
             <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -396,7 +400,7 @@ export function PrefixFilterBar({
                 </span>
                 <fieldset
                   aria-label="Lifecycle"
-                  className="inline-flex h-9 items-center gap-0.5 rounded-sm border border-border-hairline bg-surface-muted p-0.5"
+                  className="inline-flex h-9 flex-wrap items-center gap-0.5 rounded-sm border border-border-hairline bg-surface-muted p-0.5"
                 >
                   <legend className="sr-only">Lifecycle</legend>
                   {LIFECYCLE_OPTIONS.map((option) => {
@@ -435,36 +439,45 @@ export function PrefixFilterBar({
               ) : null}
             </div>
 
-            <div className="w-full min-w-0 space-y-1.5 lg:max-w-xs">
-              <label
-                htmlFor="groups-search"
-                className="block text-sm font-medium text-ink-strong"
-              >
-                Search groups
-              </label>
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
-                  aria-hidden="true"
-                />
-                <input
-                  id="groups-search"
-                  type="search"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={searchQuery}
-                  onChange={(event) => onSearchQueryChange(event.target.value)}
-                  placeholder="Search tier path or ID"
-                  className="h-9 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                />
+            <div className="flex w-full min-w-0 flex-wrap items-end gap-2 lg:w-auto lg:flex-nowrap">
+              <div className="min-w-0 flex-1 space-y-1.5 lg:w-64 lg:flex-initial">
+                <label
+                  htmlFor="groups-search"
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  Search groups
+                </label>
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="groups-search"
+                    type="search"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={searchQuery}
+                    onChange={(event) =>
+                      onSearchQueryChange(event.target.value)
+                    }
+                    placeholder="Search tier path or ID"
+                    className="h-9 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  />
+                </div>
               </div>
+              {!hasAnyActiveFilter && actions ? (
+                <div className="hidden shrink-0 md:flex md:items-center">
+                  {actions}
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
       </div>
 
-      {(!compact && actions) || hasAnyActiveFilter ? (
+      {hasAnyActiveFilter ? (
         <div
           className={`flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3 ${
             mobileFiltersOpen || (!compact && actions && totalResults === 0)
@@ -556,6 +569,139 @@ export function PrefixFilterBar({
         />
       ) : null}
 
+      {!compact ? (
+        <Sheet open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+          <SheetContent
+            side="bottom"
+            aria-label="Filter academic groups"
+            className="gap-0 p-0 md:hidden"
+          >
+            <SheetHeader>
+              <SheetTitle>Filters</SheetTitle>
+              <SheetDescription>
+                Narrow academic groups by hierarchy tier, lifecycle, or search.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="space-y-4 overflow-y-auto px-5 py-4">
+              {inlineLevels.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4">
+                  {inlineLevels.map((level) =>
+                    renderTierCombobox(level, "mobile-tier-filter"),
+                  )}
+                </div>
+              ) : null}
+
+              {extraLevels.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileFiltersOpen(false);
+                    setAllTiersOpen(true);
+                  }}
+                  className="btn-tactile inline-flex h-9 pointer-coarse:min-h-11 w-full items-center justify-center gap-2 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                >
+                  <SlidersHorizontal
+                    className="h-4 w-4 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                  <span>All tiers ({visibleLevels.length})</span>
+                  {extraActiveCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-primary px-1.5 text-xs font-semibold tabular-nums text-surface">
+                      {extraActiveCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <span className="block text-sm font-medium text-ink-strong">
+                  Lifecycle
+                </span>
+                <fieldset
+                  aria-label="Mobile lifecycle filter"
+                  className="inline-flex w-full flex-wrap items-center gap-1 rounded-sm border border-border-hairline bg-surface-muted p-1"
+                >
+                  <legend className="sr-only">Lifecycle</legend>
+                  {LIFECYCLE_OPTIONS.map((option) => {
+                    const active = lifecycle === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onLifecycleChange(option.value)}
+                        className={`inline-flex min-h-9 pointer-coarse:min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-xs px-2.5 text-xs font-medium transition-colors duration-150 ${
+                          active
+                            ? "border border-border-hairline bg-surface text-ink-strong shadow-control"
+                            : "border border-transparent text-ink-muted hover:text-ink-strong"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="mobile-groups-search"
+                  className="block text-sm font-medium text-ink-strong"
+                >
+                  Search groups
+                </label>
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="mobile-groups-search"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) =>
+                      onSearchQueryChange(event.target.value)
+                    }
+                    placeholder="Filter by name or code…"
+                    className="h-9 pointer-coarse:min-h-11 w-full rounded-sm border border-border-control bg-surface pl-9 pr-3 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  />
+                </div>
+              </div>
+
+              {onHasActiveStudentsChange ? (
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink-strong">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(hasActiveStudents)}
+                    onChange={(event) =>
+                      onHasActiveStudentsChange(event.target.checked)
+                    }
+                    className="h-4 w-4 rounded-xs border-border-control text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  />
+                  <span>Has active students</span>
+                </label>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-border-hairline px-5 py-3 pb-safe">
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="btn-tactile inline-flex h-9 pointer-coarse:min-h-11 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+              >
+                Clear filters
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="btn-tactile inline-flex h-9 pointer-coarse:min-h-11 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+              >
+                Done
+              </button>
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
+
       <Dialog
         open={allTiersOpen && extraLevels.length > 0}
         onOpenChange={(nextOpen) => {
@@ -567,7 +713,7 @@ export function PrefixFilterBar({
         <DialogContent
           showCloseButton={false}
           aria-label={`All tiers (${visibleLevels.length})`}
-          className="m-auto w-full max-w-xl rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+          className="sm:max-w-xl text-ink-body"
         >
           <DialogTitle className="sr-only">
             {`All tiers (${visibleLevels.length})`}

@@ -40,9 +40,9 @@ export function Alert({
 export function AlertTitle({
   className,
   ...props
-}: React.ComponentProps<"h5">) {
+}: React.ComponentProps<"div">) {
   return (
-    <h5
+    <div
       data-slot="alert-title"
       className={cn(
         "mb-1 font-semibold leading-none tracking-tight",

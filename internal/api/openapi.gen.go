@@ -57,6 +57,30 @@ func (e AccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for AttendanceStatusTone.
+const (
+	Negative AttendanceStatusTone = "negative"
+	Neutral  AttendanceStatusTone = "neutral"
+	Positive AttendanceStatusTone = "positive"
+	Warning  AttendanceStatusTone = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AttendanceStatusTone enum.
+func (e AttendanceStatusTone) Valid() bool {
+	switch e {
+	case Negative:
+		return true
+	case Neutral:
+		return true
+	case Positive:
+		return true
+	case Warning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AuditOutcome.
 const (
 	AuditOutcomeFAILURE AuditOutcome = "FAILURE"
@@ -354,6 +378,24 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for SessionAttendanceState.
+const (
+	NOTTAKEN SessionAttendanceState = "NOT_TAKEN"
+	TAKEN    SessionAttendanceState = "TAKEN"
+)
+
+// Valid indicates whether the value is a known member of the SessionAttendanceState enum.
+func (e SessionAttendanceState) Valid() bool {
+	switch e {
+	case NOTTAKEN:
+		return true
+	case TAKEN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SessionGroupType.
 const (
 	ACADEMIC SessionGroupType = "ACADEMIC"
@@ -434,38 +476,40 @@ func (e StatusResponseStatus) Valid() bool {
 
 // AcademicGroup defines model for AcademicGroup.
 type AcademicGroup struct {
-	ActiveStudentCount int                 `json:"active_student_count"`
-	AnchorId           string              `json:"anchor_id"`
-	CanonicalKey       string              `json:"canonical_key"`
-	ClosedAt           *time.Time          `json:"closed_at"`
-	CreatedAt          time.Time           `json:"created_at"`
-	EffectiveFrom      openapi_types.Date  `json:"effective_from"`
-	EffectiveTo        *openapi_types.Date `json:"effective_to"`
-	Id                 openapi_types.UUID  `json:"id"`
-	Label              string              `json:"label"`
-	LifecycleState     GroupLifecycleState `json:"lifecycle_state"`
-	Slug               string              `json:"slug"`
-	Tiers              TierValueMap        `json:"tiers"`
-	UpdatedAt          time.Time           `json:"updated_at"`
+	ActiveStudentCount     int                 `json:"active_student_count"`
+	AnchorId               string              `json:"anchor_id"`
+	CanonicalKey           string              `json:"canonical_key"`
+	ClosedAt               *time.Time          `json:"closed_at"`
+	CreatedAt              time.Time           `json:"created_at"`
+	EffectiveFrom          openapi_types.Date  `json:"effective_from"`
+	EffectiveTo            *openapi_types.Date `json:"effective_to"`
+	Id                     openapi_types.UUID  `json:"id"`
+	Label                  string              `json:"label"`
+	LifecycleState         GroupLifecycleState `json:"lifecycle_state"`
+	Slug                   string              `json:"slug"`
+	Tiers                  TierValueMap        `json:"tiers"`
+	UnassignedStudentCount int                 `json:"unassigned_student_count"`
+	UpdatedAt              time.Time           `json:"updated_at"`
 }
 
 // AcademicGroupDetail defines model for AcademicGroupDetail.
 type AcademicGroupDetail struct {
-	ActiveStudentCount int                   `json:"active_student_count"`
-	AnchorId           string                `json:"anchor_id"`
-	CanonicalKey       string                `json:"canonical_key"`
-	ClosedAt           *time.Time            `json:"closed_at"`
-	CreatedAt          time.Time             `json:"created_at"`
-	EffectiveFrom      openapi_types.Date    `json:"effective_from"`
-	EffectiveTo        *openapi_types.Date   `json:"effective_to"`
-	Id                 openapi_types.UUID    `json:"id"`
-	Instructors        []AllocatedInstructor `json:"instructors"`
-	Label              string                `json:"label"`
-	LifecycleState     GroupLifecycleState   `json:"lifecycle_state"`
-	Slug               string                `json:"slug"`
-	Subjects           []GroupSubjectSummary `json:"subjects"`
-	Tiers              TierValueMap          `json:"tiers"`
-	UpdatedAt          time.Time             `json:"updated_at"`
+	ActiveStudentCount     int                   `json:"active_student_count"`
+	AnchorId               string                `json:"anchor_id"`
+	CanonicalKey           string                `json:"canonical_key"`
+	ClosedAt               *time.Time            `json:"closed_at"`
+	CreatedAt              time.Time             `json:"created_at"`
+	EffectiveFrom          openapi_types.Date    `json:"effective_from"`
+	EffectiveTo            *openapi_types.Date   `json:"effective_to"`
+	Id                     openapi_types.UUID    `json:"id"`
+	Instructors            []AllocatedInstructor `json:"instructors"`
+	Label                  string                `json:"label"`
+	LifecycleState         GroupLifecycleState   `json:"lifecycle_state"`
+	Slug                   string                `json:"slug"`
+	Subjects               []GroupSubjectSummary `json:"subjects"`
+	Tiers                  TierValueMap          `json:"tiers"`
+	UnassignedStudentCount int                   `json:"unassigned_student_count"`
+	UpdatedAt              time.Time             `json:"updated_at"`
 }
 
 // AcademicGroupListResponse defines model for AcademicGroupListResponse.
@@ -531,7 +575,8 @@ type AcademicSubBatch struct {
 
 // AcademicSubBatchListResponse defines model for AcademicSubBatchListResponse.
 type AcademicSubBatchListResponse struct {
-	Items []AcademicSubBatch `json:"items"`
+	Items                  []AcademicSubBatch `json:"items"`
+	UnassignedStudentCount int                `json:"unassigned_student_count"`
 }
 
 // AcademicTierRole defines model for AcademicTierRole.
@@ -601,6 +646,46 @@ type AssignSubBatchMembershipsResponse struct {
 	SkippedCount int `json:"skipped_count"`
 	UpdatedCount int `json:"updated_count"`
 }
+
+// AttendanceStatus defines model for AttendanceStatus.
+type AttendanceStatus struct {
+	Code         string               `json:"code"`
+	CreatedAt    time.Time            `json:"created_at"`
+	DisplayOrder int                  `json:"display_order"`
+	Id           openapi_types.UUID   `json:"id"`
+	IsActive     bool                 `json:"is_active"`
+	IsSystem     bool                 `json:"is_system"`
+	Label        string               `json:"label"`
+	Tone         AttendanceStatusTone `json:"tone"`
+	UpdatedAt    time.Time            `json:"updated_at"`
+}
+
+// AttendanceStatusCount defines model for AttendanceStatusCount.
+type AttendanceStatusCount struct {
+	Code         string               `json:"code"`
+	Count        int                  `json:"count"`
+	DisplayOrder int                  `json:"display_order"`
+	Label        string               `json:"label"`
+	Percentage   int                  `json:"percentage"`
+	StatusId     openapi_types.UUID   `json:"status_id"`
+	Tone         AttendanceStatusTone `json:"tone"`
+}
+
+// AttendanceStatusListResponse defines model for AttendanceStatusListResponse.
+type AttendanceStatusListResponse struct {
+	Items []AttendanceStatus `json:"items"`
+}
+
+// AttendanceStatusRef defines model for AttendanceStatusRef.
+type AttendanceStatusRef struct {
+	Code  string               `json:"code"`
+	Id    openapi_types.UUID   `json:"id"`
+	Label string               `json:"label"`
+	Tone  AttendanceStatusTone `json:"tone"`
+}
+
+// AttendanceStatusTone defines model for AttendanceStatusTone.
+type AttendanceStatusTone string
 
 // AuditLogEntry defines model for AuditLogEntry.
 type AuditLogEntry struct {
@@ -818,6 +903,31 @@ type BulkPromoteTierValueMap struct {
 	TierKey string            `json:"tier_key"`
 }
 
+// CohortAttendanceResponse defines model for CohortAttendanceResponse.
+type CohortAttendanceResponse struct {
+	AcademicGroupId        openapi_types.UUID           `json:"academic_group_id"`
+	AcademicGroupLabel     string                       `json:"academic_group_label"`
+	AcademicGroupSlug      string                       `json:"academic_group_slug"`
+	Items                  []CohortAttendanceStudentRow `json:"items"`
+	Limit                  int                          `json:"limit"`
+	Offset                 int                          `json:"offset"`
+	Statuses               []AttendanceStatus           `json:"statuses"`
+	TotalCount             int                          `json:"total_count"`
+	UnassignedStudentCount int                          `json:"unassigned_student_count"`
+}
+
+// CohortAttendanceStudentRow defines model for CohortAttendanceStudentRow.
+type CohortAttendanceStudentRow struct {
+	Email             string                  `json:"email"`
+	EnrollmentNumber  string                  `json:"enrollment_number"`
+	Name              string                  `json:"name"`
+	SessionsConducted int                     `json:"sessions_conducted"`
+	StatusCounts      []AttendanceStatusCount `json:"status_counts"`
+	StudentId         openapi_types.UUID      `json:"student_id"`
+	SubBatchId        *openapi_types.UUID     `json:"sub_batch_id"`
+	SubBatchName      *string                 `json:"sub_batch_name"`
+}
+
 // CohortTransitionSummary defines model for CohortTransitionSummary.
 type CohortTransitionSummary struct {
 	IsIntakeChange bool                `json:"is_intake_change"`
@@ -836,6 +946,14 @@ type CreateAcademicGroupRequest struct {
 	EffectiveFrom openapi_types.Date  `json:"effective_from"`
 	EffectiveTo   *openapi_types.Date `json:"effective_to"`
 	Tiers         TierValueMap        `json:"tiers"`
+}
+
+// CreateAttendanceStatusRequest defines model for CreateAttendanceStatusRequest.
+type CreateAttendanceStatusRequest struct {
+	Code         string               `json:"code"`
+	DisplayOrder *int                 `json:"display_order,omitempty"`
+	Label        string               `json:"label"`
+	Tone         AttendanceStatusTone `json:"tone"`
 }
 
 // CreateInitialPlacementRequest defines model for CreateInitialPlacementRequest.
@@ -863,12 +981,11 @@ type CreatePersonRequest struct {
 
 // CreateSessionRequest defines model for CreateSessionRequest.
 type CreateSessionRequest struct {
-	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
-	GroupType        SessionGroupType      `json:"group_type"`
-	SpecialGroupIds  *[]openapi_types.UUID `json:"special_group_ids,omitempty"`
-	SubBatchId       *openapi_types.UUID   `json:"sub_batch_id"`
-	SubjectId        *openapi_types.UUID   `json:"subject_id"`
-	Title            string                `json:"title"`
+	Audiences       *[]SessionAcademicAudienceInput `json:"audiences,omitempty"`
+	GroupType       SessionGroupType                `json:"group_type"`
+	SpecialGroupIds *[]openapi_types.UUID           `json:"special_group_ids,omitempty"`
+	SubjectId       *openapi_types.UUID             `json:"subject_id"`
+	Title           string                          `json:"title"`
 }
 
 // CreateSpecialGroupRequest defines model for CreateSpecialGroupRequest.
@@ -1267,6 +1384,19 @@ type RosterMember struct {
 	SubBatch         *SubBatchRef        `json:"sub_batch"`
 }
 
+// SaveSessionAttendanceRequest defines model for SaveSessionAttendanceRequest.
+type SaveSessionAttendanceRequest struct {
+	Marks            []SessionAttendanceMarkInput `json:"marks"`
+	OverrideReason   *string                      `json:"override_reason"`
+	RemoveStudentIds *[]openapi_types.UUID        `json:"remove_student_ids,omitempty"`
+}
+
+// SessionAcademicAudienceInput defines model for SessionAcademicAudienceInput.
+type SessionAcademicAudienceInput struct {
+	AcademicGroupId openapi_types.UUID  `json:"academic_group_id"`
+	SubBatchId      *openapi_types.UUID `json:"sub_batch_id"`
+}
+
 // SessionActivityItem defines model for SessionActivityItem.
 type SessionActivityItem struct {
 	ActiveRole    Role               `json:"active_role"`
@@ -1276,6 +1406,47 @@ type SessionActivityItem struct {
 	IsCurrent     bool               `json:"is_current"`
 	LastSeenAt    time.Time          `json:"last_seen_at"`
 	RevokedAt     *time.Time         `json:"revoked_at"`
+}
+
+// SessionAttendanceMarkInput defines model for SessionAttendanceMarkInput.
+type SessionAttendanceMarkInput struct {
+	Note      *string            `json:"note,omitempty"`
+	StatusId  openapi_types.UUID `json:"status_id"`
+	StudentId openapi_types.UUID `json:"student_id"`
+}
+
+// SessionAttendanceResponse defines model for SessionAttendanceResponse.
+type SessionAttendanceResponse struct {
+	LastUpdatedAt  *time.Time                    `json:"last_updated_at"`
+	LifecycleState SessionLifecycleState         `json:"lifecycle_state"`
+	SessionId      openapi_types.UUID            `json:"session_id"`
+	State          SessionAttendanceState        `json:"state"`
+	Statuses       []AttendanceStatus            `json:"statuses"`
+	Students       []SessionAttendanceStudentRow `json:"students"`
+	TakenAt        *time.Time                    `json:"taken_at"`
+}
+
+// SessionAttendanceState defines model for SessionAttendanceState.
+type SessionAttendanceState string
+
+// SessionAttendanceStudentRow defines model for SessionAttendanceStudentRow.
+type SessionAttendanceStudentRow struct {
+	AcademicGroupId    *openapi_types.UUID   `json:"academic_group_id"`
+	AcademicGroupLabel *string               `json:"academic_group_label"`
+	Email              string                `json:"email"`
+	EnrollmentNumber   string                `json:"enrollment_number"`
+	MarkedAt           *time.Time            `json:"marked_at"`
+	Name               string                `json:"name"`
+	Note               string                `json:"note"`
+	SpecialGroupId     *openapi_types.UUID   `json:"special_group_id"`
+	SpecialGroupName   *string               `json:"special_group_name"`
+	StatusCode         *string               `json:"status_code"`
+	StatusId           *openapi_types.UUID   `json:"status_id"`
+	StatusLabel        *string               `json:"status_label"`
+	StatusTone         *AttendanceStatusTone `json:"status_tone"`
+	StudentId          openapi_types.UUID    `json:"student_id"`
+	SubBatchId         *openapi_types.UUID   `json:"sub_batch_id"`
+	SubBatchName       *string               `json:"sub_batch_name"`
 }
 
 // SessionCalendarDaySummary defines model for SessionCalendarDaySummary.
@@ -1297,6 +1468,7 @@ type SessionGroupSummary struct {
 	Id        openapi_types.UUID `json:"id"`
 	Name      string             `json:"name"`
 	Slug      string             `json:"slug"`
+	SubBatch  *SubBatchRef       `json:"sub_batch"`
 }
 
 // SessionGroupType defines model for SessionGroupType.
@@ -1428,6 +1600,30 @@ type StatusResponse struct {
 // StatusResponseStatus defines model for StatusResponse.Status.
 type StatusResponseStatus string
 
+// StudentAttendanceHistoryItem defines model for StudentAttendanceHistoryItem.
+type StudentAttendanceHistoryItem struct {
+	EndedAt         *time.Time           `json:"ended_at"`
+	GroupType       SessionGroupType     `json:"group_type"`
+	MarkedAt        *time.Time           `json:"marked_at"`
+	Note            *string              `json:"note"`
+	SessionAnchorId string               `json:"session_anchor_id"`
+	SessionId       openapi_types.UUID   `json:"session_id"`
+	SessionSlug     string               `json:"session_slug"`
+	SessionTitle    string               `json:"session_title"`
+	StartedAt       time.Time            `json:"started_at"`
+	Status          *AttendanceStatusRef `json:"status"`
+	SubjectCode     *string              `json:"subject_code"`
+	SubjectId       *openapi_types.UUID  `json:"subject_id"`
+	SubjectName     *string              `json:"subject_name"`
+}
+
+// StudentAttendanceSummaryResponse defines model for StudentAttendanceSummaryResponse.
+type StudentAttendanceSummaryResponse struct {
+	Sessions          []StudentAttendanceHistoryItem `json:"sessions"`
+	SessionsConducted int                            `json:"sessions_conducted"`
+	StatusCounts      []AttendanceStatusCount        `json:"status_counts"`
+}
+
 // StudentPlacement defines model for StudentPlacement.
 type StudentPlacement struct {
 	AcademicGroupId openapi_types.UUID `json:"academic_group_id"`
@@ -1437,6 +1633,14 @@ type StudentPlacement struct {
 	StartedAt       time.Time          `json:"started_at"`
 	StudentId       openapi_types.UUID `json:"student_id"`
 	SubBatch        *SubBatchRef       `json:"sub_batch"`
+}
+
+// StudentSessionAttendanceResponse defines model for StudentSessionAttendanceResponse.
+type StudentSessionAttendanceResponse struct {
+	MarkedAt *time.Time           `json:"marked_at"`
+	Note     *string              `json:"note"`
+	Status   *AttendanceStatusRef `json:"status"`
+	Taken    bool                 `json:"taken"`
 }
 
 // SubBatchMembershipAssignmentItem defines model for SubBatchMembershipAssignmentItem.
@@ -1488,7 +1692,6 @@ type TeachingSessionDetail struct {
 	MaterialSections []MaterialSection     `json:"material_sections"`
 	Slug             string                `json:"slug"`
 	StartedAt        time.Time             `json:"started_at"`
-	SubBatch         *SubBatchRef          `json:"sub_batch"`
 	SubjectCode      *string               `json:"subject_code"`
 	SubjectId        *openapi_types.UUID   `json:"subject_id"`
 	SubjectName      *string               `json:"subject_name"`
@@ -1517,7 +1720,6 @@ type TeachingSessionSummary struct {
 	LifecycleState SessionLifecycleState `json:"lifecycle_state"`
 	Slug           string                `json:"slug"`
 	StartedAt      time.Time             `json:"started_at"`
-	SubBatch       *SubBatchRef          `json:"sub_batch"`
 	SubjectCode    *string               `json:"subject_code"`
 	SubjectId      *openapi_types.UUID   `json:"subject_id"`
 	SubjectName    *string               `json:"subject_name"`
@@ -1559,6 +1761,14 @@ type UpdateAcademicHierarchyRequest struct {
 	Levels []AcademicHierarchyLevelInput `json:"levels"`
 }
 
+// UpdateAttendanceStatusRequest defines model for UpdateAttendanceStatusRequest.
+type UpdateAttendanceStatusRequest struct {
+	DisplayOrder int                  `json:"display_order"`
+	IsActive     bool                 `json:"is_active"`
+	Label        string               `json:"label"`
+	Tone         AttendanceStatusTone `json:"tone"`
+}
+
 // UpdateMaterialSectionRequest defines model for UpdateMaterialSectionRequest.
 type UpdateMaterialSectionRequest struct {
 	Name string `json:"name"`
@@ -1580,8 +1790,8 @@ type UpdatePersonRequest struct {
 
 // UpdateSessionGroupsRequest defines model for UpdateSessionGroupsRequest.
 type UpdateSessionGroupsRequest struct {
-	AcademicGroupIds *[]openapi_types.UUID `json:"academic_group_ids,omitempty"`
-	SpecialGroupIds  *[]openapi_types.UUID `json:"special_group_ids,omitempty"`
+	Audiences       *[]SessionAcademicAudienceInput `json:"audiences,omitempty"`
+	SpecialGroupIds *[]openapi_types.UUID           `json:"special_group_ids,omitempty"`
 }
 
 // UpdateSessionRequest defines model for UpdateSessionRequest.
@@ -1608,7 +1818,8 @@ type UpdateSubBatchRequest struct {
 
 // UpdateSubjectRequest defines model for UpdateSubjectRequest.
 type UpdateSubjectRequest struct {
-	Name string `json:"name"`
+	Name        string  `json:"name"`
+	SubjectCode *string `json:"subject_code,omitempty"`
 }
 
 // UpdateTextBlockRequest defines model for UpdateTextBlockRequest.
@@ -1630,18 +1841,38 @@ type WorkspaceSummaryResponse struct {
 // ListAcademicGroupsParams defines parameters for ListAcademicGroups.
 type ListAcademicGroupsParams struct {
 	// Tier Tier filters in key:value format (use __none__ or (None) for omitted optional tiers)
-	Tier              *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
-	Lifecycle         *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
-	HasActiveStudents *bool                 `form:"has_active_students,omitempty" json:"has_active_students,omitempty"`
-	Q                 *string               `form:"q,omitempty" json:"q,omitempty"`
-	Limit             *int                  `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset            *int                  `form:"offset,omitempty" json:"offset,omitempty"`
+	Tier      *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
+	Lifecycle *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
+
+	// SubjectId Filter academic groups mapped to this subject
+	SubjectId         *openapi_types.UUID `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+	HasActiveStudents *bool               `form:"has_active_students,omitempty" json:"has_active_students,omitempty"`
+	Q                 *string             `form:"q,omitempty" json:"q,omitempty"`
+	Limit             *int                `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset            *int                `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetAcademicGroupTierOptionsParams defines parameters for GetAcademicGroupTierOptions.
 type GetAcademicGroupTierOptionsParams struct {
 	Tier      *[]string             `form:"tier,omitempty" json:"tier,omitempty"`
 	Lifecycle *GroupLifecycleFilter `form:"lifecycle,omitempty" json:"lifecycle,omitempty"`
+
+	// SubjectId Filter distinct tier options to academic groups mapped to this subject
+	SubjectId *openapi_types.UUID `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+}
+
+// GetAcademicGroupAttendanceParams defines parameters for GetAcademicGroupAttendance.
+type GetAcademicGroupAttendanceParams struct {
+	SubjectId  *openapi_types.UUID `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+	SubBatchId *openapi_types.UUID `form:"sub_batch_id,omitempty" json:"sub_batch_id,omitempty"`
+	Search     *string             `form:"search,omitempty" json:"search,omitempty"`
+	Limit      *int                `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset     *int                `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ListAttendanceStatusesParams defines parameters for ListAttendanceStatuses.
+type ListAttendanceStatusesParams struct {
+	IncludeInactive *bool `form:"include_inactive,omitempty" json:"include_inactive,omitempty"`
 }
 
 // ListAuditLogsParams defines parameters for ListAuditLogs.
@@ -1718,6 +1949,12 @@ type ListSpecialGroupsParams struct {
 	Offset    *int                  `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// GetMyAttendanceSummaryParams defines parameters for GetMyAttendanceSummary.
+type GetMyAttendanceSummaryParams struct {
+	SubjectId       *openapi_types.UUID `form:"subject_id,omitempty" json:"subject_id,omitempty"`
+	AcademicGroupId *openapi_types.UUID `form:"academic_group_id,omitempty" json:"academic_group_id,omitempty"`
+}
+
 // ListSubjectsParams defines parameters for ListSubjects.
 type ListSubjectsParams struct {
 	Q               *string             `form:"q,omitempty" json:"q,omitempty"`
@@ -1791,6 +2028,12 @@ type UpdateAcademicGroupSubBatchJSONRequestBody = UpdateSubBatchRequest
 // PutAcademicHierarchyJSONRequestBody defines body for PutAcademicHierarchy for application/json ContentType.
 type PutAcademicHierarchyJSONRequestBody = UpdateAcademicHierarchyRequest
 
+// CreateAttendanceStatusJSONRequestBody defines body for CreateAttendanceStatus for application/json ContentType.
+type CreateAttendanceStatusJSONRequestBody = CreateAttendanceStatusRequest
+
+// UpdateAttendanceStatusJSONRequestBody defines body for UpdateAttendanceStatus for application/json ContentType.
+type UpdateAttendanceStatusJSONRequestBody = UpdateAttendanceStatusRequest
+
 // PostAuthGoogleJSONRequestBody defines body for PostAuthGoogle for application/json ContentType.
 type PostAuthGoogleJSONRequestBody = GoogleAuthRequest
 
@@ -1832,6 +2075,9 @@ type AddPersonRoleJSONRequestBody = AddRoleRequest
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = CreateSessionRequest
+
+// SaveSessionAttendanceJSONRequestBody defines body for SaveSessionAttendance for application/json ContentType.
+type SaveSessionAttendanceJSONRequestBody = SaveSessionAttendanceRequest
 
 // UpdateSessionJSONRequestBody defines body for UpdateSession for application/json ContentType.
 type UpdateSessionJSONRequestBody = UpdateSessionRequest
@@ -1937,6 +2183,9 @@ type ServerInterface interface {
 	// UpdateAcademicGroup Update academic group lifecycle dates or close/reopen status
 	// (PATCH /api/v1/academic-groups/{slug})
 	UpdateAcademicGroup(w http.ResponseWriter, r *http.Request, slug string)
+	// GetAcademicGroupAttendance Get paginated cohort attendance matrix (Staff only)
+	// (GET /api/v1/academic-groups/{slug}/attendance)
+	GetAcademicGroupAttendance(w http.ResponseWriter, r *http.Request, slug string, params GetAcademicGroupAttendanceParams)
 	// RevokeAcademicGroupInstructor Revoke an instructor allocation from an academic group
 	// (DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId})
 	RevokeAcademicGroupInstructor(w http.ResponseWriter, r *http.Request, slug string, instructorId openapi_types.UUID)
@@ -1967,6 +2216,15 @@ type ServerInterface interface {
 	// PutAcademicHierarchy Configure or rename academic hierarchy levels
 	// (PUT /api/v1/academic-hierarchy)
 	PutAcademicHierarchy(w http.ResponseWriter, r *http.Request)
+	// ListAttendanceStatuses List attendance statuses
+	// (GET /api/v1/attendance/statuses)
+	ListAttendanceStatuses(w http.ResponseWriter, r *http.Request, params ListAttendanceStatusesParams)
+	// CreateAttendanceStatus Create a custom attendance status (ADMIN/MANAGEMENT)
+	// (POST /api/v1/attendance/statuses)
+	CreateAttendanceStatus(w http.ResponseWriter, r *http.Request)
+	// UpdateAttendanceStatus Update a custom or system attendance status (ADMIN/MANAGEMENT)
+	// (PATCH /api/v1/attendance/statuses/{id})
+	UpdateAttendanceStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// ListAuditLogs Query append-only mutation audit logs (ADMIN and MANAGEMENT only)
 	// (GET /api/v1/audit-logs)
 	ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams)
@@ -2057,6 +2315,15 @@ type ServerInterface interface {
 	// GetSessionsCalendarSummary Summarize visible teaching session counts per day in the requested timezone
 	// (GET /api/v1/sessions/calendar-summary)
 	GetSessionsCalendarSummary(w http.ResponseWriter, r *http.Request, params GetSessionsCalendarSummaryParams)
+	// GetSessionAttendance Get eligible roll-call roster and marks for a teaching session (Staff only)
+	// (GET /api/v1/sessions/{id}/attendance)
+	GetSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// SaveSessionAttendance Bulk upsert or unmark attendance for a teaching session
+	// (PUT /api/v1/sessions/{id}/attendance)
+	SaveSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// GetMySessionAttendance Get authenticated student's own attendance status for a session
+	// (GET /api/v1/sessions/{id}/my-attendance)
+	GetMySessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
 	// (DELETE /api/v1/sessions/{slug})
 	DeleteSession(w http.ResponseWriter, r *http.Request, slug string)
@@ -2126,13 +2393,16 @@ type ServerInterface interface {
 	// RemoveSpecialGroupMember Remove a person from a special group immediately revoking access
 	// (DELETE /api/v1/special-groups/{slug}/members/{personId})
 	RemoveSpecialGroupMember(w http.ResponseWriter, r *http.Request, slug string, personId openapi_types.UUID)
+	// GetMyAttendanceSummary Get authenticated student's raw-count attendance summary and taken session history
+	// (GET /api/v1/students/me/attendance)
+	GetMyAttendanceSummary(w http.ResponseWriter, r *http.Request, params GetMyAttendanceSummaryParams)
 	// ListSubjects List globally defined subjects scoped by caller visibility
 	// (GET /api/v1/subjects)
 	ListSubjects(w http.ResponseWriter, r *http.Request, params ListSubjectsParams)
 	// CreateSubject Create a globally unique subject keyed by lower(subject_code)
 	// (POST /api/v1/subjects)
 	CreateSubject(w http.ResponseWriter, r *http.Request)
-	// UpdateSubject Update canonical subject name
+	// UpdateSubject Update subject code and title
 	// (PATCH /api/v1/subjects/{id})
 	UpdateSubject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
@@ -2263,6 +2533,12 @@ func (_ Unimplemented) UpdateAcademicGroup(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAcademicGroupAttendance Get paginated cohort attendance matrix (Staff only)
+// (GET /api/v1/academic-groups/{slug}/attendance)
+func (_ Unimplemented) GetAcademicGroupAttendance(w http.ResponseWriter, r *http.Request, slug string, params GetAcademicGroupAttendanceParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // RevokeAcademicGroupInstructor Revoke an instructor allocation from an academic group
 // (DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId})
 func (_ Unimplemented) RevokeAcademicGroupInstructor(w http.ResponseWriter, r *http.Request, slug string, instructorId openapi_types.UUID) {
@@ -2320,6 +2596,24 @@ func (_ Unimplemented) GetAcademicHierarchy(w http.ResponseWriter, r *http.Reque
 // PutAcademicHierarchy Configure or rename academic hierarchy levels
 // (PUT /api/v1/academic-hierarchy)
 func (_ Unimplemented) PutAcademicHierarchy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAttendanceStatuses List attendance statuses
+// (GET /api/v1/attendance/statuses)
+func (_ Unimplemented) ListAttendanceStatuses(w http.ResponseWriter, r *http.Request, params ListAttendanceStatusesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateAttendanceStatus Create a custom attendance status (ADMIN/MANAGEMENT)
+// (POST /api/v1/attendance/statuses)
+func (_ Unimplemented) CreateAttendanceStatus(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateAttendanceStatus Update a custom or system attendance status (ADMIN/MANAGEMENT)
+// (PATCH /api/v1/attendance/statuses/{id})
+func (_ Unimplemented) UpdateAttendanceStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2503,6 +2797,24 @@ func (_ Unimplemented) GetSessionsCalendarSummary(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetSessionAttendance Get eligible roll-call roster and marks for a teaching session (Staff only)
+// (GET /api/v1/sessions/{id}/attendance)
+func (_ Unimplemented) GetSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SaveSessionAttendance Bulk upsert or unmark attendance for a teaching session
+// (PUT /api/v1/sessions/{id}/attendance)
+func (_ Unimplemented) SaveSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetMySessionAttendance Get authenticated student's own attendance status for a session
+// (GET /api/v1/sessions/{id}/my-attendance)
+func (_ Unimplemented) GetMySessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
 // (DELETE /api/v1/sessions/{slug})
 func (_ Unimplemented) DeleteSession(w http.ResponseWriter, r *http.Request, slug string) {
@@ -2641,6 +2953,12 @@ func (_ Unimplemented) RemoveSpecialGroupMember(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetMyAttendanceSummary Get authenticated student's raw-count attendance summary and taken session history
+// (GET /api/v1/students/me/attendance)
+func (_ Unimplemented) GetMyAttendanceSummary(w http.ResponseWriter, r *http.Request, params GetMyAttendanceSummaryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListSubjects List globally defined subjects scoped by caller visibility
 // (GET /api/v1/subjects)
 func (_ Unimplemented) ListSubjects(w http.ResponseWriter, r *http.Request, params ListSubjectsParams) {
@@ -2653,7 +2971,7 @@ func (_ Unimplemented) CreateSubject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateSubject Update canonical subject name
+// UpdateSubject Update subject code and title
 // (PATCH /api/v1/subjects/{id})
 func (_ Unimplemented) UpdateSubject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2717,6 +3035,19 @@ func (siw *ServerInterfaceWrapper) ListAcademicGroups(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lifecycle"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lifecycle", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
 		}
 		return
 	}
@@ -3029,6 +3360,19 @@ func (siw *ServerInterfaceWrapper) GetAcademicGroupTierOptions(w http.ResponseWr
 		return
 	}
 
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAcademicGroupTierOptions(w, r, params)
 	}))
@@ -3083,6 +3427,100 @@ func (siw *ServerInterfaceWrapper) UpdateAcademicGroup(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateAcademicGroup(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAcademicGroupAttendance operation middleware
+func (siw *ServerInterfaceWrapper) GetAcademicGroupAttendance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAcademicGroupAttendanceParams
+
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sub_batch_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sub_batch_id", r.URL.Query(), &params.SubBatchId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sub_batch_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sub_batch_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAcademicGroupAttendance(w, r, slug, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3337,6 +3775,79 @@ func (siw *ServerInterfaceWrapper) PutAcademicHierarchy(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAcademicHierarchy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAttendanceStatuses operation middleware
+func (siw *ServerInterfaceWrapper) ListAttendanceStatuses(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAttendanceStatusesParams
+
+	// ------------- Optional query parameter "include_inactive" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_inactive", r.URL.Query(), &params.IncludeInactive, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_inactive"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_inactive", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAttendanceStatuses(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAttendanceStatus operation middleware
+func (siw *ServerInterfaceWrapper) CreateAttendanceStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAttendanceStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAttendanceStatus operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAttendanceStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAttendanceStatus(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4415,6 +4926,84 @@ func (siw *ServerInterfaceWrapper) GetSessionsCalendarSummary(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// GetSessionAttendance operation middleware
+func (siw *ServerInterfaceWrapper) GetSessionAttendance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSessionAttendance(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveSessionAttendance operation middleware
+func (siw *ServerInterfaceWrapper) SaveSessionAttendance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveSessionAttendance(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMySessionAttendance operation middleware
+func (siw *ServerInterfaceWrapper) GetMySessionAttendance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMySessionAttendance(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteSession operation middleware
 func (siw *ServerInterfaceWrapper) DeleteSession(w http.ResponseWriter, r *http.Request) {
 
@@ -5086,6 +5675,52 @@ func (siw *ServerInterfaceWrapper) RemoveSpecialGroupMember(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// GetMyAttendanceSummary operation middleware
+func (siw *ServerInterfaceWrapper) GetMyAttendanceSummary(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMyAttendanceSummaryParams
+
+	// ------------- Optional query parameter "subject_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "subject_id", r.URL.Query(), &params.SubjectId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "academic_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "academic_group_id", r.URL.Query(), &params.AcademicGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "academic_group_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "academic_group_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyAttendanceSummary(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSubjects operation middleware
 func (siw *ServerInterfaceWrapper) ListSubjects(w http.ResponseWriter, r *http.Request) {
 
@@ -5643,6 +6278,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/audit-logs", wrapper.ListAuditLogs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/attendance/statuses", wrapper.ListAttendanceStatuses)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/attendance/statuses", wrapper.CreateAttendanceStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/attendance/statuses/{id}", wrapper.UpdateAttendanceStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/sessions/{id}/attendance", wrapper.GetSessionAttendance)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/sessions/{id}/attendance", wrapper.SaveSessionAttendance)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/sessions/{id}/my-attendance", wrapper.GetMySessionAttendance)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/students/me/attendance", wrapper.GetMyAttendanceSummary)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/academic-groups/{slug}/attendance", wrapper.GetAcademicGroupAttendance)
 	})
 
 	return r
@@ -7109,6 +7768,85 @@ func (response UpdateAcademicGroup404JSONResponse) VisitUpdateAcademicGroupRespo
 	return err
 }
 
+type GetAcademicGroupAttendanceRequestObject struct {
+	Slug   string `json:"slug"`
+	Params GetAcademicGroupAttendanceParams
+}
+
+type GetAcademicGroupAttendanceResponseObject interface {
+	VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error
+}
+
+type GetAcademicGroupAttendance200JSONResponse CohortAttendanceResponse
+
+func (response GetAcademicGroupAttendance200JSONResponse) VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcademicGroupAttendance400JSONResponse ErrorResponse
+
+func (response GetAcademicGroupAttendance400JSONResponse) VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcademicGroupAttendance401JSONResponse ErrorResponse
+
+func (response GetAcademicGroupAttendance401JSONResponse) VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcademicGroupAttendance403JSONResponse ErrorResponse
+
+func (response GetAcademicGroupAttendance403JSONResponse) VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcademicGroupAttendance404JSONResponse ErrorResponse
+
+func (response GetAcademicGroupAttendance404JSONResponse) VisitGetAcademicGroupAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeAcademicGroupInstructorRequestObject struct {
 	Slug         string             `json:"slug"`
 	InstructorId openapi_types.UUID `json:"instructorId"`
@@ -7882,6 +8620,213 @@ func (response PutAcademicHierarchy409JSONResponse) VisitPutAcademicHierarchyRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttendanceStatusesRequestObject struct {
+	Params ListAttendanceStatusesParams
+}
+
+type ListAttendanceStatusesResponseObject interface {
+	VisitListAttendanceStatusesResponse(w http.ResponseWriter) error
+}
+
+type ListAttendanceStatuses200JSONResponse AttendanceStatusListResponse
+
+func (response ListAttendanceStatuses200JSONResponse) VisitListAttendanceStatusesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttendanceStatuses400JSONResponse ErrorResponse
+
+func (response ListAttendanceStatuses400JSONResponse) VisitListAttendanceStatusesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAttendanceStatuses401JSONResponse ErrorResponse
+
+func (response ListAttendanceStatuses401JSONResponse) VisitListAttendanceStatusesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAttendanceStatusRequestObject struct {
+	Body *CreateAttendanceStatusJSONRequestBody
+}
+
+type CreateAttendanceStatusResponseObject interface {
+	VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error
+}
+
+type CreateAttendanceStatus201JSONResponse AttendanceStatus
+
+func (response CreateAttendanceStatus201JSONResponse) VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAttendanceStatus400JSONResponse ErrorResponse
+
+func (response CreateAttendanceStatus400JSONResponse) VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAttendanceStatus401JSONResponse ErrorResponse
+
+func (response CreateAttendanceStatus401JSONResponse) VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAttendanceStatus403JSONResponse ErrorResponse
+
+func (response CreateAttendanceStatus403JSONResponse) VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAttendanceStatus409JSONResponse ErrorResponse
+
+func (response CreateAttendanceStatus409JSONResponse) VisitCreateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAttendanceStatusRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdateAttendanceStatusJSONRequestBody
+}
+
+type UpdateAttendanceStatusResponseObject interface {
+	VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error
+}
+
+type UpdateAttendanceStatus200JSONResponse AttendanceStatus
+
+func (response UpdateAttendanceStatus200JSONResponse) VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAttendanceStatus400JSONResponse ErrorResponse
+
+func (response UpdateAttendanceStatus400JSONResponse) VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAttendanceStatus401JSONResponse ErrorResponse
+
+func (response UpdateAttendanceStatus401JSONResponse) VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAttendanceStatus403JSONResponse ErrorResponse
+
+func (response UpdateAttendanceStatus403JSONResponse) VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAttendanceStatus404JSONResponse ErrorResponse
+
+func (response UpdateAttendanceStatus404JSONResponse) VisitUpdateAttendanceStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10053,6 +10998,255 @@ func (response GetSessionsCalendarSummary401JSONResponse) VisitGetSessionsCalend
 	return err
 }
 
+type GetSessionAttendanceRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetSessionAttendanceResponseObject interface {
+	VisitGetSessionAttendanceResponse(w http.ResponseWriter) error
+}
+
+type GetSessionAttendance200JSONResponse SessionAttendanceResponse
+
+func (response GetSessionAttendance200JSONResponse) VisitGetSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionAttendance400JSONResponse ErrorResponse
+
+func (response GetSessionAttendance400JSONResponse) VisitGetSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionAttendance401JSONResponse ErrorResponse
+
+func (response GetSessionAttendance401JSONResponse) VisitGetSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionAttendance403JSONResponse ErrorResponse
+
+func (response GetSessionAttendance403JSONResponse) VisitGetSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionAttendance404JSONResponse ErrorResponse
+
+func (response GetSessionAttendance404JSONResponse) VisitGetSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendanceRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *SaveSessionAttendanceJSONRequestBody
+}
+
+type SaveSessionAttendanceResponseObject interface {
+	VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error
+}
+
+type SaveSessionAttendance200JSONResponse SessionAttendanceResponse
+
+func (response SaveSessionAttendance200JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendance400JSONResponse ErrorResponse
+
+func (response SaveSessionAttendance400JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendance401JSONResponse ErrorResponse
+
+func (response SaveSessionAttendance401JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendance403JSONResponse ErrorResponse
+
+func (response SaveSessionAttendance403JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendance404JSONResponse ErrorResponse
+
+func (response SaveSessionAttendance404JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveSessionAttendance409JSONResponse ErrorResponse
+
+func (response SaveSessionAttendance409JSONResponse) VisitSaveSessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMySessionAttendanceRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetMySessionAttendanceResponseObject interface {
+	VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error
+}
+
+type GetMySessionAttendance200JSONResponse StudentSessionAttendanceResponse
+
+func (response GetMySessionAttendance200JSONResponse) VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMySessionAttendance400JSONResponse ErrorResponse
+
+func (response GetMySessionAttendance400JSONResponse) VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMySessionAttendance401JSONResponse ErrorResponse
+
+func (response GetMySessionAttendance401JSONResponse) VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMySessionAttendance403JSONResponse ErrorResponse
+
+func (response GetMySessionAttendance403JSONResponse) VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMySessionAttendance404JSONResponse ErrorResponse
+
+func (response GetMySessionAttendance404JSONResponse) VisitGetMySessionAttendanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteSessionRequestObject struct {
 	Slug string `json:"slug"`
 }
@@ -10823,6 +12017,20 @@ func (response RemoveSessionGroup404JSONResponse) VisitRemoveSessionGroupRespons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSessionGroup409JSONResponse ErrorResponse
+
+func (response RemoveSessionGroup409JSONResponse) VisitRemoveSessionGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11850,6 +13058,70 @@ func (response RemoveSpecialGroupMember404JSONResponse) VisitRemoveSpecialGroupM
 	return err
 }
 
+type GetMyAttendanceSummaryRequestObject struct {
+	Params GetMyAttendanceSummaryParams
+}
+
+type GetMyAttendanceSummaryResponseObject interface {
+	VisitGetMyAttendanceSummaryResponse(w http.ResponseWriter) error
+}
+
+type GetMyAttendanceSummary200JSONResponse StudentAttendanceSummaryResponse
+
+func (response GetMyAttendanceSummary200JSONResponse) VisitGetMyAttendanceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyAttendanceSummary400JSONResponse ErrorResponse
+
+func (response GetMyAttendanceSummary400JSONResponse) VisitGetMyAttendanceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyAttendanceSummary401JSONResponse ErrorResponse
+
+func (response GetMyAttendanceSummary401JSONResponse) VisitGetMyAttendanceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyAttendanceSummary403JSONResponse ErrorResponse
+
+func (response GetMyAttendanceSummary403JSONResponse) VisitGetMyAttendanceSummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListSubjectsRequestObject struct {
 	Params ListSubjectsParams
 }
@@ -12057,6 +13329,20 @@ func (response UpdateSubject404JSONResponse) VisitUpdateSubjectResponse(w http.R
 	return err
 }
 
+type UpdateSubject409JSONResponse ErrorResponse
+
+func (response UpdateSubject409JSONResponse) VisitUpdateSubjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetWorkspaceSummaryRequestObject struct {
 }
 
@@ -12207,6 +13493,9 @@ type StrictServerInterface interface {
 	// UpdateAcademicGroup Update academic group lifecycle dates or close/reopen status
 	// (PATCH /api/v1/academic-groups/{slug})
 	UpdateAcademicGroup(ctx context.Context, request UpdateAcademicGroupRequestObject) (UpdateAcademicGroupResponseObject, error)
+	// GetAcademicGroupAttendance Get paginated cohort attendance matrix (Staff only)
+	// (GET /api/v1/academic-groups/{slug}/attendance)
+	GetAcademicGroupAttendance(ctx context.Context, request GetAcademicGroupAttendanceRequestObject) (GetAcademicGroupAttendanceResponseObject, error)
 	// RevokeAcademicGroupInstructor Revoke an instructor allocation from an academic group
 	// (DELETE /api/v1/academic-groups/{slug}/instructors/{instructorId})
 	RevokeAcademicGroupInstructor(ctx context.Context, request RevokeAcademicGroupInstructorRequestObject) (RevokeAcademicGroupInstructorResponseObject, error)
@@ -12237,6 +13526,15 @@ type StrictServerInterface interface {
 	// PutAcademicHierarchy Configure or rename academic hierarchy levels
 	// (PUT /api/v1/academic-hierarchy)
 	PutAcademicHierarchy(ctx context.Context, request PutAcademicHierarchyRequestObject) (PutAcademicHierarchyResponseObject, error)
+	// ListAttendanceStatuses List attendance statuses
+	// (GET /api/v1/attendance/statuses)
+	ListAttendanceStatuses(ctx context.Context, request ListAttendanceStatusesRequestObject) (ListAttendanceStatusesResponseObject, error)
+	// CreateAttendanceStatus Create a custom attendance status (ADMIN/MANAGEMENT)
+	// (POST /api/v1/attendance/statuses)
+	CreateAttendanceStatus(ctx context.Context, request CreateAttendanceStatusRequestObject) (CreateAttendanceStatusResponseObject, error)
+	// UpdateAttendanceStatus Update a custom or system attendance status (ADMIN/MANAGEMENT)
+	// (PATCH /api/v1/attendance/statuses/{id})
+	UpdateAttendanceStatus(ctx context.Context, request UpdateAttendanceStatusRequestObject) (UpdateAttendanceStatusResponseObject, error)
 	// ListAuditLogs Query append-only mutation audit logs (ADMIN and MANAGEMENT only)
 	// (GET /api/v1/audit-logs)
 	ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error)
@@ -12327,6 +13625,15 @@ type StrictServerInterface interface {
 	// GetSessionsCalendarSummary Summarize visible teaching session counts per day in the requested timezone
 	// (GET /api/v1/sessions/calendar-summary)
 	GetSessionsCalendarSummary(ctx context.Context, request GetSessionsCalendarSummaryRequestObject) (GetSessionsCalendarSummaryResponseObject, error)
+	// GetSessionAttendance Get eligible roll-call roster and marks for a teaching session (Staff only)
+	// (GET /api/v1/sessions/{id}/attendance)
+	GetSessionAttendance(ctx context.Context, request GetSessionAttendanceRequestObject) (GetSessionAttendanceResponseObject, error)
+	// SaveSessionAttendance Bulk upsert or unmark attendance for a teaching session
+	// (PUT /api/v1/sessions/{id}/attendance)
+	SaveSessionAttendance(ctx context.Context, request SaveSessionAttendanceRequestObject) (SaveSessionAttendanceResponseObject, error)
+	// GetMySessionAttendance Get authenticated student's own attendance status for a session
+	// (GET /api/v1/sessions/{id}/my-attendance)
+	GetMySessionAttendance(ctx context.Context, request GetMySessionAttendanceRequestObject) (GetMySessionAttendanceResponseObject, error)
 	// DeleteSession Delete an ENDED (non-LIVE, non-LOCKED) teaching session and its S3 objects
 	// (DELETE /api/v1/sessions/{slug})
 	DeleteSession(ctx context.Context, request DeleteSessionRequestObject) (DeleteSessionResponseObject, error)
@@ -12396,13 +13703,16 @@ type StrictServerInterface interface {
 	// RemoveSpecialGroupMember Remove a person from a special group immediately revoking access
 	// (DELETE /api/v1/special-groups/{slug}/members/{personId})
 	RemoveSpecialGroupMember(ctx context.Context, request RemoveSpecialGroupMemberRequestObject) (RemoveSpecialGroupMemberResponseObject, error)
+	// GetMyAttendanceSummary Get authenticated student's raw-count attendance summary and taken session history
+	// (GET /api/v1/students/me/attendance)
+	GetMyAttendanceSummary(ctx context.Context, request GetMyAttendanceSummaryRequestObject) (GetMyAttendanceSummaryResponseObject, error)
 	// ListSubjects List globally defined subjects scoped by caller visibility
 	// (GET /api/v1/subjects)
 	ListSubjects(ctx context.Context, request ListSubjectsRequestObject) (ListSubjectsResponseObject, error)
 	// CreateSubject Create a globally unique subject keyed by lower(subject_code)
 	// (POST /api/v1/subjects)
 	CreateSubject(ctx context.Context, request CreateSubjectRequestObject) (CreateSubjectResponseObject, error)
-	// UpdateSubject Update canonical subject name
+	// UpdateSubject Update subject code and title
 	// (PATCH /api/v1/subjects/{id})
 	UpdateSubject(ctx context.Context, request UpdateSubjectRequestObject) (UpdateSubjectResponseObject, error)
 	// GetWorkspaceSummary Get role-scoped workspace counts and institution business date
@@ -13034,6 +14344,33 @@ func (sh *strictHandler) UpdateAcademicGroup(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// GetAcademicGroupAttendance operation middleware
+func (sh *strictHandler) GetAcademicGroupAttendance(w http.ResponseWriter, r *http.Request, slug string, params GetAcademicGroupAttendanceParams) {
+	var request GetAcademicGroupAttendanceRequestObject
+
+	request.Slug = slug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAcademicGroupAttendance(ctx, request.(GetAcademicGroupAttendanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAcademicGroupAttendance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAcademicGroupAttendanceResponseObject); ok {
+		if err := validResponse.VisitGetAcademicGroupAttendanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RevokeAcademicGroupInstructor operation middleware
 func (sh *strictHandler) RevokeAcademicGroupInstructor(w http.ResponseWriter, r *http.Request, slug string, instructorId openapi_types.UUID) {
 	var request RevokeAcademicGroupInstructorRequestObject
@@ -13320,6 +14657,96 @@ func (sh *strictHandler) PutAcademicHierarchy(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutAcademicHierarchyResponseObject); ok {
 		if err := validResponse.VisitPutAcademicHierarchyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAttendanceStatuses operation middleware
+func (sh *strictHandler) ListAttendanceStatuses(w http.ResponseWriter, r *http.Request, params ListAttendanceStatusesParams) {
+	var request ListAttendanceStatusesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAttendanceStatuses(ctx, request.(ListAttendanceStatusesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAttendanceStatuses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAttendanceStatusesResponseObject); ok {
+		if err := validResponse.VisitListAttendanceStatusesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAttendanceStatus operation middleware
+func (sh *strictHandler) CreateAttendanceStatus(w http.ResponseWriter, r *http.Request) {
+	var request CreateAttendanceStatusRequestObject
+
+	var body CreateAttendanceStatusJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateAttendanceStatus(ctx, request.(CreateAttendanceStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAttendanceStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAttendanceStatusResponseObject); ok {
+		if err := validResponse.VisitCreateAttendanceStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAttendanceStatus operation middleware
+func (sh *strictHandler) UpdateAttendanceStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UpdateAttendanceStatusRequestObject
+
+	request.Id = id
+
+	var body UpdateAttendanceStatusJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateAttendanceStatus(ctx, request.(UpdateAttendanceStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAttendanceStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAttendanceStatusResponseObject); ok {
+		if err := validResponse.VisitUpdateAttendanceStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14177,6 +15604,91 @@ func (sh *strictHandler) GetSessionsCalendarSummary(w http.ResponseWriter, r *ht
 	}
 }
 
+// GetSessionAttendance operation middleware
+func (sh *strictHandler) GetSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request GetSessionAttendanceRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSessionAttendance(ctx, request.(GetSessionAttendanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSessionAttendance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSessionAttendanceResponseObject); ok {
+		if err := validResponse.VisitGetSessionAttendanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveSessionAttendance operation middleware
+func (sh *strictHandler) SaveSessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request SaveSessionAttendanceRequestObject
+
+	request.Id = id
+
+	var body SaveSessionAttendanceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveSessionAttendance(ctx, request.(SaveSessionAttendanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveSessionAttendance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveSessionAttendanceResponseObject); ok {
+		if err := validResponse.VisitSaveSessionAttendanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMySessionAttendance operation middleware
+func (sh *strictHandler) GetMySessionAttendance(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request GetMySessionAttendanceRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMySessionAttendance(ctx, request.(GetMySessionAttendanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMySessionAttendance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMySessionAttendanceResponseObject); ok {
+		if err := validResponse.VisitGetMySessionAttendanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteSession operation middleware
 func (sh *strictHandler) DeleteSession(w http.ResponseWriter, r *http.Request, slug string) {
 	var request DeleteSessionRequestObject
@@ -14860,6 +16372,32 @@ func (sh *strictHandler) RemoveSpecialGroupMember(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveSpecialGroupMemberResponseObject); ok {
 		if err := validResponse.VisitRemoveSpecialGroupMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyAttendanceSummary operation middleware
+func (sh *strictHandler) GetMyAttendanceSummary(w http.ResponseWriter, r *http.Request, params GetMyAttendanceSummaryParams) {
+	var request GetMyAttendanceSummaryRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMyAttendanceSummary(ctx, request.(GetMyAttendanceSummaryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyAttendanceSummary")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyAttendanceSummaryResponseObject); ok {
+		if err := validResponse.VisitGetMyAttendanceSummaryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

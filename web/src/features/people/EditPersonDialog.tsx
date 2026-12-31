@@ -40,6 +40,10 @@ export function EditPersonDialog({
   );
   const [employeeId, setEmployeeId] = useState(target.employee_id ?? "");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [touched, setTouched] = useState<{ name: boolean; email: boolean }>({
+    name: false,
+    email: false,
+  });
 
   const needsEnrollment = requiresEnrollmentNumber(target.roles);
   const needsEmployeeId = requiresEmployeeId(target.roles);
@@ -90,16 +94,20 @@ export function EditPersonDialog({
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
     if (!trimmedName || !trimmedEmail) {
+      setTouched({ name: true, email: true });
       setErrorMessage("Name and email are required.");
+      document
+        .getElementById(!trimmedName ? "edit-person-name" : "edit-person-email")
+        ?.focus();
       return;
     }
     if (needsEnrollment && !enrollmentNumber.trim()) {
-      setErrorMessage("Enrollment number is required for STUDENT role.");
+      setErrorMessage("Enrollment number is required for the Student role.");
       return;
     }
     if (needsEmployeeId && !employeeId.trim()) {
       setErrorMessage(
-        "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role.",
+        "Employee ID is required for Faculty or Guest Instructor roles.",
       );
       return;
     }
@@ -122,7 +130,19 @@ export function EditPersonDialog({
         }
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent
+        className="sm:max-w-lg"
+        onInteractOutside={(event) => {
+          const isDirty =
+            name.trim() !== target.name ||
+            email.trim() !== target.email ||
+            enrollmentNumber.trim() !== (target.enrollment_number ?? "") ||
+            employeeId.trim() !== (target.employee_id ?? "");
+          if (isDirty || submitting) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Edit {target.name}</DialogTitle>
           <DialogDescription>
@@ -146,9 +166,26 @@ export function EditPersonDialog({
               id="edit-person-name"
               type="text"
               required
+              aria-invalid={
+                touched.name && name.trim() === "" ? true : undefined
+              }
+              aria-describedby={
+                touched.name && name.trim() === ""
+                  ? "edit-person-name-error"
+                  : undefined
+              }
               value={name}
+              onBlur={() => setTouched((prev) => ({ ...prev, name: true }))}
               onChange={(event) => setName(event.target.value)}
             />
+            {touched.name && name.trim() === "" ? (
+              <p
+                id="edit-person-name-error"
+                className="text-xs text-status-red-text"
+              >
+                Name is required.
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -162,9 +199,26 @@ export function EditPersonDialog({
               id="edit-person-email"
               type="email"
               required
+              aria-invalid={
+                touched.email && email.trim() === "" ? true : undefined
+              }
+              aria-describedby={
+                touched.email && email.trim() === ""
+                  ? "edit-person-email-error"
+                  : undefined
+              }
               value={email}
+              onBlur={() => setTouched((prev) => ({ ...prev, email: true }))}
               onChange={(event) => setEmail(event.target.value)}
             />
+            {touched.email && email.trim() === "" ? (
+              <p
+                id="edit-person-email-error"
+                className="text-xs text-status-red-text"
+              >
+                Email is required.
+              </p>
+            ) : null}
             {target.google_linked && emailChanged ? (
               <p className="text-xs text-status-amber-text">
                 Changing email will unlink Google SSO until the user signs in
@@ -236,7 +290,7 @@ export function EditPersonDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={submitting}>
-              Save changes
+              {submitting ? "Saving…" : "Save changes"}
             </Button>
           </DialogFooter>
         </form>

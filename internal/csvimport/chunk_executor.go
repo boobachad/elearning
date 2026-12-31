@@ -159,7 +159,7 @@ func (s *Service) createStage4AGroupTx(
 		}
 
 		pgErr, isPG := errors.AsType[*pgconn.PgError](insErr)
-		if !isPG || pgErr.Code != "23505" {
+		if !isPG || pgErr.Code != pgutil.ErrCodeUniqueViolation {
 			return academic.AcademicGroup{}, false, fmt.Errorf("auto-create academic group: %w", insErr)
 		}
 		if pgErr.ConstraintName == "academic_groups_anchor_id_key" {
@@ -335,7 +335,7 @@ func createStage4SubBatchTx(
 		}
 
 		pgErr, isPG := errors.AsType[*pgconn.PgError](insErr)
-		if !isPG || pgErr.Code != "23505" {
+		if !isPG || pgErr.Code != pgutil.ErrCodeUniqueViolation {
 			return uuid.Nil, fmt.Errorf("auto-create academic sub-batch: %w", insErr)
 		}
 		if pgErr.ConstraintName == "academic_sub_batches_anchor_id_key" {
@@ -521,7 +521,7 @@ func isBatchChunkFallbackError(err error) bool {
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch pgErr.Code {
-		case "23505", "23P01", "23514", "23503":
+		case pgutil.ErrCodeUniqueViolation, pgutil.ErrCodeExclusionViolation, pgutil.ErrCodeCheckViolation, pgutil.ErrCodeForeignKeyViolation:
 			return true
 		}
 	}
@@ -534,7 +534,7 @@ func mapPGWriteError(err error) error {
 		return err
 	}
 	switch pgErr.Code {
-	case "23505":
+	case pgutil.ErrCodeUniqueViolation:
 		switch pgErr.ConstraintName {
 		case "uq_persons_email_lower":
 			return &rowFailureError{code: ErrCodeEmailAlreadyExists, message: "A person with this email already exists"}
@@ -549,9 +549,9 @@ func mapPGWriteError(err error) error {
 		default:
 			return &rowFailureError{code: ErrCodeConflict, message: "Record already exists"}
 		}
-	case "23P01":
+	case pgutil.ErrCodeExclusionViolation:
 		return &rowFailureError{code: ErrCodePlacementOverlap, message: "Placement interval overlaps an existing academic group membership"}
-	case "23514":
+	case pgutil.ErrCodeCheckViolation:
 		return &rowFailureError{code: ErrCodeInvalidPlacementInterval, message: "effective_at must be strictly after the current placement started_at"}
 	default:
 		return err

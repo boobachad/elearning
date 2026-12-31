@@ -181,6 +181,15 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, sqlc.arg(institution_tz)::text) = sqlc.narg(lifecycle)::text
   )
   AND (
+      sqlc.narg(subject_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM subject_academic_groups sag
+          WHERE sag.subject_id = sqlc.narg(subject_id)::uuid
+            AND sag.academic_group_id = ag.id
+      )
+  )
+  AND (
       sqlc.narg(has_active_students)::boolean IS NULL
       OR (
           sqlc.narg(has_active_students)::boolean = true
@@ -248,6 +257,15 @@ WHERE (sqlc.narg(tiers_contain)::jsonb IS NULL OR ag.tiers_lower @> sqlc.narg(ti
       OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, sqlc.arg(institution_tz)::text) = sqlc.narg(lifecycle)::text
   )
   AND (
+      sqlc.narg(subject_id)::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM subject_academic_groups sag
+          WHERE sag.subject_id = sqlc.narg(subject_id)::uuid
+            AND sag.academic_group_id = ag.id
+      )
+  )
+  AND (
       sqlc.narg(has_active_students)::boolean IS NULL
       OR (
           sqlc.narg(has_active_students)::boolean = true
@@ -302,6 +320,15 @@ WHERE (
     sqlc.narg(lifecycle)::text IS NULL
     OR sqlc.narg(lifecycle)::text = 'ALL'
     OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, sqlc.arg(institution_tz)::text) = sqlc.narg(lifecycle)::text
+)
+AND (
+    sqlc.narg(subject_id)::uuid IS NULL
+    OR EXISTS (
+        SELECT 1
+        FROM subject_academic_groups sag
+        WHERE sag.subject_id = sqlc.narg(subject_id)::uuid
+          AND sag.academic_group_id = ag.id
+    )
 )
 AND (
     sqlc.arg(viewer_role)::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
@@ -619,6 +646,7 @@ WHERE (
               FROM special_group_memberships sgm
               WHERE sgm.special_group_id = sg.id
                 AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                AND sgm.ended_at IS NULL
           )
       )
   )
@@ -658,6 +686,7 @@ WHERE (
               FROM special_group_memberships sgm
               WHERE sgm.special_group_id = sg.id
                 AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                AND sgm.ended_at IS NULL
           )
       )
   );
@@ -702,6 +731,7 @@ SELECT EXISTS (
     FROM special_group_memberships
     WHERE special_group_id = $1
       AND person_id = $2
+      AND ended_at IS NULL
 ) AS is_member;
 
 -- name: ListSpecialGroupMembers :many
@@ -717,33 +747,39 @@ JOIN persons p ON p.id = sgm.person_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE sgm.special_group_id = $1
+  AND sgm.ended_at IS NULL
 ORDER BY lower(p.name) ASC;
 
 -- name: AddSpecialGroupMember :exec
-INSERT INTO special_group_memberships (special_group_id, person_id)
-VALUES ($1, $2)
-ON CONFLICT (special_group_id, person_id) DO NOTHING;
+INSERT INTO special_group_memberships (special_group_id, person_id, joined_at, ended_at)
+VALUES ($1, $2, now(), NULL)
+ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING;
 
 -- name: RemoveSpecialGroupMember :exec
-DELETE FROM special_group_memberships
+UPDATE special_group_memberships
+SET ended_at = GREATEST(now(), joined_at + interval '1 microsecond')
 WHERE special_group_id = $1
-  AND person_id = $2;
+  AND person_id = $2
+  AND ended_at IS NULL;
 
 -- name: ListSpecialGroupMembersByGroupIDs :many
 SELECT special_group_id, person_id
 FROM special_group_memberships
 WHERE special_group_id = ANY(sqlc.arg(special_group_ids)::uuid[])
+  AND ended_at IS NULL
 ORDER BY special_group_id ASC, person_id ASC;
 
 -- name: RemoveSpecialGroupMembersBatch :exec
-DELETE FROM special_group_memberships sgm
-USING (
+UPDATE special_group_memberships sgm
+SET ended_at = GREATEST(now(), sgm.joined_at + interval '1 microsecond')
+FROM (
     SELECT sg.val AS special_group_id, p.val AS person_id
     FROM unnest(sqlc.arg(special_group_ids)::uuid[]) WITH ORDINALITY AS sg(val, ord)
     JOIN unnest(sqlc.arg(person_ids)::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
 ) pairs
 WHERE sgm.special_group_id = pairs.special_group_id
-  AND sgm.person_id = pairs.person_id;
+  AND sgm.person_id = pairs.person_id
+  AND sgm.ended_at IS NULL;
 
 -- name: ListSpecialGroupInstructors :many
 SELECT
@@ -948,14 +984,13 @@ WHERE (
                                   ON agm.academic_group_id = sg.academic_group_id
                                 WHERE sg.session_id = ts.id
                                   AND agm.student_id = sqlc.arg(viewer_id)::uuid
-                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm
                                           WHERE sbm.parent_membership_id = agm.id
-                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND sbm.sub_batch_id = sg.sub_batch_id
                                             AND ts.created_at >= sbm.started_at
                                             AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                       )
@@ -971,6 +1006,7 @@ WHERE (
                                   ON sgm.special_group_id = sg.special_group_id
                                 WHERE sg.session_id = ts.id
                                   AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                                  AND sgm.ended_at IS NULL
                             )
                         )
                     )
@@ -1099,14 +1135,13 @@ WHERE (
                                   ON agm.academic_group_id = sg.academic_group_id
                                 WHERE sg.session_id = ts.id
                                   AND agm.student_id = sqlc.arg(viewer_id)::uuid
-                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm
                                           WHERE sbm.parent_membership_id = agm.id
-                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND sbm.sub_batch_id = sg.sub_batch_id
                                             AND ts.created_at >= sbm.started_at
                                             AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                       )
@@ -1122,6 +1157,7 @@ WHERE (
                                   ON sgm.special_group_id = sg.special_group_id
                                 WHERE sg.session_id = ts.id
                                   AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                                  AND sgm.ended_at IS NULL
                             )
                         )
                     )
@@ -1151,9 +1187,10 @@ INSERT INTO subjects (subject_code, name)
 VALUES ($1, $2)
 RETURNING id, subject_code, name, created_at, updated_at;
 
--- name: UpdateSubjectName :one
+-- name: UpdateSubject :one
 UPDATE subjects
-SET name = $2,
+SET subject_code = COALESCE(sqlc.narg(subject_code)::text, subject_code),
+    name = $2,
     updated_at = now()
 WHERE id = $1
 RETURNING id, subject_code, name, created_at, updated_at;
@@ -1234,6 +1271,7 @@ WHERE sg.closed_at IS NULL
         FROM special_group_memberships sgm
         WHERE sgm.special_group_id = sg.id
           AND sgm.person_id = sqlc.arg(person_id)::uuid
+          AND sgm.ended_at IS NULL
     ) OR EXISTS (
         SELECT 1
         FROM special_group_instructor_allocations sgia
@@ -1396,6 +1434,7 @@ SELECT
                    SELECT 1 FROM special_group_memberships sgm
                    WHERE sgm.special_group_id = sg.id
                      AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                     AND sgm.ended_at IS NULL
                )
            )
     ) AS special_group_count,
@@ -1463,14 +1502,13 @@ SELECT
                              ON agm.academic_group_id = sg.academic_group_id
                            WHERE sg.session_id = ts.id
                              AND agm.student_id = sqlc.arg(viewer_id)::uuid
-                             AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                              AND (
-                                 ts.sub_batch_id IS NULL
+                                 sg.sub_batch_id IS NULL
                                  OR EXISTS (
                                      SELECT 1
                                      FROM academic_sub_batch_memberships sbm
                                      WHERE sbm.parent_membership_id = agm.id
-                                       AND sbm.sub_batch_id = ts.sub_batch_id
+                                       AND sbm.sub_batch_id = sg.sub_batch_id
                                        AND ts.created_at >= sbm.started_at
                                        AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                  )
@@ -1486,6 +1524,7 @@ SELECT
                              ON sgm.special_group_id = sg.special_group_id
                            WHERE sg.session_id = ts.id
                              AND sgm.person_id = sqlc.arg(viewer_id)::uuid
+                             AND sgm.ended_at IS NULL
                        )
                    )
                )
@@ -1579,6 +1618,7 @@ SELECT id, academic_group_id, sub_batch_id, parent_membership_id, student_id, st
 FROM academic_sub_batch_memberships
 WHERE parent_membership_id = ANY(sqlc.arg(parent_membership_ids)::uuid[])
   AND ended_at IS NULL
+ORDER BY id ASC
 FOR UPDATE;
 
 -- name: GetActiveSubBatchMembershipByParentForUpdate :one
@@ -1671,3 +1711,62 @@ FROM unnest(sqlc.arg(academic_group_ids)::uuid[]) AS g(id)
 CROSS JOIN unnest(sqlc.arg(instructor_ids)::uuid[]) AS i(id)
 ON CONFLICT (academic_group_id, instructor_id) DO NOTHING;
 
+
+-- name: CountUnassignedStudentsInAcademicGroup :one
+SELECT CASE
+    WHEN EXISTS (
+        SELECT 1
+        FROM academic_sub_batches sb
+        WHERE sb.academic_group_id = $1
+    ) THEN (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm
+        JOIN persons p
+          ON p.id = agm.student_id
+         AND p.account_status = 'ACTIVE'
+        JOIN person_roles pr
+          ON pr.person_id = agm.student_id
+         AND pr.role = 'STUDENT'
+        WHERE agm.academic_group_id = $1
+          AND agm.ended_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_sub_batch_memberships sbm
+              WHERE sbm.parent_membership_id = agm.id
+                AND sbm.ended_at IS NULL
+          )
+    )
+    ELSE 0
+END::int AS unassigned_student_count;
+
+-- name: CountUnassignedStudentsByGroupIDs :many
+SELECT
+    ag.id AS academic_group_id,
+    CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM academic_sub_batches sb
+            WHERE sb.academic_group_id = ag.id
+        ) THEN (
+            SELECT count(*)::int
+            FROM academic_group_memberships agm
+            JOIN persons p
+              ON p.id = agm.student_id
+             AND p.account_status = 'ACTIVE'
+            JOIN person_roles pr
+              ON pr.person_id = agm.student_id
+             AND pr.role = 'STUDENT'
+            WHERE agm.academic_group_id = ag.id
+              AND agm.ended_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM academic_sub_batch_memberships sbm
+                  WHERE sbm.parent_membership_id = agm.id
+                    AND sbm.ended_at IS NULL
+              )
+        )
+        ELSE 0
+    END::int AS unassigned_student_count
+FROM academic_groups ag
+WHERE ag.id = ANY(sqlc.arg(group_ids)::uuid[])
+ORDER BY ag.id ASC;

@@ -32,6 +32,11 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 	if request.Params.Lifecycle != nil {
 		lifecycle = string(*request.Params.Lifecycle)
 	}
+	var subjectID *uuid.UUID
+	if request.Params.SubjectId != nil {
+		id := uuid.UUID(*request.Params.SubjectId)
+		subjectID = &id
+	}
 	q := ""
 	if request.Params.Q != nil {
 		q = *request.Params.Q
@@ -54,6 +59,7 @@ func (s *Server) ListAcademicGroups(ctx context.Context, request ListAcademicGro
 	res, err := s.academic.ListAcademicGroups(ctx, session, academic.ListAcademicGroupsFilter{
 		Tiers:             tierFilters,
 		Lifecycle:         lifecycle,
+		SubjectID:         subjectID,
 		HasActiveStudents: request.Params.HasActiveStudents,
 		Query:             q,
 		Limit:             limit,
@@ -218,10 +224,16 @@ func (s *Server) GetAcademicGroupTierOptions(ctx context.Context, request GetAca
 	if request.Params.Lifecycle != nil {
 		lifecycle = string(*request.Params.Lifecycle)
 	}
+	var subjectID *uuid.UUID
+	if request.Params.SubjectId != nil {
+		id := uuid.UUID(*request.Params.SubjectId)
+		subjectID = &id
+	}
 
 	opts, err := s.academic.GetAcademicGroupTierOptions(ctx, session, academic.ListAcademicGroupsFilter{
 		Tiers:     tierFilters,
 		Lifecycle: lifecycle,
+		SubjectID: subjectID,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -412,21 +424,22 @@ func (s *Server) GetAcademicGroupBySlug(ctx context.Context, request GetAcademic
 
 	base := toAPIAcademicGroup(detail.AcademicGroup)
 	return GetAcademicGroupBySlug200JSONResponse{
-		Id:                 base.Id,
-		AnchorId:           base.AnchorId,
-		Slug:               base.Slug,
-		Label:              base.Label,
-		CanonicalKey:       base.CanonicalKey,
-		Tiers:              base.Tiers,
-		EffectiveFrom:      base.EffectiveFrom,
-		EffectiveTo:        base.EffectiveTo,
-		ClosedAt:           base.ClosedAt,
-		ActiveStudentCount: base.ActiveStudentCount,
-		LifecycleState:     base.LifecycleState,
-		CreatedAt:          base.CreatedAt,
-		UpdatedAt:          base.UpdatedAt,
-		Instructors:        instructors,
-		Subjects:           subjects,
+		Id:                     base.Id,
+		AnchorId:               base.AnchorId,
+		Slug:                   base.Slug,
+		Label:                  base.Label,
+		CanonicalKey:           base.CanonicalKey,
+		Tiers:                  base.Tiers,
+		EffectiveFrom:          base.EffectiveFrom,
+		EffectiveTo:            base.EffectiveTo,
+		ClosedAt:               base.ClosedAt,
+		ActiveStudentCount:     base.ActiveStudentCount,
+		UnassignedStudentCount: base.UnassignedStudentCount,
+		LifecycleState:         base.LifecycleState,
+		CreatedAt:              base.CreatedAt,
+		UpdatedAt:              base.UpdatedAt,
+		Instructors:            instructors,
+		Subjects:               subjects,
 	}, nil
 }
 
@@ -678,19 +691,20 @@ func toAPIAcademicGroup(g academic.AcademicGroup) AcademicGroup {
 		effTo = &d
 	}
 	return AcademicGroup{
-		Id:                 openapi_types.UUID(g.ID),
-		AnchorId:           g.AnchorID,
-		Slug:               g.Slug,
-		Label:              g.Label,
-		CanonicalKey:       g.CanonicalKey,
-		Tiers:              TierValueMap(g.Tiers),
-		EffectiveFrom:      openapi_types.Date{Time: g.EffectiveFrom},
-		EffectiveTo:        effTo,
-		ClosedAt:           g.ClosedAt,
-		ActiveStudentCount: g.ActiveStudentCount,
-		LifecycleState:     GroupLifecycleState(g.LifecycleState),
-		CreatedAt:          g.CreatedAt,
-		UpdatedAt:          g.UpdatedAt,
+		Id:                     openapi_types.UUID(g.ID),
+		AnchorId:               g.AnchorID,
+		Slug:                   g.Slug,
+		Label:                  g.Label,
+		CanonicalKey:           g.CanonicalKey,
+		Tiers:                  TierValueMap(g.Tiers),
+		EffectiveFrom:          openapi_types.Date{Time: g.EffectiveFrom},
+		EffectiveTo:            effTo,
+		ClosedAt:               g.ClosedAt,
+		ActiveStudentCount:     g.ActiveStudentCount,
+		UnassignedStudentCount: g.UnassignedStudentCount,
+		LifecycleState:         GroupLifecycleState(g.LifecycleState),
+		CreatedAt:              g.CreatedAt,
+		UpdatedAt:              g.UpdatedAt,
 	}
 }
 

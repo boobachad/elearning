@@ -74,7 +74,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       prevPersonIdRef.current = res.data.id;
       return res.data;
     },
-    retry: false,
   });
 
   const applyAuthenticatedPerson = useCallback(
@@ -274,7 +273,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext value={value}>{children}</AuthContext>;
 }
 
 /** Accesses the single root AuthProvider state and session actions. */

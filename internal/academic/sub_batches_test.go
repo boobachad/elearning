@@ -151,9 +151,9 @@ func TestSubBatchesCRUDPlacementsCorrectionAndParentExitCoupling(t *testing.T) {
 		{PersonID: guestAlloc.ID, ActiveRole: auth.RoleGuestInstructor},
 		{PersonID: stu1.ID, ActiveRole: auth.RoleStudent},
 	} {
-		list, lErr := svc.ListSubBatches(ctx, viewer, g1.Slug)
-		if lErr != nil || len(list) != 2 || list[0].ActiveStudentCount != 2 || list[1].ActiveStudentCount != 0 {
-			t.Fatalf("unexpected ListSubBatches for %s: %+v err=%v", viewer.ActiveRole, list, lErr)
+		res, lErr := svc.ListSubBatches(ctx, viewer, g1.Slug)
+		if lErr != nil || len(res.Items) != 2 || res.Items[0].ActiveStudentCount != 2 || res.Items[1].ActiveStudentCount != 0 || res.UnassignedStudentCount != 1 {
+			t.Fatalf("unexpected ListSubBatches for %s: %+v err=%v", viewer.ActiveRole, res, lErr)
 		}
 	}
 	for _, denied := range []auth.SessionPrincipal{
@@ -367,5 +367,142 @@ func TestSubBatchesCRUDPlacementsCorrectionAndParentExitCoupling(t *testing.T) {
 	}
 	if !stu4SBEnded.UTC().Equal(t4) {
 		t.Fatalf("expected BulkConcludeCohorts to close stu4 sub-batch at %v, got %v", t4, stu4SBEnded)
+	}
+}
+
+func TestUnassignedStudentCountLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc, err := person.NewService(pool, time.UTC)
+	if err != nil {
+		t.Fatalf("person.NewService: %v", err)
+	}
+	seedHierarchy(t, svc)
+
+	today := time.Now().UTC()
+	past := today.AddDate(0, -3, 0)
+	t1 := today.AddDate(0, 0, -10).Truncate(time.Second)
+	t2 := today.AddDate(0, 0, -5).Truncate(time.Second)
+	t3 := today.AddDate(0, 0, -2).Truncate(time.Second)
+
+	ag, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college": new("LIT"), "degree": new("B.Tech"), "branch": new("CSE"),
+			"batch": new("2025-2029"), "semester": new("S1"),
+		},
+		EffectiveFrom: past,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup: %v", err)
+	}
+
+	stu1 := seedPerson(t, pSvc, "Unassigned One", "unassigned1@test.edu", auth.RoleStudent, "ENR-UN-1")
+	stu2 := seedPerson(t, pSvc, "Unassigned Two", "unassigned2@test.edu", auth.RoleStudent, "ENR-UN-2")
+	admin := auth.SessionPrincipal{PersonID: uuid.New(), ActiveRole: auth.RoleAdmin}
+
+	if _, err := svc.CreateInitialPlacement(ctx, stu1.ID, ag.ID, t1, nil); err != nil {
+		t.Fatalf("place stu1: %v", err)
+	}
+	if _, err := svc.CreateInitialPlacement(ctx, stu2.ID, ag.ID, t1, nil); err != nil {
+		t.Fatalf("place stu2: %v", err)
+	}
+
+	assertUnassigned := func(stage string, want int) {
+		t.Helper()
+		detail, dErr := svc.GetAcademicGroupBySlug(ctx, admin, ag.Slug)
+		if dErr != nil {
+			t.Fatalf("%s: GetAcademicGroupBySlug: %v", stage, dErr)
+		}
+		if detail.UnassignedStudentCount != want {
+			t.Fatalf("%s: GetAcademicGroupBySlug unassigned=%d, want %d", stage, detail.UnassignedStudentCount, want)
+		}
+		listRes, lErr := svc.ListAcademicGroups(ctx, admin, academic.ListAcademicGroupsFilter{})
+		if lErr != nil || len(listRes.Items) != 1 {
+			t.Fatalf("%s: ListAcademicGroups: len=%d err=%v", stage, len(listRes.Items), lErr)
+		}
+		if listRes.Items[0].UnassignedStudentCount != want {
+			t.Fatalf("%s: ListAcademicGroups unassigned=%d, want %d", stage, listRes.Items[0].UnassignedStudentCount, want)
+		}
+		sbRes, sbErr := svc.ListSubBatches(ctx, admin, ag.Slug)
+		if sbErr != nil {
+			t.Fatalf("%s: ListSubBatches: %v", stage, sbErr)
+		}
+		if sbRes.UnassignedStudentCount != want {
+			t.Fatalf("%s: ListSubBatches unassigned=%d, want %d", stage, sbRes.UnassignedStudentCount, want)
+		}
+	}
+
+	// 0 sub-batches -> unassigned_student_count must be 0 even with 2 active students.
+	assertUnassigned("zero_sub_batches", 0)
+
+	// Create 1st sub-batch -> both active students become unassigned (count == 2).
+	sbA1, err := svc.CreateSubBatch(ctx, ag.Slug, "A1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch A1: %v", err)
+	}
+	assertUnassigned("one_sub_batch_none_assigned", 2)
+
+	// Assign stu1 to A1 -> count drops to 1.
+	if _, err := svc.AssignSubBatchMemberships(ctx, ag.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: stu1.ID, SubBatchID: &sbA1.ID},
+	}, &t2); err != nil {
+		t.Fatalf("assign stu1: %v", err)
+	}
+	assertUnassigned("one_assigned", 1)
+
+	// Assign stu2 to A1 -> count drops to 0.
+	if _, err := svc.AssignSubBatchMemberships(ctx, ag.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: stu2.ID, SubBatchID: &sbA1.ID},
+	}, &t2); err != nil {
+		t.Fatalf("assign stu2: %v", err)
+	}
+	assertUnassigned("all_assigned", 0)
+
+	// Unassign stu2 (nil sub_batch_id) -> count rises back to 1; concluding stu2's placement returns count to 0.
+	if _, err := svc.AssignSubBatchMemberships(ctx, ag.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: stu2.ID, SubBatchID: nil},
+	}, &t3); err != nil {
+		t.Fatalf("unassign stu2: %v", err)
+	}
+	assertUnassigned("stu2_unassigned", 1)
+
+	t4 := today.AddDate(0, 0, -1).Truncate(time.Second)
+	if _, err := svc.ConcludePlacement(ctx, stu2.ID, t4); err != nil {
+		t.Fatalf("conclude stu2: %v", err)
+	}
+	assertUnassigned("stu2_concluded", 0)
+
+	// Progress a student from another cohort into ag -> unassigned_student_count increments to 1.
+	agOther, err := svc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{
+			"college": new("LIT"), "degree": new("B.Tech"), "branch": new("ECE"),
+			"batch": new("2025-2029"), "semester": new("S1"),
+		},
+		EffectiveFrom: past,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup agOther: %v", err)
+	}
+	stu3 := seedPerson(t, pSvc, "Unassigned Three", "unassigned3@test.edu", auth.RoleStudent, "ENR-UN-3")
+	if _, err := svc.CreateInitialPlacement(ctx, stu3.ID, agOther.ID, t1, nil); err != nil {
+		t.Fatalf("place stu3 in agOther: %v", err)
+	}
+	if _, err := svc.TransitionPlacement(ctx, stu3.ID, ag.ID, t4.Add(time.Hour), nil); err != nil {
+		t.Fatalf("progress stu3 into ag: %v", err)
+	}
+	// Verify ListAcademicGroups finds ag with unassigned=1 and agOther with unassigned=0.
+	detailAfterProg, err := svc.GetAcademicGroupBySlug(ctx, admin, ag.Slug)
+	if err != nil || detailAfterProg.UnassignedStudentCount != 1 {
+		t.Fatalf("after TransitionPlacement into ag: unassigned=%d err=%v", detailAfterProg.UnassignedStudentCount, err)
+	}
+	// Progress stu3 back out to agOther -> unassigned_student_count returns to 0.
+	if _, err := svc.TransitionPlacement(ctx, stu3.ID, agOther.ID, t4.Add(2*time.Hour), nil); err != nil {
+		t.Fatalf("progress stu3 back to agOther: %v", err)
+	}
+	detailAfterOut, err := svc.GetAcademicGroupBySlug(ctx, admin, ag.Slug)
+	if err != nil || detailAfterOut.UnassignedStudentCount != 0 {
+		t.Fatalf("after TransitionPlacement out of ag: unassigned=%d err=%v", detailAfterOut.UnassignedStudentCount, err)
 	}
 }

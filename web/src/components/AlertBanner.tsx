@@ -41,8 +41,7 @@ export function AlertBanner({
   action,
   className = "",
 }: AlertBannerProps) {
-  const role =
-    variant === "error" || variant === "warning" ? "alert" : "status";
+  const role = variant === "error" ? "alert" : "status";
   return (
     <Alert
       role={role}

@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarClock,
+  ClipboardCheck,
   FileSpreadsheet,
   FolderKanban,
   GraduationCap,
@@ -90,6 +91,15 @@ export function buildWorkspaceNavItems(
         icon: CalendarClock,
         section: "academics",
         shortcut: "G S",
+      },
+      {
+        id: "nav-attendance",
+        to: "/attendance",
+        label: "Attendance",
+        icon: ClipboardCheck,
+        section: "academics",
+        end: true,
+        shortcut: "G A",
       },
       {
         id: "nav-groups",
@@ -194,15 +204,17 @@ export function buildWorkspaceNavItems(
     }
   }
 
-  items.push({
-    id: "nav-people",
-    to: "/people",
-    label: "People",
-    icon: Users,
-    section: "operations",
-    end: true,
-    shortcut: "G P",
-  });
+  if (role !== "STUDENT") {
+    items.push({
+      id: "nav-people",
+      to: "/people",
+      label: "People",
+      icon: Users,
+      section: "operations",
+      end: true,
+      shortcut: "G P",
+    });
+  }
 
   if (canReadAuditLogs(role)) {
     items.push({

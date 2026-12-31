@@ -118,7 +118,6 @@ export function ImportsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const hierarchyQuery = useQuery({
@@ -134,7 +133,6 @@ export function ImportsPage() {
       }
       return [...res.data.levels].sort((a, b) => a.position - b.position);
     },
-    retry: false,
   });
 
   const hierarchyLevels = hierarchyQuery.data ?? [];
@@ -147,12 +145,12 @@ export function ImportsPage() {
   const tierOptionsQuery = useQuery({
     queryKey: ["imports", "tier-options", tierQueryPairs],
     enabled: hierarchyLevels.length > 0,
-    queryFn: async (): Promise<TierLevelOptions[]> => {
+    queryFn: async ({ signal }): Promise<TierLevelOptions[]> => {
       const res = await apiClient.GET(
         "/api/v1/academic-groups/tier-options",
         tierQueryPairs.length > 0
-          ? { params: { query: { tier: tierQueryPairs } } }
-          : {},
+          ? { params: { query: { tier: tierQueryPairs } }, signal }
+          : { signal },
       );
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -163,7 +161,6 @@ export function ImportsPage() {
       }
       return res.data.levels;
     },
-    retry: false,
   });
 
   const tierOptionsByKey = useMemo(
@@ -338,19 +335,19 @@ export function ImportsPage() {
   };
 
   const handleTierComboboxChange = (key: string, nextValue: string) => {
-    const next = { ...pinnedTiers };
     const trimmed = nextValue.trim();
-    if (!trimmed) {
-      delete next[key];
-    } else {
-      next[key] = trimmed;
-    }
+    const next = !trimmed
+      ? Object.fromEntries(
+          Object.entries(pinnedTiers).filter(([k]) => k !== key),
+        )
+      : { ...pinnedTiers, [key]: trimmed };
     handleUpdatePinnedTiers(next);
   };
 
   const handleRemovePinnedTier = (key: string) => {
-    const next = { ...pinnedTiers };
-    delete next[key];
+    const next = Object.fromEntries(
+      Object.entries(pinnedTiers).filter(([k]) => k !== key),
+    );
     handleUpdatePinnedTiers(next);
   };
 
@@ -1397,7 +1394,7 @@ export function ImportsPage() {
                         htmlFor="batch-default-effective-to"
                         className="block text-xs font-medium text-ink-strong"
                       >
-                        Default cohort end (effective_to)
+                        Default cohort end date
                       </label>
                       <input
                         id="batch-default-effective-to"
@@ -1440,7 +1437,8 @@ export function ImportsPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              disabled={
+              disabled={parsingSpreadsheet || preflighting}
+              aria-disabled={
                 parsingSpreadsheet ||
                 preflighting ||
                 !hasCsvPayload ||
@@ -1449,10 +1447,10 @@ export function ImportsPage() {
               onClick={() => {
                 void handleRunPreflight();
               }}
-              className="inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              className="btn-tactile inline-flex h-10 items-center gap-2 rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
             >
               <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>{preflighting ? "Checking rows..." : "Run preflight"}</span>
+              <span>{preflighting ? "Checking rows…" : "Run preflight"}</span>
             </button>
             {hasCsvPayload || preflightResult ? (
               <button
@@ -1498,11 +1496,16 @@ export function ImportsPage() {
           <DialogContent
             showCloseButton={false}
             aria-labelledby="sheet-picker-title"
-            className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover overscroll-contain"
+            onInteractOutside={(event) => {
+              event.preventDefault();
+            }}
+            className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover overscroll-contain"
           >
-            <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+            <DialogTitle className="sr-only">
+              Select worksheet to import
+            </DialogTitle>
             <DialogDescription className="sr-only">
-              Dialog content
+              Choose which spreadsheet worksheet to parse for bulk import.
             </DialogDescription>
             <form
               onSubmit={(event) => {

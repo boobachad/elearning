@@ -127,4 +127,30 @@ describe("AppShell routing, error boundary, and shortcuts", () => {
       await screen.findByRole("button", { name: "Collapse navigation" }),
     ).toBeInTheDocument();
   });
+
+  it("redirects STUDENT from /people, hides People nav, and exposes /attendance", async () => {
+    server.use(
+      http.get("*/api/v1/persons/me", () =>
+        HttpResponse.json({
+          id: "00000000-0000-0000-0000-000000000099",
+          name: "Student Viewer",
+          email: "student@example.edu",
+          roles: ["STUDENT"],
+          active_role: "STUDENT",
+          is_active: true,
+          google_linked: false,
+          has_password: true,
+        }),
+      ),
+    );
+
+    renderAppShell("/people");
+
+    const nav = await screen.findByRole("navigation", { name: "Workspace" });
+    await waitFor(() => {
+      expect(screen.getByTestId("current-path")).toHaveTextContent("/");
+    });
+    expect(nav).not.toHaveTextContent("People");
+    expect(nav).toHaveTextContent("Attendance");
+  });
 });

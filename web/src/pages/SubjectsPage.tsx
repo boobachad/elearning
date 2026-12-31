@@ -23,6 +23,7 @@ import {
 import { useAuth } from "../auth/AuthProvider";
 import { canManageAcademic } from "../auth/roles";
 import { AlertBanner } from "../components/AlertBanner";
+import { queryKeys } from "../lib/queryKeys";
 
 function CreateSubjectDialog({
   onClose,
@@ -34,6 +35,10 @@ function CreateSubjectDialog({
   const [subjectCode, setSubjectCode] = useState("");
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [touched, setTouched] = useState<{ code: boolean; title: boolean }>({
+    code: false,
+    title: false,
+  });
 
   const createMutation = useMutation({
     mutationFn: async ({ code, title }: { code: string; title: string }) => {
@@ -60,7 +65,7 @@ function CreateSubjectDialog({
         err.code === "SUBJECT_NAME_MISMATCH"
       ) {
         setErrorMessage(
-          `${err.message} Edit the existing subject title instead or match its canonical title.`,
+          `${err.message} Edit the existing subject instead or match its canonical title.`,
         );
       } else {
         setErrorMessage(
@@ -81,7 +86,11 @@ function CreateSubjectDialog({
     const code = subjectCode.trim();
     const title = name.trim();
     if (!code || !title) {
+      setTouched({ code: true, title: true });
       setErrorMessage("Subject code and title are required.");
+      document
+        .getElementById(!code ? "subject-code" : "subject-title")
+        ?.focus();
       return;
     }
 
@@ -99,7 +108,10 @@ function CreateSubjectDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
         <DialogDescription className="sr-only">
           Add a new subject code and canonical title to the catalog.
@@ -139,10 +151,27 @@ function CreateSubjectDialog({
                 autoCapitalize="characters"
                 spellCheck={false}
                 value={subjectCode}
+                aria-invalid={
+                  touched.code && subjectCode.trim() === "" ? true : undefined
+                }
+                aria-describedby={
+                  touched.code && subjectCode.trim() === ""
+                    ? "subject-code-error"
+                    : undefined
+                }
+                onBlur={() => setTouched((prev) => ({ ...prev, code: true }))}
                 onChange={(event) => setSubjectCode(event.target.value)}
                 placeholder="CS301"
-                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 font-mono text-sm text-ink-strong placeholder:text-ink-muted"
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 font-mono text-sm text-ink-strong placeholder:text-ink-muted aria-[invalid=true]:border-status-red-border"
               />
+              {touched.code && subjectCode.trim() === "" ? (
+                <p
+                  id="subject-code-error"
+                  className="text-xs text-status-red-text"
+                >
+                  Subject code is required.
+                </p>
+              ) : null}
               <p className="text-xs text-ink-muted">
                 Globally unique (case-insensitive).
               </p>
@@ -160,10 +189,27 @@ function CreateSubjectDialog({
                 type="text"
                 required
                 value={name}
+                aria-invalid={
+                  touched.title && name.trim() === "" ? true : undefined
+                }
+                aria-describedby={
+                  touched.title && name.trim() === ""
+                    ? "subject-title-error"
+                    : undefined
+                }
+                onBlur={() => setTouched((prev) => ({ ...prev, title: true }))}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Operating Systems"
-                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted aria-[invalid=true]:border-status-red-border"
               />
+              {touched.title && name.trim() === "" ? (
+                <p
+                  id="subject-title-error"
+                  className="text-xs text-status-red-text"
+                >
+                  Subject title is required.
+                </p>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-4">
@@ -199,20 +245,21 @@ function EditSubjectDialog({
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
+  const [subjectCode, setSubjectCode] = useState(subject.subject_code);
   const [name, setName] = useState(subject.name);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const editMutation = useMutation({
-    mutationFn: async (trimmed: string) => {
+    mutationFn: async ({ code, title }: { code: string; title: string }) => {
       const res = await apiClient.PATCH("/api/v1/subjects/{id}", {
         params: { path: { id: subject.id } },
-        body: { name: trimmed },
+        body: { subject_code: code, name: title },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to update subject title.",
+          "Unable to update subject.",
         );
       }
       return res.data;
@@ -226,7 +273,7 @@ function EditSubjectDialog({
       setErrorMessage(
         err instanceof ApiRequestError
           ? err.message
-          : "Unable to update subject title.",
+          : "Unable to update subject.",
       );
     },
   });
@@ -237,13 +284,17 @@ function EditSubjectDialog({
     event.preventDefault();
     setErrorMessage(null);
 
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMessage("Subject title is required.");
+    const code = subjectCode.trim();
+    const title = name.trim();
+    if (!code || !title) {
+      setErrorMessage("Subject code and title are required.");
+      document
+        .getElementById(!code ? "edit-subject-code" : "edit-subject-title")
+        ?.focus();
       return;
     }
 
-    editMutation.mutate(trimmed);
+    editMutation.mutate({ code, title });
   };
 
   return (
@@ -257,15 +308,18 @@ function EditSubjectDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
         <DialogDescription className="sr-only">
-          Update the canonical title for subject {subject.subject_code}.
+          Update the code and title for subject {subject.subject_code}.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
             <DialogTitle className="text-lg font-semibold text-ink-strong">
-              Edit {subject.subject_code} title
+              Edit {subject.subject_code}
             </DialogTitle>
             <button
               type="button"
@@ -282,6 +336,29 @@ function EditSubjectDialog({
           ) : null}
 
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-subject-code"
+                className="block text-sm font-medium text-ink-strong"
+              >
+                Subject code
+              </label>
+              <input
+                id="edit-subject-code"
+                type="text"
+                required
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={subjectCode}
+                onChange={(event) => setSubjectCode(event.target.value)}
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 font-mono text-sm text-ink-strong"
+              />
+              <p className="text-xs text-ink-muted">
+                Globally unique (case-insensitive).
+              </p>
+            </div>
+
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-subject-title"
@@ -313,7 +390,7 @@ function EditSubjectDialog({
                 disabled={submitting}
                 className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
               >
-                Save title
+                Save changes
               </button>
             </div>
           </form>
@@ -323,7 +400,7 @@ function EditSubjectDialog({
   );
 }
 
-/** Global subjects catalog with creation, canonical title editing, and mapped group counts. */
+/** Global subjects catalog with creation, code/title editing, and mapped group counts. */
 export function SubjectsPage() {
   const { person } = useAuth();
   const queryClient = useQueryClient();
@@ -348,15 +425,16 @@ export function SubjectsPage() {
   const trimmedSearch = searchQuery.trim();
 
   const subjectsQuery = useQuery({
-    queryKey: ["subjects", "list", trimmedSearch],
+    queryKey: queryKeys.subjectsList(trimmedSearch),
     placeholderData: keepPreviousData,
-    queryFn: async (): Promise<Subject[]> => {
+    queryFn: async ({ signal }): Promise<Subject[]> => {
       const res = await apiClient.GET("/api/v1/subjects", {
         params: {
           query: {
             ...(trimmedSearch ? { q: trimmedSearch } : {}),
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -367,11 +445,13 @@ export function SubjectsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const invalidateSubjects = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["subjects"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["subjects"] }),
+      queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+    ]);
   };
 
   const subjects = subjectsQuery.data ?? [];
@@ -461,7 +541,7 @@ export function SubjectsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-separate border-spacing-0 text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                 <tr className="border-b border-border-hairline">
                   <th scope="col" className="px-4 py-3">
                     Code
@@ -489,18 +569,24 @@ export function SubjectsPage() {
                       {subject.name}
                     </td>
                     <td className="px-4 py-3 tabular-nums text-ink-body">
-                      {subject.mapped_group_count}
+                      {subject.mapped_group_count === 0 ? (
+                        <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-medium text-status-amber-text">
+                          Unmapped
+                        </span>
+                      ) : (
+                        subject.mapped_group_count
+                      )}
                     </td>
                     {canManage ? (
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
                           onClick={() => setEditTarget(subject)}
-                          aria-label={`Edit ${subject.subject_code} title`}
+                          aria-label={`Edit ${subject.subject_code}`}
                           className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                         >
                           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Edit title</span>
+                          <span>Edit</span>
                         </button>
                       </td>
                     ) : null}

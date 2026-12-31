@@ -96,8 +96,12 @@ test.describe("Special groups lifecycle, members, and /special-groups/:slug/over
     ).toBeVisible();
     await expect(page.getByText("+1").first()).toBeVisible();
     await page.getByRole("button", { name: "Apply overhaul" }).click();
-
-    await page.goto(`/special-groups/${specialSlug}`);
+    const confirmDialog = page.getByRole("alertdialog", {
+      name: "Apply roster overhaul?",
+    });
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole("button", { name: "Apply overhaul" }).click();
+    await expect(page).toHaveURL(new RegExp(`/special-groups/${specialSlug}$`));
     await expect(page.getByText(`SG Member ${suffix}`)).toBeVisible();
 
     // Start SPECIAL session as FACULTY with optional subject picker

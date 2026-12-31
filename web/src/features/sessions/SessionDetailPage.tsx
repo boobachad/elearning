@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ChevronDown,
+  ClipboardCheck,
+  FileText,
   FolderUp,
   List,
   Lock,
@@ -14,24 +16,36 @@ import {
   type FormEvent,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useState,
 } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { toast } from "sonner";
 import {
   type AcademicGroup,
+  type AcademicSubBatch,
   ApiRequestError,
   apiClient,
+  type SessionAcademicAudienceInput,
   type SessionTextBlock,
   type SpecialGroup,
+  type StudentSessionAttendanceResponse,
   type TeachingSessionDetail,
+  type TeachingSessionSummary,
   toApiRequestError,
 } from "@/api/client";
 import { useAuth } from "@/auth/AuthProvider";
 import { canMutateSessionContent } from "@/auth/roles";
 import { AlertBanner } from "@/components/AlertBanner";
+import { TONE_BADGE_CLASS } from "@/components/AttendanceBreakdownBar";
+import { AudienceTreePicker } from "@/components/AudienceTreePicker";
 import { CountdownClock } from "@/components/CountdownClock";
 import { ParticipatingGroups } from "@/components/ParticipatingGroups";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
@@ -41,10 +55,13 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FileUploader } from "@/features/sessions/FileUploader";
 import { MaterialSectionAccordion } from "@/features/sessions/MaterialSectionAccordion";
+import { SessionAttendanceTab } from "@/features/sessions/SessionAttendanceTab";
 import { formatTimestamp } from "@/lib/date";
 import { formatBytes } from "@/lib/format";
+import { queryKeys } from "@/lib/queryKeys";
 import { useBreadcrumbStore } from "@/stores/useBreadcrumbStore";
 
 const TextBlockEditor = lazy(() =>
@@ -75,30 +92,64 @@ export function SessionDetailPage() {
       }
       return res.data;
     },
-    retry: false,
     staleTime: 5 * 60 * 1000,
   });
   const { slug = "" } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { person } = useAuth();
+
+  const isStudent = person?.active_role === "STUDENT";
+  const showStaffAttendanceTab = Boolean(person && !isStudent);
+  const activeSessionTab: "content" | "attendance" =
+    showStaffAttendanceTab && searchParams.get("tab") === "attendance"
+      ? "attendance"
+      : "content";
+  const setActiveSessionTab = (nextTab: "content" | "attendance") => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextTab === "content") {
+          next.delete("tab");
+        } else {
+          next.set("tab", nextTab);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [addingGroupOpen, setAddingGroupOpen] = useState(false);
   const [addGroupSearch, setAddGroupSearch] = useState("");
   const [selectedGroupToAdd, setSelectedGroupToAdd] = useState("");
+  const [selectedAudiencesDraft, setSelectedAudiencesDraft] = useState<
+    SessionAcademicAudienceInput[]
+  >([]);
+  const [knownAcademicGroups, setKnownAcademicGroups] = useState<
+    Record<string, AcademicGroup>
+  >({});
+  const [subBatchesByGroup, setSubBatchesByGroup] = useState<
+    Record<string, readonly AcademicSubBatch[]>
+  >({});
+  const [loadingSubBatchesByGroup, setLoadingSubBatchesByGroup] = useState<
+    Record<string, boolean>
+  >({});
   const [folderUploaderOpen, setFolderUploaderOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [jumpIndexOpen, setJumpIndexOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const sessionQuery = useQuery({
-    queryKey: ["session-detail", slug],
+    queryKey: queryKeys.sessionDetail(slug),
     enabled: Boolean(slug),
-    queryFn: async (): Promise<TeachingSessionDetail> => {
+    queryFn: async ({ signal }): Promise<TeachingSessionDetail> => {
       const res = await apiClient.GET("/api/v1/sessions/{slug}", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -109,10 +160,31 @@ export function SessionDetailPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const session = sessionQuery.data;
+
+  const myAttendanceQuery = useQuery({
+    queryKey: queryKeys.mySessionAttendance(session?.id ?? ""),
+    enabled: Boolean(isStudent && session?.id),
+    queryFn: async ({ signal }): Promise<StudentSessionAttendanceResponse> => {
+      if (!session?.id) {
+        throw new Error("Session ID is required");
+      }
+      const res = await apiClient.GET("/api/v1/sessions/{id}/my-attendance", {
+        params: { path: { id: session.id } },
+        signal,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load attendance status.",
+        );
+      }
+      return res.data;
+    },
+  });
   const setBreadcrumbLabel = useBreadcrumbStore((state) => state.setLabel);
   const editWindowKey = `${slug ?? ""}:${session?.lifecycle_state ?? ""}:${session?.editable_until ?? ""}`;
   const [expiredWindowKey, setExpiredWindowKey] = useState<string | null>(null);
@@ -126,13 +198,16 @@ export function SessionDetailPage() {
 
   const handleEditWindowExpire = () => {
     setExpiredWindowKey(editWindowKey);
-    void queryClient.invalidateQueries({ queryKey: ["session", slug] });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.sessionDetail(slug),
+    });
     void queryClient.invalidateQueries({ queryKey: ["sessions"] });
   };
 
   const canEdit = Boolean(
     person &&
       session &&
+      !editWindowExpired &&
       canMutateSessionContent(
         person.active_role,
         session.instructor_id,
@@ -141,26 +216,31 @@ export function SessionDetailPage() {
       ),
   );
 
-  const isSubBatchLocked = Boolean(session?.sub_batch);
   const trimmedAddGroupSearch = addGroupSearch.trim();
 
   const openAcademicGroupsQuery = useQuery({
     queryKey: [
       "academic-groups",
       "open-for-session-edit",
+      session?.subject_id ?? "",
       trimmedAddGroupSearch,
     ],
     enabled: Boolean(
       canEdit &&
-        !isSubBatchLocked &&
         addingGroupOpen &&
-        session?.group_type === "ACADEMIC",
+        session?.group_type === "ACADEMIC" &&
+        session.subject_id,
     ),
     queryFn: async ({ signal }): Promise<AcademicGroup[]> => {
+      const subjectId = session?.subject_id;
+      if (!subjectId) {
+        return [];
+      }
       const res = await apiClient.GET("/api/v1/academic-groups", {
         params: {
           query: {
             lifecycle: "OPEN",
+            subject_id: subjectId,
             ...(trimmedAddGroupSearch ? { q: trimmedAddGroupSearch } : {}),
             limit: 50,
           },
@@ -171,12 +251,11 @@ export function SessionDetailPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load OPEN academic groups.",
+          "Unable to load open academic groups.",
         );
       }
       return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
     },
-    retry: false,
   });
 
   const openSpecialGroupsQuery = useQuery({
@@ -186,10 +265,7 @@ export function SessionDetailPage() {
       trimmedAddGroupSearch,
     ],
     enabled: Boolean(
-      canEdit &&
-        !isSubBatchLocked &&
-        addingGroupOpen &&
-        session?.group_type === "SPECIAL",
+      canEdit && addingGroupOpen && session?.group_type === "SPECIAL",
     ),
     queryFn: async ({ signal }): Promise<SpecialGroup[]> => {
       const res = await apiClient.GET("/api/v1/special-groups", {
@@ -206,28 +282,102 @@ export function SessionDetailPage() {
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load OPEN special groups.",
+          "Unable to load open special groups.",
         );
       }
       return res.data.items.filter((g) => g.lifecycle_state === "OPEN");
     },
-    retry: false,
   });
 
+  const liveSessionsQuery = useQuery({
+    queryKey: ["sessions", "live-for-session-edit", session?.id ?? ""],
+    enabled: Boolean(
+      canEdit &&
+        addingGroupOpen &&
+        session?.group_type === "ACADEMIC" &&
+        session.lifecycle_state === "LIVE",
+    ),
+    queryFn: async ({ signal }): Promise<TeachingSessionSummary[]> => {
+      const res = await apiClient.GET("/api/v1/sessions", {
+        params: {
+          query: {
+            lifecycle_state: "LIVE",
+            group_type: "ACADEMIC",
+            limit: 100,
+          },
+        },
+        signal,
+      });
+      if (res.error || !res.data) {
+        throw toApiRequestError(
+          res.response.status,
+          res.error,
+          "Unable to load live sessions for conflict checking.",
+        );
+      }
+      return res.data.items.filter((item) => item.id !== session?.id);
+    },
+  });
+
+  const fallbackGroupLabels = useMemo<Record<string, string>>(() => {
+    const labels: Record<string, string> = {};
+    for (const grp of session?.groups ?? []) {
+      if (grp.group_type === "ACADEMIC" && grp.name) {
+        labels[grp.id] = grp.name;
+      }
+    }
+    return labels;
+  }, [session?.groups]);
+
+  useEffect(() => {
+    const items = openAcademicGroupsQuery.data;
+    if (!items || items.length === 0) {
+      return;
+    }
+    setKnownAcademicGroups((prev) => {
+      const next = { ...prev };
+      for (const grp of items) {
+        next[grp.id] = grp;
+      }
+      return next;
+    });
+  }, [openAcademicGroupsQuery.data]);
+
+  const handleExpandAudienceGroup = useCallback(
+    async (group: AcademicGroup) => {
+      if (subBatchesByGroup[group.id] || loadingSubBatchesByGroup[group.id]) {
+        return;
+      }
+      setLoadingSubBatchesByGroup((prev) => ({ ...prev, [group.id]: true }));
+      try {
+        const res = await apiClient.GET(
+          "/api/v1/academic-groups/{slug}/sub-batches",
+          {
+            params: { path: { slug: group.slug } },
+          },
+        );
+        if (!res.error && res.data) {
+          setSubBatchesByGroup((prev) => ({
+            ...prev,
+            [group.id]: res.data.items,
+          }));
+        }
+      } finally {
+        setLoadingSubBatchesByGroup((prev) => ({ ...prev, [group.id]: false }));
+      }
+    },
+    [loadingSubBatchesByGroup, subBatchesByGroup],
+  );
+
   const addableGroupOptions = useMemo<ComboboxOption[]>(() => {
-    if (!session) {
+    if (session?.group_type !== "SPECIAL") {
       return [];
     }
     const currentIds = new Set(session.groups.map((g) => g.id));
-    if (session.group_type === "ACADEMIC") {
-      return (openAcademicGroupsQuery.data ?? [])
-        .filter((g) => !currentIds.has(g.id))
-        .map((g) => ({ value: g.id, label: g.label, hint: g.anchor_id }));
-    }
     return (openSpecialGroupsQuery.data ?? [])
       .filter((g) => !currentIds.has(g.id))
       .map((g) => ({ value: g.id, label: g.name, hint: g.anchor_id }));
-  }, [openAcademicGroupsQuery.data, openSpecialGroupsQuery.data, session]);
+  }, [openSpecialGroupsQuery.data, session]);
 
   const sortedBlockJumps = useMemo(() => {
     if (!session || session.text_blocks.length < 3) {
@@ -243,7 +393,9 @@ export function SessionDetailPage() {
 
   const refreshSession = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["session-detail", slug] }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.sessionDetail(slug),
+      }),
       queryClient.invalidateQueries({ queryKey: ["sessions"] }),
     ]);
   };
@@ -340,9 +492,42 @@ export function SessionDetailPage() {
   });
 
   const removeGroupMutation = useMutation({
-    mutationFn: async (groupId: string) => {
+    mutationFn: async ({
+      groupId,
+      subBatchId,
+    }: {
+      groupId: string;
+      subBatchId: string | null;
+    }) => {
       if (!session) {
         throw new Error("Session unavailable.");
+      }
+      if (session.group_type === "ACADEMIC") {
+        const remainingAudiences: SessionAcademicAudienceInput[] =
+          session.groups
+            .filter(
+              (g) =>
+                !(
+                  g.id === groupId &&
+                  (g.sub_batch?.id ?? null) === (subBatchId ?? null)
+                ),
+            )
+            .map((g) => ({
+              academic_group_id: g.id,
+              sub_batch_id: g.sub_batch?.id ?? null,
+            }));
+        const res = await apiClient.PUT("/api/v1/sessions/{slug}/groups", {
+          params: { path: { slug: session.slug } },
+          body: { audiences: remainingAudiences },
+        });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to remove participating group.",
+          );
+        }
+        return res.data;
       }
       const res = await apiClient.DELETE(
         "/api/v1/sessions/{slug}/groups/{groupId}",
@@ -361,7 +546,10 @@ export function SessionDetailPage() {
     },
     onSuccess: async () => {
       toast.success("Removed participating group.");
-      await refreshSession();
+      await Promise.all([
+        refreshSession(),
+        queryClient.invalidateQueries({ queryKey: ["attendance"] }),
+      ]);
     },
     onError: (err) => {
       setActionError(
@@ -373,19 +561,34 @@ export function SessionDetailPage() {
   });
 
   const addGroupMutation = useMutation({
-    mutationFn: async (groupIdToAdd: string) => {
+    mutationFn: async (
+      payload:
+        | { kind: "ACADEMIC"; audiences: SessionAcademicAudienceInput[] }
+        | { kind: "SPECIAL"; groupIdToAdd: string },
+    ) => {
       if (!session) {
         throw new Error("Session unavailable.");
       }
+      if (payload.kind === "ACADEMIC") {
+        const res = await apiClient.PUT("/api/v1/sessions/{slug}/groups", {
+          params: { path: { slug: session.slug } },
+          body: { audiences: payload.audiences },
+        });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to update participating cohorts.",
+          );
+        }
+        return res.data;
+      }
       const nextIds = Array.from(
-        new Set([...session.groups.map((g) => g.id), groupIdToAdd]),
+        new Set([...session.groups.map((g) => g.id), payload.groupIdToAdd]),
       );
       const res = await apiClient.PUT("/api/v1/sessions/{slug}/groups", {
         params: { path: { slug: session.slug } },
-        body:
-          session.group_type === "ACADEMIC"
-            ? { academic_group_ids: nextIds }
-            : { special_group_ids: nextIds },
+        body: { special_group_ids: nextIds },
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -399,14 +602,17 @@ export function SessionDetailPage() {
     onSuccess: async () => {
       setSelectedGroupToAdd("");
       setAddingGroupOpen(false);
-      toast.success("Participating group added.");
-      await refreshSession();
+      toast.success("Participating groups updated.");
+      await Promise.all([
+        refreshSession(),
+        queryClient.invalidateQueries({ queryKey: ["attendance"] }),
+      ]);
     },
     onError: (err) => {
       setActionError(
         err instanceof ApiRequestError
           ? err.message
-          : "Unable to add participating group.",
+          : "Unable to update participating groups.",
       );
     },
   });
@@ -448,21 +654,51 @@ export function SessionDetailPage() {
     deleteSessionMutation.mutate();
   };
 
-  const handleRemoveGroup = (groupId: string) => {
+  const handleRemoveGroup = (groupId: string, subBatchId?: string | null) => {
     if (!session || session.groups.length <= 1 || busy) {
       return;
     }
     setActionError(null);
-    removeGroupMutation.mutate(groupId);
+    removeGroupMutation.mutate({ groupId, subBatchId: subBatchId ?? null });
+  };
+
+  const handleOpenAddGroup = () => {
+    if (session?.group_type === "ACADEMIC") {
+      setSelectedAudiencesDraft(
+        session.groups.map((g) => ({
+          academic_group_id: g.id,
+          sub_batch_id: g.sub_batch?.id ?? null,
+        })),
+      );
+    }
+    setAddingGroupOpen(true);
   };
 
   const handleAddGroup = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!session || !selectedGroupToAdd || busy) {
+    if (!session || busy) {
+      return;
+    }
+    if (session.group_type === "ACADEMIC") {
+      if (selectedAudiencesDraft.length === 0) {
+        setActionError("Select at least one cohort or sub-batch.");
+        return;
+      }
+      setActionError(null);
+      addGroupMutation.mutate({
+        kind: "ACADEMIC",
+        audiences: selectedAudiencesDraft,
+      });
+      return;
+    }
+    if (!selectedGroupToAdd) {
       return;
     }
     setActionError(null);
-    addGroupMutation.mutate(selectedGroupToAdd);
+    addGroupMutation.mutate({
+      kind: "SPECIAL",
+      groupIdToAdd: selectedGroupToAdd,
+    });
   };
 
   if (sessionQuery.isPending) {
@@ -517,7 +753,7 @@ export function SessionDetailPage() {
 
       <nav
         aria-label="Session sections"
-        className="sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-canvas/95 px-4 py-2.5 backdrop-blur-xs"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-canvas px-4 py-2.5 md:sticky md:top-14 md:z-10 md:bg-canvas/95 md:backdrop-blur-xs"
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <a
@@ -573,7 +809,7 @@ export function SessionDetailPage() {
         </div>
       </nav>
 
-      <article className="space-y-6 rounded-lg border border-border-hairline bg-surface p-6 md:p-10">
+      <article className="space-y-6 rounded-md border border-border-hairline bg-surface p-6 md:p-10">
         <header className="space-y-4 border-b border-border-hairline pb-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1 space-y-2.5">
@@ -593,7 +829,7 @@ export function SessionDetailPage() {
                     type="text"
                     value={titleDraft}
                     onChange={(event) => setTitleDraft(event.target.value)}
-                    className="h-10 min-w-64 flex-1 rounded-sm border border-border-control bg-surface px-3 text-base font-semibold text-ink-strong"
+                    className="h-10 min-w-0 w-full sm:min-w-64 sm:flex-1 rounded-sm border border-border-control bg-surface px-3 text-base font-semibold text-ink-strong"
                   />
                   <button
                     type="submit"
@@ -641,16 +877,16 @@ export function SessionDetailPage() {
                       className="h-2 w-2 shrink-0 rounded-pill bg-status-green-border"
                       aria-hidden="true"
                     />
-                    <span>LIVE</span>
+                    <span>Live</span>
                   </span>
                 ) : session.lifecycle_state === "ENDED" ? (
                   <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold text-status-amber-text">
-                    ENDED
+                    Ended
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
                     <Lock className="h-3 w-3" aria-hidden="true" />
-                    <span>LOCKED</span>
+                    <span>Locked</span>
                   </span>
                 )}
 
@@ -667,18 +903,28 @@ export function SessionDetailPage() {
                   </span>
                 ) : null}
 
-                {session.sub_batch ? (
-                  <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary-hover">
-                    Sub-batch: {session.sub_batch.name}
-                  </span>
-                ) : null}
-
                 <span className="text-ink-body">
                   Instructor:{" "}
                   <strong className="font-medium text-ink-strong">
                     {session.instructor_name}
                   </strong>
                 </span>
+
+                {isStudent && myAttendanceQuery.data?.taken ? (
+                  myAttendanceQuery.data.status ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 text-xs font-semibold ${TONE_BADGE_CLASS[myAttendanceQuery.data.status.tone]}`}
+                    >
+                      <ClipboardCheck className="h-3 w-3" aria-hidden="true" />
+                      <span>{myAttendanceQuery.data.status.label}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold text-status-slate-text">
+                      <ClipboardCheck className="h-3 w-3" aria-hidden="true" />
+                      <span>Unmarked</span>
+                    </span>
+                  )
+                ) : null}
 
                 <span className="text-xs tabular-nums text-ink-muted">
                   Started {formatTimestamp(session.started_at)}
@@ -725,90 +971,116 @@ export function SessionDetailPage() {
             </div>
           ) : null}
 
-          <section id="session-groups" className="space-y-2.5">
+          <section id="session-groups" className="scroll-mt-28 space-y-2.5">
             <div className="eyebrow-label">Participating groups</div>
             <div className="flex flex-wrap items-center gap-2.5">
               <ParticipatingGroups
                 groups={session.groups}
                 size="detail"
                 linkable
-                canRemove={canEdit && !isSubBatchLocked}
-                subBatch={session.sub_batch}
+                canRemove={canEdit}
                 busy={busy}
-                onRemove={(groupId) => {
-                  void handleRemoveGroup(groupId);
+                onRemove={(groupId, subBatchId) => {
+                  handleRemoveGroup(groupId, subBatchId);
                 }}
               />
 
-              {canEdit && !isSubBatchLocked && !addingGroupOpen ? (
+              {canEdit && !addingGroupOpen ? (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setAddingGroupOpen(true)}
+                  onClick={handleOpenAddGroup}
                   className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Add group</span>
+                  <span>
+                    {session.group_type === "ACADEMIC"
+                      ? "Edit audiences"
+                      : "Add group"}
+                  </span>
                 </button>
               ) : null}
             </div>
 
-            {session.sub_batch ? (
-              <p className="text-xs text-ink-muted">
-                Participating groups are locked to sub-batch{" "}
-                <strong className="font-medium text-ink-strong">
-                  {session.sub_batch.name}
-                </strong>
-                .
-              </p>
-            ) : canEdit && session.groups.length <= 1 ? (
+            {canEdit && session.groups.length <= 1 ? (
               <p className="text-xs text-ink-muted">
                 At least one participating group is required on a teaching
                 session.
               </p>
             ) : null}
 
-            {canEdit && !isSubBatchLocked && addingGroupOpen ? (
+            {canEdit && addingGroupOpen ? (
               <form
                 onSubmit={(event) => {
-                  void handleAddGroup(event);
+                  handleAddGroup(event);
                 }}
-                className="flex flex-wrap items-end gap-2 rounded-sm border border-border-hairline bg-canvas-well p-3"
+                className="space-y-3 rounded-sm border border-border-hairline bg-canvas-well p-3"
               >
-                <div className="min-w-64 flex-1">
-                  <Combobox
-                    id="add-participating-group"
-                    label={`Add OPEN ${session.group_type.toLowerCase()} group`}
-                    value={selectedGroupToAdd}
-                    options={addableGroupOptions}
-                    onChange={setSelectedGroupToAdd}
-                    onQueryChange={setAddGroupSearch}
-                    isLoading={
-                      session.group_type === "ACADEMIC"
-                        ? openAcademicGroupsQuery.isFetching
-                        : openSpecialGroupsQuery.isFetching
+                {session.group_type === "ACADEMIC" ? (
+                  <AudienceTreePicker
+                    groups={openAcademicGroupsQuery.data ?? []}
+                    knownGroupsById={knownAcademicGroups}
+                    fallbackGroupLabels={fallbackGroupLabels}
+                    subBatchesByGroup={subBatchesByGroup}
+                    loadingSubBatchesByGroup={loadingSubBatchesByGroup}
+                    value={selectedAudiencesDraft}
+                    onChange={setSelectedAudiencesDraft}
+                    onExpandGroup={(group) => {
+                      void handleExpandAudienceGroup(group);
+                    }}
+                    searchQuery={addGroupSearch}
+                    onSearchQueryChange={setAddGroupSearch}
+                    liveSessions={
+                      session.lifecycle_state === "LIVE"
+                        ? (liveSessionsQuery.data ?? [])
+                        : []
                     }
-                    placeholder="Type to search OPEN groups..."
+                    isLoading={openAcademicGroupsQuery.isFetching}
+                    disabled={busy}
                   />
+                ) : (
+                  <div className="min-w-0 w-full sm:min-w-64">
+                    <Combobox
+                      id="add-participating-group"
+                      label="Add open special group"
+                      value={selectedGroupToAdd}
+                      options={addableGroupOptions}
+                      onChange={setSelectedGroupToAdd}
+                      onQueryChange={setAddGroupSearch}
+                      isLoading={openSpecialGroupsQuery.isFetching}
+                      placeholder="Type to search open groups..."
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setAddingGroupOpen(false);
+                      setSelectedGroupToAdd("");
+                      setAddGroupSearch("");
+                      setActionError(null);
+                    }}
+                    className="btn-tactile inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      (session.group_type === "ACADEMIC"
+                        ? selectedAudiencesDraft.length === 0
+                        : !selectedGroupToAdd)
+                    }
+                    className="btn-tactile inline-flex h-9 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    {session.group_type === "ACADEMIC"
+                      ? "Save audiences"
+                      : "Add group"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setAddingGroupOpen(false);
-                    setSelectedGroupToAdd("");
-                  }}
-                  className="btn-tactile inline-flex h-10 items-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy || !selectedGroupToAdd}
-                  className="btn-tactile inline-flex h-10 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50"
-                >
-                  Add group
-                </button>
               </form>
             ) : null}
           </section>
@@ -852,80 +1124,122 @@ export function SessionDetailPage() {
           <AlertBanner variant="error" message={actionError} />
         ) : null}
 
-        <Suspense
-          fallback={
-            <div
-              className="h-24 w-full animate-pulse motion-reduce:animate-none rounded-md bg-surface-muted"
-              role="status"
-              aria-label="Loading session notes"
-            />
-          }
-        >
-          <TextBlockEditor
-            sessionSlug={session.slug}
-            blocks={session.text_blocks}
-            canEdit={canEdit}
-            onSessionChanged={refreshSession}
-          />
-        </Suspense>
+        {showStaffAttendanceTab ? (
+          <Tabs
+            value={activeSessionTab}
+            onValueChange={(value) =>
+              setActiveSessionTab(value as "content" | "attendance")
+            }
+          >
+            <TabsList
+              aria-label="Session workspace view"
+              className="w-full justify-start gap-1 border-b border-border-hairline"
+            >
+              <TabsTrigger
+                value="content"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:text-ink-strong data-[state=active]:border-primary data-[state=active]:text-ink-strong"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Materials &amp; Notes</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="attendance"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:text-ink-strong data-[state=active]:border-primary data-[state=active]:text-ink-strong"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Attendance</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        ) : null}
 
-        <div
-          id="session-materials"
-          className="space-y-4 border-t border-border-hairline pt-6"
-        >
-          {canEdit ? (
-            <div className="space-y-3">
-              {folderUploaderOpen ? (
-                <FileUploader
-                  sessionId={session.id}
-                  mode="timeline"
-                  existingSections={session.material_sections.map((s) => ({
-                    id: s.id,
-                    name: s.name,
-                  }))}
-                  onUploadComplete={async () => {
-                    setFolderUploaderOpen(false);
-                    await refreshSession();
-                  }}
-                  onCancel={() => setFolderUploaderOpen(false)}
-                />
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-canvas-well p-4">
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-semibold text-ink-strong">
-                      Upload material folders
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      Max{" "}
-                      {formatBytes(
-                        authConfigQuery.data?.max_upload_bytes ??
-                          200 * 1024 * 1024,
-                      )}{" "}
-                      per file. Folders up to 2 levels. No .zip or archive
-                      files.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setFolderUploaderOpen(true)}
-                    className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover"
-                  >
-                    <FolderUp className="h-4 w-4" aria-hidden="true" />
-                    <span>+ Upload Folder(s)</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          <MaterialSectionAccordion
+        {showStaffAttendanceTab &&
+        person &&
+        activeSessionTab === "attendance" ? (
+          <SessionAttendanceTab
             sessionId={session.id}
-            sessionSlug={session.slug}
-            sections={session.material_sections}
-            canEdit={canEdit}
-            onSessionChanged={refreshSession}
+            lifecycleState={session.lifecycle_state}
+            viewerRole={person.active_role}
+            canEditWindow={canEdit}
           />
-        </div>
+        ) : (
+          <>
+            <Suspense
+              fallback={
+                <div
+                  className="h-24 w-full animate-pulse motion-reduce:animate-none rounded-md bg-surface-muted"
+                  role="status"
+                  aria-label="Loading session notes"
+                />
+              }
+            >
+              <TextBlockEditor
+                sessionSlug={session.slug}
+                blocks={session.text_blocks}
+                canEdit={canEdit}
+                onSessionChanged={refreshSession}
+              />
+            </Suspense>
+
+            <div
+              id="session-materials"
+              className="scroll-mt-28 space-y-4 border-t border-border-hairline pt-6"
+            >
+              {canEdit ? (
+                <div className="space-y-3">
+                  {folderUploaderOpen ? (
+                    <FileUploader
+                      sessionId={session.id}
+                      mode="timeline"
+                      existingSections={session.material_sections.map((s) => ({
+                        id: s.id,
+                        name: s.name,
+                      }))}
+                      onUploadComplete={async () => {
+                        setFolderUploaderOpen(false);
+                        await refreshSession();
+                      }}
+                      onCancel={() => setFolderUploaderOpen(false)}
+                    />
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-canvas-well p-4">
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-semibold text-ink-strong">
+                          Upload material folders
+                        </p>
+                        <p className="text-xs text-ink-muted">
+                          Max{" "}
+                          {formatBytes(
+                            authConfigQuery.data?.max_upload_bytes ??
+                              200 * 1024 * 1024,
+                          )}{" "}
+                          per file. Folders up to 2 levels. No .zip or archive
+                          files.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFolderUploaderOpen(true)}
+                        className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover"
+                      >
+                        <FolderUp className="h-4 w-4" aria-hidden="true" />
+                        <span>+ Upload Folder(s)</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              <MaterialSectionAccordion
+                sessionId={session.id}
+                sessionSlug={session.slug}
+                sections={session.material_sections}
+                canEdit={canEdit}
+                onSessionChanged={refreshSession}
+              />
+            </div>
+          </>
+        )}
       </article>
 
       <Dialog
@@ -939,7 +1253,7 @@ export function SessionDetailPage() {
         <DialogContent
           showCloseButton={false}
           aria-labelledby="delete-session-dialog-title"
-          className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+          className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
         >
           <DialogTitle className="sr-only">Delete session</DialogTitle>
           <DialogDescription className="sr-only">

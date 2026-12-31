@@ -10,8 +10,8 @@ describe("useThemeStore", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    delete document.documentElement.dataset.theme;
-    delete document.documentElement.dataset.themeTransition;
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme-transition");
     document.documentElement.style.colorScheme = "";
     useThemeStore.setState({ preference: "system", resolvedTheme: "light" });
   });

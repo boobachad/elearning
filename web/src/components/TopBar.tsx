@@ -4,6 +4,7 @@ import {
   ChevronRight,
   LogOut,
   Menu,
+  MoreHorizontal,
   Search,
   Settings,
   User,
@@ -20,6 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Kbd } from "@/components/ui/kbd";
 import { formatRole } from "@/lib/format";
 import { getInitials } from "@/lib/nav";
 import { useBreadcrumbStore } from "@/stores/useBreadcrumbStore";
@@ -48,6 +50,7 @@ interface Crumb {
 function buildBreadcrumbs(
   pathname: string,
   personId: string,
+  activeRole: Role,
   labels: Record<string, string>,
 ): Crumb[] {
   if (pathname === "/") {
@@ -142,6 +145,9 @@ function buildBreadcrumbs(
       { label: labels[slug] ?? "Session" },
     ];
   }
+  if (pathname === "/attendance") {
+    return [{ label: "Home", to: "/" }, { label: "Attendance" }];
+  }
   if (pathname === "/people") {
     return [{ label: "Home", to: "/" }, { label: "People" }];
   }
@@ -158,6 +164,12 @@ function buildBreadcrumbs(
     const targetId = pathname.slice("/persons/".length).split("/")[0] ?? "";
     if (targetId === personId) {
       return [{ label: "Home", to: "/" }, { label: "My Profile" }];
+    }
+    if (activeRole === "STUDENT") {
+      return [
+        { label: "Home", to: "/" },
+        { label: labels[targetId] ?? "Profile" },
+      ];
     }
     return [
       { label: "Home", to: "/" },
@@ -200,8 +212,13 @@ export function TopBar({
   const crumbs = buildBreadcrumbs(
     location.pathname,
     person.id,
+    person.active_role,
     breadcrumbLabels,
   );
+  const mobileParentCrumb =
+    crumbs.length >= 3 ? crumbs[crumbs.length - 2] : undefined;
+  const ancestorCrumbs = crumbs.slice(0, -1);
+  const hasCollapsedAncestors = crumbs.length >= 3;
   const canSwitchRoles = person.roles.length > 1;
   const initials = getInitials(person.name);
   const activeRoleLabel = formatRole(person.active_role);
@@ -243,36 +260,102 @@ export function TopBar({
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-hairline bg-canvas/90 backdrop-blur-xs px-4 md:px-6">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="@container sticky top-0 z-20 flex h-14 items-center justify-between gap-1.5 border-b border-border-hairline bg-canvas/90 px-2.5 backdrop-blur-xs @md:gap-3 @md:px-5 @xl:gap-4 @xl:px-6">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 @md:gap-2.5">
         <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-border-hairline bg-surface text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
+          className="btn-tactile inline-flex h-8 pointer-coarse:min-h-11 w-8 shrink-0 items-center justify-center rounded-sm border border-border-hairline bg-surface text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:h-9 sm:w-9 md:hidden"
         >
           <Menu className="h-4 w-4" aria-hidden="true" />
         </button>
 
-        <nav aria-label="Breadcrumb" className="min-w-0">
-          <ol className="flex items-center gap-1.5 text-sm">
+        {mobileParentCrumb?.to ? (
+          <Link
+            to={mobileParentCrumb.to}
+            aria-label={`Back to ${mobileParentCrumb.label}`}
+            title={`Back to ${mobileParentCrumb.label}`}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11 @md:hidden"
+          >
+            <ChevronRight className="h-4 w-4 rotate-180" aria-hidden="true" />
+          </Link>
+        ) : null}
+
+        <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+          <ol className="flex min-w-0 items-center gap-1 text-sm @md:gap-1.5">
+            {hasCollapsedAncestors ? (
+              <>
+                <li className="hidden shrink-0 items-center @md:inline-flex @4xl:hidden">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Show parent breadcrumbs"
+                        title="Show full breadcrumb path"
+                        className="btn-tactile inline-flex h-7 w-7 pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center justify-center rounded-xs text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <MoreHorizontal
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      sideOffset={6}
+                      aria-label="Breadcrumb path"
+                      className="w-52 p-1"
+                    >
+                      {ancestorCrumbs.map((ancestor) => (
+                        <DropdownMenuItem
+                          key={`${ancestor.to ?? ancestor.label}:${ancestor.label}`}
+                          disabled={!ancestor.to}
+                          onSelect={() => {
+                            if (ancestor.to) {
+                              void navigate(ancestor.to);
+                            }
+                          }}
+                          className="rounded-xs px-2.5 py-1.5 text-xs font-medium"
+                        >
+                          <span className="truncate">{ancestor.label}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+                <li
+                  aria-hidden="true"
+                  className="hidden shrink-0 text-ink-muted @md:inline-flex @4xl:hidden"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </li>
+              </>
+            ) : null}
+
             {crumbs.map((crumb, index) => {
               const isLast = index === crumbs.length - 1;
+              const ancestorVisibilityClass = hasCollapsedAncestors
+                ? "hidden shrink-0 whitespace-nowrap @4xl:inline-flex"
+                : "hidden shrink-0 whitespace-nowrap @md:inline-flex";
+              const separatorVisibilityClass = hasCollapsedAncestors
+                ? "hidden shrink-0 text-ink-muted @4xl:inline-flex"
+                : "hidden shrink-0 text-ink-muted @md:inline-flex";
+
               return (
                 <Fragment
                   key={`${crumb.to ?? location.pathname}:${crumb.label}`}
                 >
                   {index > 0 ? (
-                    <li
-                      aria-hidden="true"
-                      className="hidden text-ink-muted/70 sm:inline-flex"
-                    >
+                    <li aria-hidden="true" className={separatorVisibilityClass}>
                       <ChevronRight className="h-3.5 w-3.5" />
                     </li>
                   ) : null}
                   <li
                     className={
-                      !isLast ? "hidden truncate sm:inline-flex" : "truncate"
+                      !isLast
+                        ? ancestorVisibilityClass
+                        : "min-w-0 flex-1 truncate"
                     }
                   >
                     {crumb.to && !isLast ? (
@@ -285,7 +368,8 @@ export function TopBar({
                     ) : (
                       <span
                         aria-current={isLast ? "page" : undefined}
-                        className="font-medium text-ink-strong"
+                        title={crumb.label}
+                        className="block truncate font-medium text-ink-strong"
                       >
                         {crumb.label}
                       </span>
@@ -302,18 +386,32 @@ export function TopBar({
         type="button"
         onClick={() => setCommandPaletteOpen(true)}
         aria-label="Open command palette"
-        className="hidden h-9 w-full max-w-sm items-center justify-between gap-3 rounded-sm border border-border-hairline bg-surface px-3 text-sm text-ink-muted shadow-control transition-colors duration-150 hover:border-border-strong hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:inline-flex"
+        title="Search (⌘K)"
+        className="btn-tactile hidden h-9 w-9 shrink-0 items-center justify-center rounded-sm border border-border-hairline bg-surface text-ink-muted shadow-control transition-colors duration-150 hover:border-border-strong hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11 md:inline-flex @4xl:hidden"
+      >
+        <Search className="h-4 w-4" aria-hidden="true" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setCommandPaletteOpen(true)}
+        aria-label="Open command palette"
+        className="btn-tactile hidden h-9 w-full max-w-xs shrink-0 items-center justify-between gap-3 rounded-sm border border-border-hairline bg-surface px-3 text-sm text-ink-muted shadow-control transition-colors duration-150 hover:border-border-strong hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary @4xl:inline-flex @5xl:max-w-sm"
       >
         <span className="flex min-w-0 items-center gap-2">
           <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">Search sessions, groups, people...</span>
+          <span className="truncate">
+            {person.active_role === "STUDENT"
+              ? "Search sessions, groups, subjects..."
+              : "Search sessions, groups, people..."}
+          </span>
         </span>
-        <kbd className="mono-id shrink-0 rounded-xs border border-border-hairline bg-canvas-well px-1.5 py-0.5 text-xs font-medium text-ink-muted">
-          Cmd+K
-        </kbd>
+        <Kbd meta className="shrink-0">
+          K
+        </Kbd>
       </button>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <ThemeToggle variant="compact" />
 
         {canSwitchRoles ? (
@@ -331,14 +429,14 @@ export function TopBar({
                 type="button"
                 disabled={switchingRole}
                 aria-label={`Switch role (${activeRoleLabel})`}
-                title="Switch active role (Shift+R)"
-                className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-hairline bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                title="Switch active role"
+                className="btn-tactile inline-flex h-9 items-center gap-1 rounded-sm border border-border-hairline bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-1.5 sm:px-2.5"
               >
                 <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-pill bg-primary"
+                  className="hidden h-1.5 w-1.5 shrink-0 rounded-pill bg-primary sm:inline-block"
                   aria-hidden="true"
                 />
-                <span className="whitespace-nowrap text-xs font-medium">
+                <span className="max-w-21 truncate whitespace-nowrap text-xs font-medium sm:max-w-none">
                   {activeRoleLabel}
                 </span>
                 <ChevronDown
@@ -357,7 +455,7 @@ export function TopBar({
             >
               <div className="flex items-center justify-between px-2.5 py-1.5">
                 <span className="eyebrow-label">Active role</span>
-                <kbd className="mono-id text-xs text-ink-muted">Shift+R</kbd>
+                <Kbd>Shift+R</Kbd>
               </div>
               <DropdownMenuRadioGroup
                 value={person.active_role}
@@ -391,9 +489,9 @@ export function TopBar({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border-hairline bg-surface-muted px-2.5 text-xs font-medium text-ink-strong">
+          <span className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border-hairline bg-surface-muted px-2 text-xs font-medium text-ink-strong sm:px-2.5">
             <span
-              className="h-1.5 w-1.5 shrink-0 rounded-pill bg-primary"
+              className="hidden h-1.5 w-1.5 shrink-0 rounded-pill bg-primary sm:inline-block"
               aria-hidden="true"
             />
             <span className="text-xs font-medium">{activeRoleLabel}</span>
@@ -413,7 +511,7 @@ export function TopBar({
             <button
               type="button"
               aria-label={`Account menu (${person.name})`}
-              className="btn-tactile inline-flex h-9 items-center gap-2 rounded-sm border border-border-hairline bg-surface px-2 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-hairline bg-surface px-1.5 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-2 sm:px-2"
             >
               <span
                 aria-hidden="true"
@@ -423,12 +521,12 @@ export function TopBar({
               </span>
               <span
                 title={person.name}
-                className="hidden max-w-32 truncate text-xs font-medium sm:inline"
+                className="hidden max-w-32 truncate text-xs font-medium @2xl:inline"
               >
                 {person.name}
               </span>
               <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150 ease-[var(--ease-out)] ${
+                className={`hidden h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150 ease-[var(--ease-out)] sm:inline ${
                   userMenuOpen ? "rotate-180" : ""
                 }`}
                 aria-hidden="true"

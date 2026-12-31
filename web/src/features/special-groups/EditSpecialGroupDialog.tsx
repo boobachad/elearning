@@ -147,12 +147,22 @@ export function EditSpecialGroupDialog({
     >
       <DialogContent
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          const isDirty =
+            submitting ||
+            name.trim() !== group.name ||
+            description.trim() !== (group.description ?? "") ||
+            reopenGroup;
+          if (isDirty) {
+            event.preventDefault();
+          }
+        }}
         aria-labelledby="edit-special-group-title"
-        className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        className="m-auto w-full sm:max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Edit special group</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Update metadata for this special group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -202,6 +212,17 @@ export function EditSpecialGroupDialog({
                 Description (optional)
               </label>
               <textarea
+                onKeyDown={(event) => {
+                  if (
+                    (event.metaKey || event.ctrlKey) &&
+                    event.key === "Enter" &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 id="edit-special-group-description"
                 rows={2}
                 disabled={clearDescription}
@@ -298,7 +319,7 @@ export function EditSpecialGroupDialog({
                 <span>
                   <span className="font-medium">Reopen special group</span>
                   <span className="block text-xs text-ink-muted">
-                    Reopens the group to OPEN (or NOT_STARTED if the start date
+                    Reopens the group to Open (or Not started if the start date
                     is in the future).
                   </span>
                 </span>
@@ -317,9 +338,9 @@ export function EditSpecialGroupDialog({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
               >
-                Save changes
+                {submitting ? "Saving…" : "Save changes"}
               </button>
             </div>
           </form>

@@ -1,4 +1,8 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   Calendar,
   ChevronLeft,
@@ -24,6 +28,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { canStartSession, type canViewSessionContent } from "@/auth/roles";
 import { AlertBanner } from "@/components/AlertBanner";
 import { SessionTimeline } from "@/components/SessionTimeline";
+import { useHybridInfiniteScroll } from "@/hooks/useHybridInfiniteScroll";
 import {
   addDaysToDateStr,
   formatDateInTz,
@@ -35,6 +40,7 @@ import {
 } from "@/lib/date";
 import { pluralize } from "@/lib/format";
 import { SESSIONS_LIST_PAGE_SIZE } from "@/lib/prefetch";
+import { queryKeys } from "@/lib/queryKeys";
 
 type GroupTypeFilter = "ALL" | SessionGroupType;
 
@@ -189,9 +195,6 @@ export function SessionsPage() {
           : defaultDateKind === "LAST_30_DAYS"
             ? { kind: "LAST_30_DAYS" }
             : { kind: "ALL" };
-  const parsedOffset = Number.parseInt(searchParams.get("offset") ?? "0", 10);
-  const offset =
-    Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
 
   const updateParams = (
     updater: (next: URLSearchParams) => void,
@@ -241,22 +244,20 @@ export function SessionsPage() {
       else if (val.kind === "ALL") next.set("date", "all");
       else next.set("date", "30d");
     });
-  const setOffset = (updater: number | ((prev: number) => number)) => {
-    const nextOffset =
-      typeof updater === "function" ? updater(offset) : updater;
-    updateParams((next) => {
-      if (nextOffset > 0) next.set("offset", String(nextOffset));
-      else next.delete("offset");
-    }, false);
-  };
-
-  if (activeRole !== prevRole) {
-    setPrevRole(activeRole);
-    updateParams((next) => {
-      next.delete("date");
-      next.delete("offset");
-    }, false);
-  }
+  useEffect(() => {
+    if (activeRole !== prevRole) {
+      setPrevRole(activeRole);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("date");
+          next.delete("offset");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [activeRole, prevRole, setSearchParams]);
 
   const canStart = person ? canStartSession(person.active_role) : false;
 
@@ -288,24 +289,26 @@ export function SessionsPage() {
     return { fromIso: undefined, toIso: undefined };
   }, [dateFilter, tz]);
 
-  const sessionsQuery = useQuery({
-    queryKey: [
-      "sessions",
-      "list",
-      q,
+  const sessionsFilterResetKey = `${q}|${includeContent}|${groupTypeFilter}|${lifecycleFilter}|${fromIso ?? ""}|${toIso ?? ""}`;
+
+  const sessionsQuery = useInfiniteQuery({
+    queryKey: queryKeys.sessionsInfinite({
+      search: q,
       includeContent,
-      groupTypeFilter,
-      lifecycleFilter,
-      fromIso ?? "",
-      toIso ?? "",
-      SESSIONS_LIST_PAGE_SIZE,
-      offset,
-    ],
+      lifecycle: lifecycleFilter,
+      groupType: groupTypeFilter,
+      from: fromIso ?? "",
+      to: toIso ?? "",
+    }),
     enabled: viewMode === "LIST",
-    placeholderData: keepPreviousData,
-    queryFn: async (): Promise<{
+    initialPageParam: 0,
+    queryFn: async ({
+      pageParam,
+      signal,
+    }): Promise<{
       items: TeachingSessionSummary[];
       totalCount: number;
+      nextOffset: number | null;
     }> => {
       const res = await apiClient.GET("/api/v1/sessions", {
         params: {
@@ -321,9 +324,10 @@ export function SessionsPage() {
             ...(fromIso ? { from: fromIso } : {}),
             ...(toIso ? { to: toIso } : {}),
             limit: SESSIONS_LIST_PAGE_SIZE,
-            offset,
+            offset: pageParam,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -332,12 +336,23 @@ export function SessionsPage() {
           "Unable to load teaching sessions.",
         );
       }
+      const totalCount = res.data.total_count ?? res.data.items.length;
+      const loaded = pageParam + res.data.items.length;
       return {
         items: res.data.items,
-        totalCount: res.data.total_count ?? res.data.items.length,
+        totalCount,
+        nextOffset:
+          loaded < totalCount && res.data.items.length > 0 ? loaded : null,
       };
     },
-    retry: false,
+    getNextPageParam: (lastPage) => lastPage.nextOffset,
+  });
+
+  const { sentinelRef, showLoadMoreButton } = useHybridInfiniteScroll({
+    hasNextPage: Boolean(sessionsQuery.hasNextPage),
+    isFetching: sessionsQuery.isFetchingNextPage,
+    fetchNextPage: sessionsQuery.fetchNextPage,
+    resetKey: sessionsFilterResetKey,
   });
 
   const calendarWindow = useMemo(
@@ -368,7 +383,7 @@ export function SessionsPage() {
     ],
     enabled: viewMode === "CALENDAR",
     placeholderData: keepPreviousData,
-    queryFn: async (): Promise<SessionCalendarDaySummary[]> => {
+    queryFn: async ({ signal }): Promise<SessionCalendarDaySummary[]> => {
       const res = await apiClient.GET("/api/v1/sessions/calendar-summary", {
         params: {
           query: {
@@ -385,6 +400,7 @@ export function SessionsPage() {
               : {}),
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -395,7 +411,6 @@ export function SessionsPage() {
       }
       return res.data.days;
     },
-    retry: false,
   });
 
   const dayDrawerQuery = useQuery({
@@ -410,7 +425,9 @@ export function SessionsPage() {
       lifecycleFilter,
     ],
     enabled: viewMode === "CALENDAR" && Boolean(selectedCalendarDay),
-    queryFn: async (): Promise<{
+    queryFn: async ({
+      signal,
+    }): Promise<{
       items: TeachingSessionSummary[];
       totalCount: number;
     }> => {
@@ -435,6 +452,7 @@ export function SessionsPage() {
               : {}),
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -448,7 +466,6 @@ export function SessionsPage() {
         totalCount: res.data.total_count ?? res.data.items.length,
       };
     },
-    retry: false,
   });
 
   const daySummaryByDate = useMemo(() => {
@@ -459,12 +476,12 @@ export function SessionsPage() {
     return map;
   }, [calendarSummaryQuery.data]);
 
-  const sessions = sessionsQuery.data?.items ?? [];
-  const totalCount = sessionsQuery.data?.totalCount ?? 0;
-  const rangeStart = totalCount === 0 ? 0 : offset + 1;
-  const rangeEnd = Math.min(offset + sessions.length, totalCount);
-  const canPrevPage = offset > 0;
-  const canNextPage = offset + SESSIONS_LIST_PAGE_SIZE < totalCount;
+  const sessions = useMemo(
+    () => sessionsQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [sessionsQuery.data],
+  );
+  const totalCount = sessionsQuery.data?.pages[0]?.totalCount ?? 0;
+  const remainingCount = Math.max(0, totalCount - sessions.length);
 
   return (
     <div className="space-y-6">
@@ -697,43 +714,37 @@ export function SessionsPage() {
                 />
 
                 {totalCount > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-surface px-4 py-3 text-sm">
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-hairline bg-surface px-4 py-3 text-sm"
+                  >
                     <span className="text-ink-muted tabular-nums">
                       Showing{" "}
-                      <span className="tabular-nums">
-                        {rangeStart}–{rangeEnd}
-                      </span>{" "}
-                      of <span className="tabular-nums">{totalCount}</span>{" "}
+                      <span className="tabular-nums">{sessions.length}</span> of{" "}
+                      <span className="tabular-nums">{totalCount}</span>{" "}
                       {pluralize(totalCount, "session")}
                     </span>
-                    {totalCount > SESSIONS_LIST_PAGE_SIZE ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!canPrevPage}
-                          onClick={() =>
-                            setOffset((prev) =>
-                              Math.max(0, prev - SESSIONS_LIST_PAGE_SIZE),
-                            )
-                          }
-                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                        >
-                          Previous
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canNextPage}
-                          onClick={() =>
-                            setOffset((prev) => prev + SESSIONS_LIST_PAGE_SIZE)
-                          }
-                          className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                        >
-                          Next
-                        </button>
-                      </div>
+                    {sessionsQuery.isFetchingNextPage ? (
+                      <span className="text-xs text-ink-muted">
+                        Loading more…
+                      </span>
+                    ) : showLoadMoreButton && remainingCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => void sessionsQuery.fetchNextPage()}
+                        className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                      >
+                        Load more ({remainingCount} remaining)
+                      </button>
                     ) : null}
                   </div>
                 ) : null}
+                <div
+                  ref={sentinelRef}
+                  className="h-px w-full"
+                  aria-hidden="true"
+                />
               </>
             ) : null}
           </section>

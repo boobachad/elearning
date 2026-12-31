@@ -18,7 +18,7 @@ gen: web-install
 
 # Verify zero linter/type suppressions and zero raw arbitrary color/font classes in TSX
 guardrail-check:
-    python3 -c 'import pathlib, re, sys; pats=[("nolint",re.compile(r"//\s*nolint\b")),("biome-ignore",re.compile(r"biome-ignore")),("ts-ignore",re.compile(r"@ts-ignore")),("ts-expect-error",re.compile(r"@ts-expect-error")),("as any",re.compile(r"\bas\s+any\b")),("test .skip(",re.compile(r"\b(?:it|test|describe)\.skip\("))]; tsx_pat=re.compile(r"(?:bg|text|border|ring|fill|stroke)-\[#|text-\[\d+(?:px|rem)\]"); skip={".git","node_modules","dist",".vite","test-results","playwright-report"}; hits=[]; [hits.append(f"{p}:{i}: {n}") for p in pathlib.Path(".").rglob("*") if p.is_file() and not any(d in skip for d in p.parts) and p.suffix in {".go",".ts",".tsx"} for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) for n,rx in pats if rx.search(l)]; [hits.append(f"{p}:{i}: raw-tailwind-token") for p in pathlib.Path("web/src").rglob("*.tsx") for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) if tsx_pat.search(l)]; print("\n".join(hits)) if hits else print("guardrail-check: 0 violations"); sys.exit(1 if hits else 0)'
+    python3 -c 'import pathlib, re, sys; pats=[("nolint",re.compile(r"//\s*nolint\b")),("biome-ignore",re.compile(r"biome-ignore")),("ts-ignore",re.compile(r"@ts-ignore")),("ts-expect-error",re.compile(r"@ts-expect-error")),("as any",re.compile(r"\bas\s+any\b")),("test .skip(",re.compile(r"\b(?:it|test|describe)\.skip\("))]; tsx_pat=re.compile(r"(?:bg|text|border|ring|outline|shadow|fill|stroke)-\[(?:#|rgba?\(|hsla?\(|oklch\()|text-\[\d+(?:px|rem)\]"); sqlstate_pat=re.compile(r"\"(?:22|23|40|42|53|55|57)[0-9A-Z]{3}\""); pgconn_pat=re.compile(r"github\.com/jackc/pgconn"); skip={".git","node_modules","dist",".vite","test-results","playwright-report"}; hits=[]; [hits.append(f"{p}:{i}: {n}") for p in pathlib.Path(".").rglob("*") if p.is_file() and not any(d in skip for d in p.parts) and p.suffix in {".go",".ts",".tsx"} for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) for n,rx in pats if rx.search(l)]; [hits.append(f"{p}:{i}: raw-tailwind-token") for p in pathlib.Path("web/src").rglob("*.tsx") for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) if tsx_pat.search(l)]; [hits.append(f"{p}:{i}: raw-sqlstate") for p in pathlib.Path(".").rglob("*.go") if p.is_file() and not any(d in skip for d in p.parts) and "internal/pgutil/" not in p.as_posix() for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) if sqlstate_pat.search(l)]; [hits.append(f"{p}:{i}: unversioned-pgconn") for p in pathlib.Path(".").rglob("*.go") if p.is_file() and not any(d in skip for d in p.parts) for i,l in enumerate(p.read_text(errors="ignore").splitlines(),1) if pgconn_pat.search(l)]; print("\n".join(hits)) if hits else print("guardrail-check: 0 violations"); sys.exit(1 if hits else 0)'
 
 # Verify read-only codegen parity, linters, dead-code check, type checks, builds, and real PG17 tests
 check: web-install guardrail-check
@@ -42,13 +42,13 @@ check: web-install guardrail-check
 dev-deps:
     docker compose up -d --wait
 
-# Stop local dependencies
+# Stop local dependencies and any running Compose app/tools containers
 dev-deps-down:
-    docker compose down
+    docker compose --profile app --profile tools down
 
 # Wipe local PostgreSQL 17 and SeaweedFS volumes for a fresh clean slate
 dev-deps-reset:
-    docker compose down -v
+    docker compose --profile app --profile tools down -v
 
 # Build production single binary and bootstrap CLI (pass `seed` or `all` to also build bin/seed)
 build *targets: web-install
@@ -83,12 +83,13 @@ bundle-audit: web-install
 e2e-academic: build
     @just _e2e-run e2e/perf-3000-preflight.spec.ts
 
-# Run all 8 Playwright E2E specs sequentially against isolated ephemeral PG17, SeaweedFS S3, and compiled server instances
+# Run all 9 Playwright E2E specs sequentially against isolated ephemeral PG17, SeaweedFS S3, and compiled server instances
 e2e-all: build
     @just _e2e-run e2e/a11y-layout.spec.ts
     @just _e2e-run e2e/audit-rbac.spec.ts
     @just _e2e-run e2e/groups-taxonomy.spec.ts
     @just _e2e-run e2e/imports-bulk.spec.ts
+    @just _e2e-run e2e/mobile-overflow-attendance.spec.ts
     @just _e2e-run e2e/perf-3000-preflight.spec.ts
     @just _e2e-run e2e/sessions-pdf-tenure.spec.ts
     @just _e2e-run e2e/special-groups.spec.ts
@@ -208,4 +209,4 @@ _e2e-run spec:
     E2E_BASE_URL="http://127.0.0.1:${e2e_app_port}" \
     E2E_ADMIN_EMAIL="$BOOTSTRAP_ADMIN_EMAIL" \
     E2E_ADMIN_PASSWORD="$BOOTSTRAP_ADMIN_PASSWORD" \
-    bun run --cwd web e2e "{{spec}}" --output /tmp/elearn-pw-results
+    bun run --cwd web e2e "{{spec}}" --output test-results

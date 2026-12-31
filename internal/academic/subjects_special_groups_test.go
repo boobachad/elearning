@@ -65,10 +65,33 @@ func TestSubjectsSpecialGroupsAndPersonCounts(t *testing.T) {
 	if aErr, ok := apperr.As(err); !ok || aErr.Status != http.StatusConflict || aErr.Code != academic.ErrCodeSubjectNameMismatch {
 		t.Fatalf("expected 409 SUBJECT_NAME_MISMATCH, got %v", err)
 	}
-	updatedSubj, err := svc.UpdateSubject(ctx, subj.ID, "Data Structures & Algorithms")
-	if err != nil || updatedSubj.Name != "Data Structures & Algorithms" {
-		t.Fatalf("UpdateSubject failed: %v", err)
+	updatedSubj, err := svc.UpdateSubject(ctx, subj.ID, nil, "Data Structures & Algorithms")
+	if err != nil || updatedSubj.SubjectCode != "CS101" || updatedSubj.Name != "Data Structures & Algorithms" {
+		t.Fatalf("UpdateSubject name-only failed: %+v err=%v", updatedSubj, err)
 	}
+	otherSubj, err := svc.CreateSubject(ctx, "CS201", "Databases")
+	if err != nil {
+		t.Fatalf("CreateSubject CS201 failed: %v", err)
+	}
+	dupCode := "cs201"
+	if _, err := svc.UpdateSubject(ctx, subj.ID, &dupCode, "Data Structures & Algorithms"); err == nil {
+		t.Fatalf("expected 409 SUBJECT_ALREADY_EXISTS for duplicate subject_code")
+	} else if aErr, ok := apperr.As(err); !ok || aErr.Status != http.StatusConflict || aErr.Code != academic.ErrCodeSubjectAlreadyExists {
+		t.Fatalf("expected 409 SUBJECT_ALREADY_EXISTS, got %v", err)
+	}
+	emptyCode := "   "
+	if _, err := svc.UpdateSubject(ctx, subj.ID, &emptyCode, "Data Structures & Algorithms"); err == nil {
+		t.Fatalf("expected 400 BAD_REQUEST for empty subject_code")
+	}
+	recased := "cs101"
+	if r, err := svc.UpdateSubject(ctx, subj.ID, &recased, "Data Structures & Algorithms"); err != nil || r.SubjectCode != "cs101" {
+		t.Fatalf("expected case-only rename on self to succeed, got %+v err=%v", r, err)
+	}
+	newCode := "CS101A"
+	if r, err := svc.UpdateSubject(ctx, subj.ID, &newCode, "Data Structures & Algorithms"); err != nil || r.SubjectCode != "CS101A" {
+		t.Fatalf("expected subject_code rename to CS101A, got %+v err=%v", r, err)
+	}
+	_ = otherSubj
 	mapRes, err := svc.MapSubjectToGroups(ctx, subj.ID, []uuid.UUID{g1.ID, g2.ID})
 	if err != nil || mapRes.MappedCount != 2 || mapRes.TotalGroupCount != 2 {
 		t.Fatalf("MapSubjectToGroups first call unexpected: %+v err=%v", mapRes, err)
@@ -335,15 +358,15 @@ func TestListSubjectsCrossCohortVisibilityAndForSessionStart(t *testing.T) {
 	// 5) Sub-batch tenure on teaching_sessions: attach subjC to an A2 session created at T-3d (before student joined A2 at T-2d).
 	var subSessID uuid.UUID
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, sub_batch_id, started_at, created_at)
-		 VALUES ('sesssuba', 'Early A2 Lab', 'ACADEMIC', $1, $2, $3, $4, $4) RETURNING id`,
-		subjC.ID, faculty.ID, sbA2, tMinus3,
+		`INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, started_at, created_at)
+		 VALUES ('sesssuba', 'Early A2 Lab', 'ACADEMIC', $1, $2, $3, $3) RETURNING id`,
+		subjC.ID, faculty.ID, tMinus3,
 	).Scan(&subSessID); err != nil {
 		t.Fatalf("insert sub-batch session: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO session_groups (session_id, group_type, academic_group_id) VALUES ($1, 'ACADEMIC', $2)`,
-		subSessID, ag1.ID,
+		`INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id) VALUES ($1, 'ACADEMIC', $2, $3)`,
+		subSessID, ag1.ID, sbA2,
 	); err != nil {
 		t.Fatalf("insert sub-batch session group: %v", err)
 	}
@@ -437,7 +460,7 @@ func TestSpecialGroupRosterOverhaulService(t *testing.T) {
 	if _, err := svc.AddSpecialGroupMembers(ctx, sgA.Slug, []uuid.UUID{p1.ID}); err != nil {
 		t.Fatalf("seed p1 in sgA: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id) VALUES ($1, $2)`, sgA.ID, pDeact.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id, ended_at) VALUES ($1, $2, NULL) ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING`, sgA.ID, pDeact.ID); err != nil {
 		t.Fatalf("seed pDeact in sgA: %v", err)
 	}
 
@@ -550,7 +573,7 @@ func TestSpecialGroupRosterOverhaulService(t *testing.T) {
 
 	// Target-rosters mode: case-insensitive email/enrollment/employee resolution, cross-group move decomposition,
 	// existing DEACTIVATED unchanged vs newly added DEACTIVATED rejected, and revision conflict detection.
-	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id) VALUES ($1, $2)`, sgA.ID, pDeact.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO special_group_memberships (special_group_id, person_id, ended_at) VALUES ($1, $2, NULL) ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING`, sgA.ID, pDeact.ID); err != nil {
 		t.Fatalf("re-seed pDeact in sgA: %v", err)
 	}
 	targetWithErrs := academic.SpecialGroupRosterOverhaulInput{
@@ -721,3 +744,56 @@ func TestListSubjectsMappedGroupCountAllRolesAndSanitizeCSVCell(t *testing.T) {
 }
 
 //go:fix inline
+
+func TestSpecialGroupMembershipMultiIntervalReAddHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pool := pgtest.NewPool(t)
+	svc := academic.NewService(pool, time.UTC)
+	pSvc, err := person.NewService(pool, time.UTC)
+	if err != nil {
+		t.Fatalf("person.NewService: %v", err)
+	}
+
+	stu := seedPerson(t, pSvc, "ReAdd Student", "sg-readd@test.edu", auth.RoleStudent, "ENR-SG-READD")
+	sg, err := svc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name:          "Multi-Interval Club",
+		EffectiveFrom: time.Now().UTC().AddDate(0, -1, 0),
+	})
+	if err != nil {
+		t.Fatalf("CreateSpecialGroup: %v", err)
+	}
+
+	// Interval 1: add -> remove (soft-end).
+	if _, err := svc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu.ID}); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	// Duplicate add while active must be idempotent (still 1 row).
+	if _, err := svc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu.ID}); err != nil {
+		t.Fatalf("idempotent active add: %v", err)
+	}
+	if err := svc.RemoveSpecialGroupMember(ctx, sg.Slug, stu.ID); err != nil {
+		t.Fatalf("remove member: %v", err)
+	}
+
+	// Interval 2: re-add -> must preserve interval 1 row and insert a new active row.
+	if _, err := svc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu.ID}); err != nil {
+		t.Fatalf("re-add member: %v", err)
+	}
+
+	var totalRows, endedRows, activeRows int
+	if err := pool.QueryRow(ctx, `
+		SELECT
+			count(*),
+			count(*) FILTER (WHERE ended_at IS NOT NULL AND ended_at > joined_at),
+			count(*) FILTER (WHERE ended_at IS NULL)
+		FROM special_group_memberships
+		WHERE special_group_id = $1 AND person_id = $2`,
+		sg.ID, stu.ID,
+	).Scan(&totalRows, &endedRows, &activeRows); err != nil {
+		t.Fatalf("query membership intervals: %v", err)
+	}
+	if totalRows != 2 || endedRows != 1 || activeRows != 1 {
+		t.Fatalf("expected 2 intervals (1 ended, 1 active) after remove+re-add, got total=%d ended=%d active=%d", totalRows, endedRows, activeRows)
+	}
+}

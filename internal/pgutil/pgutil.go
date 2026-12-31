@@ -59,17 +59,26 @@ func EscapeLike(s string) string {
 	return likeEscaper.Replace(s)
 }
 
+// PostgreSQL SQLSTATE error codes used across domain services.
+const (
+	ErrCodeUniqueViolation     = "23505"
+	ErrCodeExclusionViolation  = "23P01"
+	ErrCodeCheckViolation      = "23514"
+	ErrCodeForeignKeyViolation = "23503"
+	ErrCodeDeadlockDetected    = "40P01"
+)
+
 // IsUniqueViolation reports whether err is a PostgreSQL unique_violation (23505).
 func IsUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return errors.As(err, &pgErr) && pgErr.Code == ErrCodeUniqueViolation
 }
 
 // IsUniqueConstraint reports whether err is a PostgreSQL unique_violation (23505)
 // matching constraintName (or any unique constraint when constraintName is empty).
 func IsUniqueConstraint(err error, constraintName string) bool {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if errors.As(err, &pgErr) && pgErr.Code == ErrCodeUniqueViolation {
 		return constraintName == "" || pgErr.ConstraintName == constraintName
 	}
 	return false

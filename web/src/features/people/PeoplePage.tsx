@@ -1,7 +1,7 @@
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -9,8 +9,14 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { Plus, Search } from "lucide-react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -31,7 +37,9 @@ import {
 import { AlertBanner } from "@/components/AlertBanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useHybridInfiniteScroll } from "@/hooks/useHybridInfiniteScroll";
 import { formatAccountStatus, formatRole } from "@/lib/format";
+import { queryKeys } from "@/lib/queryKeys";
 import { CreatePersonDialog } from "./CreatePersonDialog";
 import { DeactivatePersonDialog } from "./DeactivatePersonDialog";
 import { EditPersonDialog } from "./EditPersonDialog";
@@ -51,7 +59,7 @@ const EMPTY_PEOPLE: PersonSummary[] = [];
 
 /** Unified institutional people directory with role-gated governance actions. */
 export function PeoplePage() {
-  const { person: actor } = useAuth();
+  const { person: actor, refreshPerson } = useAuth();
   const queryClient = useQueryClient();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -59,25 +67,24 @@ export function PeoplePage() {
   const rawStatus = searchParams.get("status");
   const statusFilter: StatusFilter =
     rawStatus === "ACTIVE" || rawStatus === "DEACTIVATED" ? rawStatus : "ALL";
-  const parsedOffset = Number.parseInt(searchParams.get("offset") ?? "0", 10);
-  const offset =
-    Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
 
   const updateParams = (
     updater: (next: URLSearchParams) => void,
     resetOffset = true,
   ) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        updater(next);
-        if (resetOffset) {
-          next.delete("offset");
-        }
-        return next;
-      },
-      { replace: true },
-    );
+    startTransition(() => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          updater(next);
+          if (resetOffset) {
+            next.delete("offset");
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    });
   };
 
   const setSearchQuery = (val: string) =>
@@ -90,14 +97,6 @@ export function PeoplePage() {
       if (val !== "ALL") next.set("status", val);
       else next.delete("status");
     });
-  const setOffset = (updater: number | ((prev: number) => number)) => {
-    const nextOffset =
-      typeof updater === "function" ? updater(offset) : updater;
-    updateParams((next) => {
-      if (nextOffset > 0) next.set("offset", String(nextOffset));
-      else next.delete("offset");
-    }, false);
-  };
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<PersonSummary | null>(null);
@@ -108,22 +107,38 @@ export function PeoplePage() {
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const trimmedQuery = searchQuery.trim();
+  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery.trim());
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const trimmedQuery = debouncedQuery;
   const isAdmin = actor ? canManagePeople(actor.active_role) : false;
   const actorRole = actor?.active_role;
   const showUnlinkGoogle = actorRole ? canUnlinkGoogle(actorRole) : false;
 
-  const { data, isPending, error } = useQuery({
-    queryKey: ["people", trimmedQuery, statusFilter, offset],
-    placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<PeopleListResponse> => {
+  const peopleFilterResetKey = `${trimmedQuery}|${statusFilter}`;
+
+  const peopleQuery = useInfiniteQuery({
+    queryKey: queryKeys.peopleInfinite(trimmedQuery, "", statusFilter),
+    initialPageParam: 0,
+    queryFn: async ({
+      pageParam,
+      signal,
+    }): Promise<PeopleListResponse & { nextOffset: number | null }> => {
       const res = await apiClient.GET("/api/v1/people", {
         params: {
           query: {
             ...(trimmedQuery ? { q: trimmedQuery } : {}),
             ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
             limit: PEOPLE_PAGE_SIZE,
-            ...(offset > 0 ? { offset } : {}),
+            ...(pageParam > 0 ? { offset: pageParam } : {}),
           },
         },
         signal,
@@ -135,13 +150,35 @@ export function PeoplePage() {
           "Unable to load people directory.",
         );
       }
-      return res.data;
+      const total = res.data.total_count ?? res.data.items.length;
+      const loaded = pageParam + res.data.items.length;
+      return {
+        ...res.data,
+        nextOffset: loaded < total && res.data.items.length > 0 ? loaded : null,
+      };
     },
-    retry: false,
+    getNextPageParam: (lastPage) => lastPage.nextOffset,
+    placeholderData: keepPreviousData,
+  });
+
+  const { isPending, error } = peopleQuery;
+
+  const { sentinelRef, showLoadMoreButton } = useHybridInfiniteScroll({
+    hasNextPage: Boolean(peopleQuery.hasNextPage),
+    isFetching: peopleQuery.isFetchingNextPage,
+    fetchNextPage: peopleQuery.fetchNextPage,
+    resetKey: peopleFilterResetKey,
   });
 
   const invalidatePeople = async () => {
     await queryClient.invalidateQueries({ queryKey: ["people"] });
+  };
+
+  const handleSelfAwareSuccess = async (targetId: string) => {
+    await invalidatePeople();
+    if (actor?.id === targetId) {
+      await refreshPerson();
+    }
   };
 
   const reactivateMutation = useMutation({
@@ -269,7 +306,12 @@ export function PeoplePage() {
       columnHelper.accessor("email", {
         header: "Email",
         cell: (info) => (
-          <span className="text-ink-body">{info.getValue()}</span>
+          <span
+            title={info.getValue()}
+            className="block max-w-44 truncate text-ink-body"
+          >
+            {info.getValue()}
+          </span>
         ),
       }),
       columnHelper.accessor("roles", {
@@ -299,9 +341,13 @@ export function PeoplePage() {
           if (values.length === 0) {
             return <span className="text-ink-muted">—</span>;
           }
+          const joined = values.join(" · ");
           return (
-            <span className="font-mono text-xs text-ink-body">
-              {values.join(" · ")}
+            <span
+              title={joined}
+              className="block max-w-36 truncate font-mono text-xs text-ink-body"
+            >
+              {joined}
             </span>
           );
         },
@@ -347,7 +393,7 @@ export function PeoplePage() {
             }
 
             return (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                 <Button
                   type="button"
                   variant="outline"
@@ -427,17 +473,18 @@ export function PeoplePage() {
     showUnlinkGoogle,
   ]);
 
-  const rows = data?.items ?? EMPTY_PEOPLE;
-  const totalCount = data?.total_count ?? rows.length;
-  const rangeStart = totalCount === 0 ? 0 : offset + 1;
-  const rangeEnd = Math.min(offset + rows.length, totalCount);
-  const canGoPrev = offset > 0;
-  const canGoNext = offset + rows.length < totalCount;
+  const rows = useMemo(
+    () => peopleQuery.data?.pages.flatMap((page) => page.items) ?? EMPTY_PEOPLE,
+    [peopleQuery.data],
+  );
+  const totalCount = peopleQuery.data?.pages[0]?.total_count ?? rows.length;
+  const remainingCount = Math.max(0, totalCount - rows.length);
 
   const table = useTable({
     features: tableConfigFeatures,
     columns,
     data: rows,
+    getRowId: (row) => row.id,
   });
 
   const tableRows = table.getRowModel().rows;
@@ -595,7 +642,12 @@ export function PeoplePage() {
             ) : null}
           </div>
         ) : (
-          <div className="max-h-150 overflow-auto overscroll-contain">
+          <div
+            aria-busy={peopleQuery.isFetching}
+            className={`max-h-150 overflow-auto overscroll-contain transition-opacity duration-150 ${
+              peopleQuery.isPlaceholderData ? "opacity-60" : ""
+            }`}
+          >
             <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
               <thead className="sticky top-0 z-10 border-b border-border-hairline bg-surface-muted">
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -604,7 +656,7 @@ export function PeoplePage() {
                       <th
                         key={header.id}
                         scope="col"
-                        className="whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted"
+                        className="whitespace-nowrap px-4 py-3 text-xs font-medium text-ink-muted"
                       >
                         {header.isPlaceholder ? null : (
                           <table.FlexRender header={header} />
@@ -616,7 +668,7 @@ export function PeoplePage() {
               </thead>
               <tbody className="divide-y divide-border-hairline">
                 {tableRows.map((row) => (
-                  <tr key={row.id} className="hover:bg-canvas">
+                  <tr key={row.id} className="group hover:bg-canvas">
                     {row.getAllCells().map((cell) => (
                       <td
                         key={cell.id}
@@ -632,36 +684,29 @@ export function PeoplePage() {
           </div>
         )}
         {rows.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-4 py-3">
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-4 py-3"
+          >
             <p className="text-xs tabular-nums text-ink-muted">
-              Showing {rangeStart}–{rangeEnd} of {totalCount} people
+              Showing {rows.length} of {totalCount} people
             </p>
-            <div className="flex items-center gap-2">
+            {peopleQuery.isFetchingNextPage ? (
+              <span className="text-xs text-ink-muted">Loading more…</span>
+            ) : showLoadMoreButton && remainingCount > 0 ? (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!canGoPrev}
-                onClick={() =>
-                  setOffset((prev) => Math.max(0, prev - PEOPLE_PAGE_SIZE))
-                }
+                onClick={() => void peopleQuery.fetchNextPage()}
               >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Previous</span>
+                Load more ({remainingCount} remaining)
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canGoNext}
-                onClick={() => setOffset((prev) => prev + PEOPLE_PAGE_SIZE)}
-              >
-                <span>Next</span>
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </div>
+            ) : null}
           </div>
         ) : null}
+        <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />
       </section>
 
       {isAdmin && actorRole ? (
@@ -678,7 +723,7 @@ export function PeoplePage() {
           key={editTarget.id}
           target={editTarget}
           onClose={() => setEditTarget(null)}
-          onSuccess={invalidatePeople}
+          onSuccess={() => handleSelfAwareSuccess(editTarget.id)}
         />
       ) : null}
 
@@ -688,7 +733,7 @@ export function PeoplePage() {
           target={rolesTarget}
           actorRole={actorRole}
           onClose={() => setRolesTargetSnapshot(null)}
-          onSuccess={invalidatePeople}
+          onSuccess={() => handleSelfAwareSuccess(rolesTarget.id)}
         />
       ) : null}
 

@@ -12,12 +12,8 @@ export interface RenderWithProvidersOptions
 function createTestQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
-      queries: {
-        retry: false,
-      },
-      mutations: {
-        retry: false,
-      },
+      queries: {},
+      mutations: {},
     },
   });
 }

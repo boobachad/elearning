@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -8,13 +9,7 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
-  SlidersHorizontal,
-} from "lucide-react";
+import { AlertTriangle, Plus, SlidersHorizontal } from "lucide-react";
 import {
   useCallback,
   useDeferredValue,
@@ -52,11 +47,13 @@ import {
   useIsGroupSelected,
   useSelectionBasketStore,
 } from "@/features/groups/SelectionBasketBar";
+import { useHybridInfiniteScroll } from "@/hooks/useHybridInfiniteScroll";
 import {
   ACADEMIC_GROUPS_PAGE_SIZE,
   fetchAllAcademicGroups,
 } from "@/lib/academicGroups";
 import { pluralize } from "@/lib/format";
+import { queryKeys } from "@/lib/queryKeys";
 
 const tableConfigFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<
@@ -128,17 +125,6 @@ function parseTiersFromSearchParams(params: URLSearchParams): TierSelectionMap {
   return result;
 }
 
-function parseOffsetParam(raw: string | null): number {
-  if (!raw) {
-    return 0;
-  }
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return 0;
-  }
-  return parsed;
-}
-
 function parseHasActiveStudentsParam(raw: string | null): boolean | undefined {
   if (raw === "true") {
     return true;
@@ -167,15 +153,8 @@ export function GroupsPage() {
     () => parseHasActiveStudentsParam(searchParams.get("has_active_students")),
     [searchParams],
   );
-  const offset = useMemo(
-    () => parseOffsetParam(searchParams.get("offset")),
-    [searchParams],
-  );
   const searchQuery = searchParams.get("q") ?? "";
   const deferredSearch = useDeferredValue(searchQuery);
-  const [density, setDensity] = useState<"comfortable" | "compact">(
-    "comfortable",
-  );
   const [compatNotice, setCompatNotice] = useState<string | null>(null);
   const [basketSyncing, setBasketSyncing] = useState(false);
   const reconcileSeqRef = useRef(0);
@@ -295,13 +274,12 @@ export function GroupsPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const businessToday = workspaceSummaryQuery.data?.business_today;
 
   const hierarchyQuery = useQuery({
-    queryKey: ["academic-hierarchy"],
+    queryKey: queryKeys.academicHierarchy(),
     queryFn: async ({ signal }): Promise<AcademicHierarchyResponse> => {
       const res = await apiClient.GET("/api/v1/academic-hierarchy", { signal });
       if (res.error || !res.data) {
@@ -313,7 +291,6 @@ export function GroupsPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const tierOptionsQuery = useQuery({
@@ -343,7 +320,6 @@ export function GroupsPage() {
       return { levels: res.data.levels, tierParamsKey };
     },
     placeholderData: keepPreviousData,
-    retry: false,
   });
 
   const isUnfiltered =
@@ -351,21 +327,23 @@ export function GroupsPage() {
     trimmedSearch === "" &&
     hasActiveStudents === undefined;
 
-  const groupsQuery = useQuery({
-    queryKey: [
-      "academic-groups",
-      "list",
+  const groupsFilterResetKey = `${tierParamsKey}|${lifecycle}|${String(hasActiveStudents)}|${trimmedSearch}`;
+
+  const groupsQuery = useInfiniteQuery({
+    queryKey: queryKeys.academicGroupsInfinite(
       tierParams,
       lifecycle,
-      hasActiveStudents,
       trimmedSearch,
-      offset,
-    ],
+      hasActiveStudents,
+    ),
+    initialPageParam: 0,
     queryFn: async ({
+      pageParam,
       signal,
     }): Promise<{
       items: AcademicGroup[];
       totalCount: number;
+      nextOffset: number | null;
     }> => {
       const res = await apiClient.GET("/api/v1/academic-groups", {
         params: {
@@ -377,7 +355,7 @@ export function GroupsPage() {
               : {}),
             ...(trimmedSearch ? { q: trimmedSearch } : {}),
             limit: ACADEMIC_GROUPS_PAGE_SIZE,
-            ...(offset > 0 ? { offset } : {}),
+            ...(pageParam > 0 ? { offset: pageParam } : {}),
           },
         },
         signal,
@@ -392,14 +370,33 @@ export function GroupsPage() {
       if (res.data.items.length > 0) {
         basketStore.syncFresh(res.data.items);
       }
+      const totalCount = res.data.total_count ?? res.data.items.length;
+      const loaded = pageParam + res.data.items.length;
       return {
         items: res.data.items,
-        totalCount: res.data.total_count ?? res.data.items.length,
+        totalCount,
+        nextOffset:
+          loaded < totalCount && res.data.items.length > 0 ? loaded : null,
       };
     },
+    getNextPageParam: (lastPage) => lastPage.nextOffset,
     placeholderData: keepPreviousData,
-    retry: false,
   });
+
+  const { sentinelRef, showLoadMoreButton } = useHybridInfiniteScroll({
+    hasNextPage: Boolean(groupsQuery.hasNextPage),
+    isFetching: groupsQuery.isFetchingNextPage,
+    fetchNextPage: groupsQuery.fetchNextPage,
+    resetKey: groupsFilterResetKey,
+  });
+
+  const groups = useMemo(
+    () => groupsQuery.data?.pages.flatMap((page) => page.items) ?? EMPTY_GROUPS,
+    [groupsQuery.data],
+  );
+  const totalCount = groupsQuery.data?.pages[0]?.totalCount ?? groups.length;
+  const remainingLoadCount = Math.max(0, totalCount - groups.length);
+  const isPaginated = totalCount > groups.length;
 
   const unfilteredCountQuery = useQuery({
     queryKey: ["academic-groups", "unfiltered-count", lifecycle],
@@ -423,11 +420,10 @@ export function GroupsPage() {
       }
       return res.data.total_count ?? res.data.items.length;
     },
-    retry: false,
   });
 
   const unfilteredTotalCount = isUnfiltered
-    ? groupsQuery.data?.totalCount
+    ? groupsQuery.data?.pages[0]?.totalCount
     : unfilteredCountQuery.data;
 
   const handleTierChange = useCallback(
@@ -518,36 +514,6 @@ export function GroupsPage() {
     },
     [basketStore],
   );
-
-  const groups = groupsQuery.data?.items ?? EMPTY_GROUPS;
-  const totalCount = groupsQuery.data?.totalCount ?? groups.length;
-  const lastOffset =
-    totalCount > 0
-      ? Math.floor((totalCount - 1) / ACADEMIC_GROUPS_PAGE_SIZE) *
-        ACADEMIC_GROUPS_PAGE_SIZE
-      : 0;
-  const effectiveOffset =
-    !groupsQuery.isPending &&
-    !groupsQuery.isPlaceholderData &&
-    groupsQuery.data &&
-    offset > 0 &&
-    offset >= totalCount
-      ? lastOffset
-      : offset;
-  const isPaginated =
-    totalCount > ACADEMIC_GROUPS_PAGE_SIZE || effectiveOffset > 0;
-  const totalPages = Math.max(
-    1,
-    Math.ceil(totalCount / ACADEMIC_GROUPS_PAGE_SIZE),
-  );
-  const currentPage = Math.min(
-    totalPages,
-    Math.floor(effectiveOffset / ACADEMIC_GROUPS_PAGE_SIZE) + 1,
-  );
-  const rangeStart = groups.length === 0 ? 0 : effectiveOffset + 1;
-  const rangeEnd = effectiveOffset + groups.length;
-  const canGoPrev = effectiveOffset > 0;
-  const canGoNext = effectiveOffset + groups.length < totalCount;
 
   const basketIdSet = useMemo(
     () => new Set(basketItems.map((item) => item.id)),
@@ -650,7 +616,9 @@ export function GroupsPage() {
   const invalidateAcademicQueries = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["workspace-summary"] }),
-      queryClient.invalidateQueries({ queryKey: ["academic-hierarchy"] }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.academicHierarchy(),
+      }),
       queryClient.invalidateQueries({ queryKey: ["academic-groups"] }),
       queryClient.invalidateQueries({ queryKey: ["academic-group"] }),
       queryClient.invalidateQueries({ queryKey: ["subjects"] }),
@@ -669,14 +637,30 @@ export function GroupsPage() {
               id: "select",
               header: () => {
                 const pageRows = getOrderedRows();
+                const selectedOnPage = pageRows.filter((g) =>
+                  basketStore.isSelected(g.id),
+                ).length;
                 const allPageSelected =
-                  pageRows.length > 0 &&
-                  pageRows.every((g) => basketStore.isSelected(g.id));
+                  pageRows.length > 0 && selectedOnPage === pageRows.length;
+                const somePageSelected =
+                  selectedOnPage > 0 && selectedOnPage < pageRows.length;
                 return (
-                  <div className="flex items-center justify-center">
+                  <div className="flex select-none items-center justify-center">
                     <input
                       type="checkbox"
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = somePageSelected;
+                        }
+                      }}
                       aria-label="Select all groups on this page"
+                      aria-checked={
+                        allPageSelected
+                          ? true
+                          : somePageSelected
+                            ? "mixed"
+                            : false
+                      }
                       checked={allPageSelected}
                       onChange={() => {
                         if (allPageSelected) {
@@ -722,7 +706,7 @@ export function GroupsPage() {
         id: "window",
         header: "Effective window",
         cell: (info) => (
-          <span className="tabular-nums text-ink-body">
+          <span className="whitespace-nowrap tabular-nums text-ink-body">
             {info.row.original.effective_from} –{" "}
             {info.row.original.effective_to ?? "Ongoing"}
           </span>
@@ -781,7 +765,7 @@ export function GroupsPage() {
               type="button"
               aria-label={`Edit ${info.row.original.label}`}
               onClick={() => setEditingGroup(info.row.original)}
-              className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+              className="btn-tactile inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control transition-opacity duration-150 any-pointer-fine:opacity-75 any-pointer-fine:group-hover:opacity-100 any-pointer-fine:focus-visible:opacity-100 hover:bg-surface-muted"
             >
               Edit
             </button>
@@ -797,6 +781,7 @@ export function GroupsPage() {
     features: tableConfigFeatures,
     columns,
     data: groups,
+    getRowId: (row) => row.id,
   });
 
   const tableRows = table.getRowModel().rows;
@@ -837,7 +822,7 @@ export function GroupsPage() {
               type="button"
               disabled={!hierarchyQuery.data}
               onClick={() => setCreateGroupOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50 md:gap-2 md:px-3.5 md:text-sm"
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-xs font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-50 md:gap-2 md:border md:border-border-control md:bg-surface md:px-3.5 md:text-sm md:text-ink-strong md:shadow-control md:hover:bg-surface-muted"
             >
               <Plus className="h-3.5 w-3.5 md:h-4 md:w-4" aria-hidden="true" />
               <span>Create group</span>
@@ -880,22 +865,12 @@ export function GroupsPage() {
                 unfilteredTotalCount={unfilteredTotalCount}
                 actions={
                   canManage ? (
-                    <>
-                      <Link
-                        to={importPrefixHref}
-                        className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      >
-                        Import into this prefix
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={!hierarchyQuery.data}
-                        onClick={() => setCreateGroupOpen(true)}
-                        className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      >
-                        Create in this prefix
-                      </button>
-                    </>
+                    <Link
+                      to={importPrefixHref}
+                      className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      Import into this prefix
+                    </Link>
                   ) : undefined
                 }
               />
@@ -917,12 +892,12 @@ export function GroupsPage() {
                       {canManage ? (
                         <span className="ml-2 hidden text-xs font-normal text-ink-muted md:inline">
                           {isPaginated
-                            ? `Showing ${rangeStart}–${rangeEnd}${alreadyInBasketCount > 0 ? ` · ${alreadyInBasketCount} selected` : ""}`
+                            ? `Showing ${groups.length} of ${totalCount}${alreadyInBasketCount > 0 ? ` · ${alreadyInBasketCount} selected` : ""}`
                             : `${groups.length} matching${alreadyInBasketCount > 0 ? ` · ${alreadyInBasketCount} selected` : ""}`}
                         </span>
                       ) : isPaginated ? (
                         <span className="ml-2 hidden text-xs font-normal text-ink-muted md:inline">
-                          Showing {rangeStart}–{rangeEnd}
+                          Showing {groups.length} of {totalCount}
                         </span>
                       ) : null}
                     </>
@@ -930,37 +905,6 @@ export function GroupsPage() {
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <fieldset
-                    aria-label="Row density"
-                    className="hidden h-8 items-center gap-0.5 rounded-sm border border-border-hairline bg-surface-muted p-0.5 md:inline-flex"
-                  >
-                    <legend className="sr-only">Row density</legend>
-                    <button
-                      type="button"
-                      aria-pressed={density === "compact"}
-                      onClick={() => setDensity("compact")}
-                      className={`inline-flex h-full items-center rounded-xs px-2.5 text-xs font-medium transition-colors duration-150 ${
-                        density === "compact"
-                          ? "border border-border-hairline bg-surface text-ink-strong shadow-control"
-                          : "border border-transparent text-ink-muted hover:text-ink-strong"
-                      }`}
-                    >
-                      Compact
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={density === "comfortable"}
-                      onClick={() => setDensity("comfortable")}
-                      className={`inline-flex h-full items-center rounded-xs px-2.5 text-xs font-medium transition-colors duration-150 ${
-                        density === "comfortable"
-                          ? "border border-border-hairline bg-surface text-ink-strong shadow-control"
-                          : "border border-transparent text-ink-muted hover:text-ink-strong"
-                      }`}
-                    >
-                      Comfortable
-                    </button>
-                  </fieldset>
-
                   {canManage && groups.length > 0 ? (
                     <>
                       {alreadyInBasketCount === 0 ? (
@@ -970,9 +914,7 @@ export function GroupsPage() {
                           onClick={() => void addAllMatching()}
                           className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:h-8 md:px-3"
                         >
-                          {basketSyncing
-                            ? "Selecting..."
-                            : "Select all matching"}
+                          {basketSyncing ? "Selecting…" : "Select all matching"}
                         </button>
                       ) : isPaginated ? (
                         <button
@@ -982,7 +924,7 @@ export function GroupsPage() {
                           className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50 md:h-8 md:px-3"
                         >
                           {basketSyncing
-                            ? "Selecting..."
+                            ? "Selecting…"
                             : `Select all ${totalCount} matching`}
                         </button>
                       ) : (
@@ -1042,12 +984,111 @@ export function GroupsPage() {
                 </div>
               ) : (
                 <div className="relative">
+                  <ul className="divide-y divide-border-hairline md:hidden">
+                    {groups.map((grp) => {
+                      const inBasket = basketStore.isSelected(grp.id);
+                      return (
+                        <li
+                          key={grp.id}
+                          className="space-y-2 px-3 py-3 hover:bg-canvas"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                              {canManage ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select ${grp.label}`}
+                                  checked={inBasket}
+                                  onChange={() =>
+                                    inBasket
+                                      ? basketStore.remove(grp.id)
+                                      : basketStore.addAll([grp])
+                                  }
+                                  className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                                />
+                              ) : null}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <Link
+                                  to={`/groups/${encodeURIComponent(grp.slug)}`}
+                                  className="block text-sm font-medium leading-snug text-primary hover:underline [overflow-wrap:anywhere]"
+                                >
+                                  {grp.label}
+                                </Link>
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
+                                  <LifecycleBadge state={grp.lifecycle_state} />
+                                  <span>
+                                    {grp.active_student_count}{" "}
+                                    {pluralize(
+                                      grp.active_student_count,
+                                      "student",
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            {canManage ? (
+                              <button
+                                type="button"
+                                aria-label={`Edit ${grp.label}`}
+                                onClick={() => setEditingGroup(grp)}
+                                className="inline-flex h-8 shrink-0 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+                              >
+                                Edit
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {canManage &&
+                  groups.length > 0 &&
+                  alreadyInBasketCount === groups.length &&
+                  (isPaginated || basketItems.length > groups.length) ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-canvas-well px-4 py-2 text-xs text-ink-body"
+                    >
+                      <span className="tabular-nums">
+                        All {groups.length} {pluralize(groups.length, "group")}{" "}
+                        on this page are selected.
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isPaginated ? (
+                          <button
+                            type="button"
+                            disabled={basketSyncing}
+                            onClick={() => void addAllMatching()}
+                            className="btn-tactile inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
+                          >
+                            {basketSyncing
+                              ? "Selecting…"
+                              : `Select all ${totalCount} matching`}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={basketSyncing}
+                          onClick={() => void replaceBasketWithMatching()}
+                          className="btn-tactile inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-50"
+                        >
+                          Replace selection ({totalCount})
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div
                     ref={scrollParentRef}
-                    className="scrollbar-stable max-h-150 overflow-auto overscroll-contain"
+                    aria-busy={groupsQuery.isFetching}
+                    className={`scrollbar-stable hidden max-h-150 overflow-auto overscroll-contain transition-opacity duration-150 md:block ${
+                      groupsQuery.isPlaceholderData ? "opacity-60" : ""
+                    }`}
                   >
-                    <table className="w-full border-collapse text-left text-sm">
-                      <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                      <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-medium text-ink-muted">
                         {table.getHeaderGroups().map((headerGroup) => (
                           <tr
                             key={headerGroup.id}
@@ -1057,9 +1098,9 @@ export function GroupsPage() {
                               <th
                                 key={header.id}
                                 scope="col"
-                                className={`px-2.5 py-1.5 font-semibold sm:px-4 md:py-2.5 ${
-                                  header.column.id === "window"
-                                    ? "hidden sm:table-cell"
+                                className={`border-b border-border-hairline px-4 py-2.5 font-semibold ${
+                                  header.column.id === "active_student_count"
+                                    ? "text-right"
                                     : ""
                                 }`}
                               >
@@ -1076,16 +1117,16 @@ export function GroupsPage() {
                           <tr
                             key={row.id}
                             data-index={rowIndex}
-                            className="hover:bg-canvas"
+                            className="group hover:bg-canvas"
                           >
                             {row.getAllCells().map((cell) => (
                               <td
                                 key={cell.id}
-                                className={`px-2.5 align-middle sm:px-4 ${
-                                  cell.column.id === "window"
-                                    ? "hidden sm:table-cell"
+                                className={`border-b border-border-hairline px-4 py-3 align-middle ${
+                                  cell.column.id === "active_student_count"
+                                    ? "text-right tabular-nums"
                                     : ""
-                                } ${density === "compact" ? "py-1.5" : "py-3"}`}
+                                }`}
                               >
                                 <table.FlexRender cell={cell} />
                               </td>
@@ -1095,70 +1136,41 @@ export function GroupsPage() {
                       </tbody>
                     </table>
                   </div>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-surface to-transparent"
-                  />
                 </div>
               )}
 
-              {!groupsQuery.isPending &&
-              groups.length > 0 &&
-              (totalCount > ACADEMIC_GROUPS_PAGE_SIZE ||
-                effectiveOffset > 0) ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-3 py-2.5 md:px-4 md:py-3">
+              {!groupsQuery.isPending && groups.length > 0 ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-3 py-2.5 md:px-4 md:py-3"
+                >
                   <p className="text-xs text-ink-muted tabular-nums">
                     Showing{" "}
-                    <span className="tabular-nums">
-                      {rangeStart}–{rangeEnd}
-                    </span>
-                    {}
-                    of <span className="tabular-nums">{totalCount}</span>{" "}
-                    {pluralize(totalCount, "group")} (Page {currentPage} of{" "}
-                    {totalPages})
+                    <span className="tabular-nums">{groups.length}</span> of{" "}
+                    <span className="tabular-nums">{totalCount}</span>{" "}
+                    {pluralize(totalCount, "group")}
                   </p>
-                  <div className="flex items-center gap-2">
+                  {groupsQuery.isFetchingNextPage ? (
+                    <span className="text-xs text-ink-muted">
+                      Loading more…
+                    </span>
+                  ) : showLoadMoreButton && remainingLoadCount > 0 ? (
                     <button
                       type="button"
-                      disabled={!canGoPrev || groupsQuery.isFetching}
-                      onClick={() => {
-                        updateUrlFilters({
-                          offset: Math.max(
-                            0,
-                            effectiveOffset - ACADEMIC_GROUPS_PAGE_SIZE,
-                          ),
-                        });
-                        if (scrollParentRef.current) {
-                          scrollParentRef.current.scrollTop = 0;
-                        }
-                      }}
-                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                      onClick={() => void groupsQuery.fetchNextPage()}
+                      className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                     >
-                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Previous</span>
+                      Load more ({remainingLoadCount} remaining)
                     </button>
-                    <button
-                      type="button"
-                      disabled={!canGoNext || groupsQuery.isFetching}
-                      onClick={() => {
-                        updateUrlFilters({
-                          offset: effectiveOffset + ACADEMIC_GROUPS_PAGE_SIZE,
-                        });
-                        if (scrollParentRef.current) {
-                          scrollParentRef.current.scrollTop = 0;
-                        }
-                      }}
-                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                    >
-                      <span>Next</span>
-                      <ChevronRight
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </div>
+                  ) : null}
                 </div>
               ) : null}
+              <div
+                ref={sentinelRef}
+                className="h-px w-full"
+                aria-hidden="true"
+              />
             </section>
           </div>
 

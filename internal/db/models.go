@@ -68,6 +68,18 @@ type AcademicSubBatchMembership struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 }
 
+type AttendanceStatus struct {
+	ID           pgtype.UUID        `json:"id"`
+	Code         string             `json:"code"`
+	Label        string             `json:"label"`
+	Tone         string             `json:"tone"`
+	DisplayOrder int32              `json:"display_order"`
+	IsSystem     bool               `json:"is_system"`
+	IsActive     bool               `json:"is_active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type AuditLog struct {
 	ID              pgtype.UUID        `json:"id"`
 	ActorID         pgtype.UUID        `json:"actor_id"`
@@ -143,11 +155,32 @@ type PersonSession struct {
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
 }
 
+type SessionAttendance struct {
+	SessionID pgtype.UUID        `json:"session_id"`
+	StudentID pgtype.UUID        `json:"student_id"`
+	StatusID  pgtype.UUID        `json:"status_id"`
+	Note      string             `json:"note"`
+	MarkedBy  pgtype.UUID        `json:"marked_by"`
+	MarkedAt  pgtype.Timestamptz `json:"marked_at"`
+}
+
+type SessionAttendanceState struct {
+	SessionID     pgtype.UUID        `json:"session_id"`
+	Status        string             `json:"status"`
+	TakenAt       pgtype.Timestamptz `json:"taken_at"`
+	TakenBy       pgtype.UUID        `json:"taken_by"`
+	LastUpdatedAt pgtype.Timestamptz `json:"last_updated_at"`
+	LastUpdatedBy pgtype.UUID        `json:"last_updated_by"`
+}
+
 type SessionGroup struct {
-	SessionID       pgtype.UUID `json:"session_id"`
-	GroupType       string      `json:"group_type"`
-	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
-	SpecialGroupID  pgtype.UUID `json:"special_group_id"`
+	ID              pgtype.UUID        `json:"id"`
+	SessionID       pgtype.UUID        `json:"session_id"`
+	GroupType       string             `json:"group_type"`
+	AcademicGroupID pgtype.UUID        `json:"academic_group_id"`
+	SubBatchID      pgtype.UUID        `json:"sub_batch_id"`
+	SpecialGroupID  pgtype.UUID        `json:"special_group_id"`
+	AddedAt         pgtype.Timestamptz `json:"added_at"`
 }
 
 type SessionTextBlock struct {
@@ -179,9 +212,11 @@ type SpecialGroupInstructorAllocation struct {
 }
 
 type SpecialGroupMembership struct {
+	ID             pgtype.UUID        `json:"id"`
 	SpecialGroupID pgtype.UUID        `json:"special_group_id"`
 	PersonID       pgtype.UUID        `json:"person_id"`
 	JoinedAt       pgtype.Timestamptz `json:"joined_at"`
+	EndedAt        pgtype.Timestamptz `json:"ended_at"`
 }
 
 type StudentAffiliation struct {
@@ -215,5 +250,4 @@ type TeachingSession struct {
 	EndedAt      pgtype.Timestamptz `json:"ended_at"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-	SubBatchID   pgtype.UUID        `json:"sub_batch_id"`
 }

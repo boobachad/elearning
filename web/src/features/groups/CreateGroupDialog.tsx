@@ -292,12 +292,23 @@ export function CreateGroupDialog({
     >
       <DialogContent
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          const isDirty =
+            submitting ||
+            Object.values(tierValues).some((v) => v.trim() !== "") ||
+            Object.values(varyingTexts).some((v) => v.trim() !== "") ||
+            effectiveFromOverride !== null ||
+            effectiveTo.trim() !== "";
+          if (isDirty) {
+            event.preventDefault();
+          }
+        }}
         aria-labelledby="create-group-title"
-        className="m-auto max-h-dvh w-full max-w-2xl overflow-y-auto rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        className="m-auto max-h-dvh w-full sm:max-w-2xl overflow-y-auto rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Create academic group</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Create a new academic cohort in the institutional hierarchy.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -513,6 +524,17 @@ export function CreateGroupDialog({
                             {lvl.label} values (comma or newline separated)
                           </label>
                           <textarea
+                            onKeyDown={(event) => {
+                              if (
+                                (event.metaKey || event.ctrlKey) &&
+                                event.key === "Enter" &&
+                                !event.nativeEvent.isComposing &&
+                                event.keyCode !== 229
+                              ) {
+                                event.preventDefault();
+                                event.currentTarget.form?.requestSubmit();
+                              }
+                            }}
                             id={`matrix-varying-${lvl.key}`}
                             rows={2}
                             value={varyingTexts[lvl.key] ?? ""}
@@ -616,14 +638,19 @@ export function CreateGroupDialog({
               </button>
               <button
                 type="submit"
-                disabled={submitting || isOverBatchLimit}
+                disabled={submitting}
+                aria-disabled={isOverBatchLimit || undefined}
                 className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface tabular-nums hover:bg-primary-hover disabled:opacity-60"
               >
-                {mode === "single"
-                  ? "Save group"
-                  : totalCombinations > 0
-                    ? `Generate ${totalCombinations} ${totalCombinations === 1 ? "group" : "groups"}`
-                    : "Generate groups"}
+                {submitting
+                  ? mode === "single"
+                    ? "Saving…"
+                    : "Generating…"
+                  : mode === "single"
+                    ? "Save group"
+                    : totalCombinations > 0
+                      ? `Generate ${totalCombinations} ${totalCombinations === 1 ? "group" : "groups"}`
+                      : "Generate groups"}
               </button>
             </div>
           </form>

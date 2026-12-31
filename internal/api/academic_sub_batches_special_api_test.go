@@ -199,13 +199,13 @@ func TestSubBatchesPlacementsAndWorkspaceSummaryHTTP(t *testing.T) {
 	}
 	tBetween := t1.Add(48 * time.Hour)
 	var sA1, sA2Early uuid.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, created_at) VALUES ('ws_a1_01', 'A1 Past', 'ACADEMIC', $1, $2, $3, $4, $4) RETURNING id`, subj.ID, uuid.UUID(sbA1.Id), fac.ID, tBetween).Scan(&sA1); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, started_at, created_at) VALUES ('ws_a1_01', 'A1 Past', 'ACADEMIC', $1, $2, $3, $3) RETURNING id`, subj.ID, fac.ID, tBetween).Scan(&sA1); err != nil {
 		t.Fatalf("insert sA1: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, created_at) VALUES ('ws_a2_02', 'A2 Pre-Switch', 'ACADEMIC', $1, $2, $3, $4, $4) RETURNING id`, subj.ID, uuid.UUID(sbA2.Id), fac.ID, tBetween).Scan(&sA2Early); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, started_at, created_at) VALUES ('ws_a2_02', 'A2 Pre-Switch', 'ACADEMIC', $1, $2, $3, $3) RETURNING id`, subj.ID, fac.ID, tBetween).Scan(&sA2Early); err != nil {
 		t.Fatalf("insert sA2Early: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO session_groups (session_id, group_type, academic_group_id) VALUES ($1, 'ACADEMIC', $3), ($2, 'ACADEMIC', $3)`, sA1, sA2Early, ag1.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id) VALUES ($1, 'ACADEMIC', $3, $4), ($2, 'ACADEMIC', $3, $5)`, sA1, sA2Early, ag1.ID, uuid.UUID(sbA1.Id), uuid.UUID(sbA2.Id)); err != nil {
 		t.Fatalf("insert session_groups: %v", err)
 	}
 	wsRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/workspace-summary", nil, &stu1C)
@@ -401,4 +401,148 @@ func TestSpecialGroupRosterOverhaulHTTP(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE operation = 'special_group.roster_overhaul' AND target_type = 'special_group' AND target_id = 'bulk' AND outcome = 'SUCCESS'`).Scan(&auditCnt); err != nil || auditCnt != 1 {
 		t.Fatalf("expected 1 special_group.roster_overhaul audit log, got cnt=%d err=%v", auditCnt, err)
 	}
+}
+
+func TestStudentSpecialGroupMembersRedactedAndUnassignedCountHTTP(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, pool := newAcademicTestServer(t)
+
+	if _, err := person.BootstrapAdmin(ctx, pool, "Root Admin", "admin@example.edu"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	pSvc, err := person.NewService(pool, time.UTC)
+	if err != nil {
+		t.Fatalf("person.NewService: %v", err)
+	}
+	acSvc := academic.NewService(pool, time.UTC)
+
+	empFac := "EMP-FAC-RBAC"
+	fac, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Fac Viewer", Email: "faculty@example.edu", Roles: []auth.Role{auth.RoleFaculty}, EmployeeID: &empFac,
+	})
+	if err != nil {
+		t.Fatalf("create faculty: %v", err)
+	}
+	enr1 := "ENR-RBAC-1"
+	stu1, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Student One", Email: "student@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr1,
+	})
+	if err != nil {
+		t.Fatalf("create stu1: %v", err)
+	}
+	enr2 := "ENR-RBAC-2"
+	stu2, err := pSvc.CreatePerson(ctx, auth.RoleAdmin, person.CreatePersonInput{
+		Name: "Peer Student", Email: "peer@example.edu", Roles: []auth.Role{auth.RoleStudent}, EnrollmentNumber: &enr2,
+	})
+	if err != nil {
+		t.Fatalf("create stu2: %v", err)
+	}
+
+	adminC := signInRole(t, srv.URL, "admin-tok")
+	facC := signInRole(t, srv.URL, "faculty-tok")
+	stu1C := signInRole(t, srv.URL, "student-tok")
+
+	past := time.Now().UTC().AddDate(0, -1, 0)
+	sg, err := acSvc.CreateSpecialGroup(ctx, academic.CreateSpecialGroupInput{
+		Name: "Honors Club", EffectiveFrom: past,
+	})
+	if err != nil {
+		t.Fatalf("CreateSpecialGroup: %v", err)
+	}
+	if _, err := acSvc.AddSpecialGroupInstructors(ctx, sg.Slug, []uuid.UUID{fac.ID}); err != nil {
+		t.Fatalf("AddSpecialGroupInstructors: %v", err)
+	}
+	if _, err := acSvc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu1.ID, stu2.ID}); err != nil {
+		t.Fatalf("AddSpecialGroupMembers: %v", err)
+	}
+
+	// STUDENT member gets 200 on GET /special-groups/{slug} with members redacted to empty slice [].
+	stuSGRes := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &stu1C)
+	if stuSGRes.status != http.StatusOK {
+		t.Fatalf("student GET special-group: %d (%s)", stuSGRes.status, stuSGRes.body)
+	}
+	stuSG := decodeJSON[api.SpecialGroupDetail](t, stuSGRes.body)
+	if len(stuSG.Members) != 0 {
+		t.Fatalf("expected student special-group members to be empty [], got %+v", stuSG.Members)
+	}
+	if strings.Contains(string(stuSGRes.body), "peer@example.edu") || strings.Contains(string(stuSGRes.body), "Peer Student") {
+		t.Fatalf("student special-group response leaked peer PII: %s", stuSGRes.body)
+	}
+
+	// ADMIN and FACULTY still receive full members list.
+	for _, tc := range []struct {
+		name    string
+		cookies authCookies
+	}{
+		{"admin", adminC},
+		{"faculty", facC},
+	} {
+		c := tc.cookies
+		r := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &c)
+		if r.status != http.StatusOK {
+			t.Fatalf("%s GET special-group: %d (%s)", tc.name, r.status, r.body)
+		}
+		detail := decodeJSON[api.SpecialGroupDetail](t, r.body)
+		if len(detail.Members) != 2 {
+			t.Fatalf("%s expected 2 special-group members, got %d", tc.name, len(detail.Members))
+		}
+	}
+
+	// HTTP verification of unassigned_student_count (0 -> 2 -> 0).
+	if _, err := acSvc.PutHierarchy(ctx, []academic.HierarchyLevelInput{
+		{Position: 1, Key: "batch", Label: "Batch", IsRequired: true, TierRole: academic.TierRoleIntake},
+	}); err != nil {
+		t.Fatalf("PutHierarchy: %v", err)
+	}
+	b2026 := "2026"
+	ag, err := acSvc.CreateAcademicGroup(ctx, academic.CreateAcademicGroupInput{
+		Tiers: map[string]*string{"batch": &b2026}, EffectiveFrom: past,
+	})
+	if err != nil {
+		t.Fatalf("CreateAcademicGroup: %v", err)
+	}
+	t1 := time.Now().UTC().AddDate(0, 0, -5).Truncate(time.Second)
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu1.ID, ag.ID, t1, nil); err != nil {
+		t.Fatalf("place stu1: %v", err)
+	}
+	if _, err := acSvc.CreateInitialPlacement(ctx, stu2.ID, ag.ID, t1, nil); err != nil {
+		t.Fatalf("place stu2: %v", err)
+	}
+
+	checkHTTPUnassigned := func(stage string, want int) {
+		t.Helper()
+		r1 := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+ag.Slug, nil, &adminC)
+		if r1.status != http.StatusOK {
+			t.Fatalf("%s GET group: %d (%s)", stage, r1.status, r1.body)
+		}
+		gd := decodeJSON[api.AcademicGroupDetail](t, r1.body)
+		if gd.UnassignedStudentCount != want {
+			t.Fatalf("%s GET group unassigned_student_count=%d, want %d", stage, gd.UnassignedStudentCount, want)
+		}
+		r2 := doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+ag.Slug+"/sub-batches", nil, &adminC)
+		if r2.status != http.StatusOK {
+			t.Fatalf("%s GET sub-batches: %d (%s)", stage, r2.status, r2.body)
+		}
+		sbl := decodeJSON[api.AcademicSubBatchListResponse](t, r2.body)
+		if sbl.UnassignedStudentCount != want {
+			t.Fatalf("%s GET sub-batches unassigned_student_count=%d, want %d", stage, sbl.UnassignedStudentCount, want)
+		}
+	}
+
+	checkHTTPUnassigned("before_sub_batch", 0)
+	sbA1, err := acSvc.CreateSubBatch(ctx, ag.Slug, "A1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch: %v", err)
+	}
+	checkHTTPUnassigned("after_sub_batch_created", 2)
+
+	t2 := time.Now().UTC().AddDate(0, 0, -2).Truncate(time.Second)
+	if _, err := acSvc.AssignSubBatchMemberships(ctx, ag.Slug, []academic.SubBatchAssignmentItem{
+		{StudentID: stu1.ID, SubBatchID: &sbA1.ID},
+		{StudentID: stu2.ID, SubBatchID: &sbA1.ID},
+	}, &t2); err != nil {
+		t.Fatalf("AssignSubBatchMemberships: %v", err)
+	}
+	checkHTTPUnassigned("after_all_assigned", 0)
 }

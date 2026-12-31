@@ -192,16 +192,18 @@ func buildExtraStudentSeedSpecs() []personSeedSpec {
 		enrollment string
 		deactivate bool
 	}{
-		// ENG AIML S4 A extras
+		// ENG AIML S4 A extras (incl. 1 intentionally unassigned to any sub-batch)
 		{"stu_anika", "Anika Pillai", "2403031050006", false},
 		{"stu_dhruv", "Dhruv Pandya", "2403031050007", false},
 		{"stu_kiara", "Kiara Dave", "2403031050008", false},
 		{"stu_omkar", "Omkar Jadhav", "2403031050009", false},
-		// ENG AIML S4 B extras
+		{"stu_unassigned_a1", "Raghav Kulkarni", "2403031050010", false},
+		// ENG AIML S4 B extras (incl. 1 intentionally unassigned to any sub-batch)
 		{"stu_saanvi", "Saanvi Panchal", "2403031050104", false},
 		{"stu_arjun_s", "Arjun Soni", "2403031050105", false},
 		{"stu_myra", "Myra Thakkar", "2403031050106", false},
 		{"stu_yash", "Yash Modi", "2403031050107", false},
+		{"stu_unassigned_b1", "Meera Deshpande", "2403031050108", false},
 		// ENG Cyber Security S4 A
 		{"stu_tanya", "Tanya Saxena", "2403031060001", false},
 		{"stu_varun", "Varun Hegde", "2403031060002", false},

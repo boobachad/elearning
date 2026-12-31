@@ -2,15 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
-import { formatIsoDate, formatTimestamp } from "@/lib/date";
+import { useAuth } from "@/auth/AuthProvider";
+import { formatIsoDate } from "@/lib/date";
 import { formatEnumLabel, formatRole } from "@/lib/format";
+import { queryKeys } from "@/lib/queryKeys";
 import { useBreadcrumbStore } from "@/stores/useBreadcrumbStore";
 import {
   apiClient,
   type PersonDashboard,
   toApiRequestError,
 } from "../api/client";
-import { useAuth } from "../auth/AuthProvider";
 import { AlertBanner } from "../components/AlertBanner";
 
 function getInitials(name: string): string {
@@ -67,14 +68,15 @@ export function PersonDashboardPage() {
   const { person: viewer } = useAuth();
 
   const { data, isPending, error } = useQuery({
-    queryKey: ["person", "dashboard", id],
+    queryKey: queryKeys.personDashboard(id ?? ""),
     enabled: Boolean(id),
-    queryFn: async (): Promise<PersonDashboard> => {
+    queryFn: async ({ signal }): Promise<PersonDashboard> => {
       if (!id) {
         throw new Error("Person ID is required");
       }
       const res = await apiClient.GET("/api/v1/persons/{id}", {
         params: { path: { id } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -85,7 +87,6 @@ export function PersonDashboardPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   useEffect(() => {
@@ -120,10 +121,12 @@ export function PersonDashboardPage() {
           }
           action={
             <Link
-              to="/people"
+              to={viewer?.active_role === "STUDENT" ? "/" : "/people"}
               className="btn-tactile inline-flex h-9 items-center rounded-sm border border-border-hairline bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
             >
-              Back to people directory
+              {viewer?.active_role === "STUDENT"
+                ? "Back to home"
+                : "Back to people directory"}
             </Link>
           }
         />
@@ -131,8 +134,6 @@ export function PersonDashboardPage() {
     );
   }
 
-  const showSessionActivity =
-    viewer?.id === data.id && Array.isArray(data.session_activity);
   const initials = getInitials(data.name);
 
   return (
@@ -157,16 +158,27 @@ export function PersonDashboardPage() {
             </div>
           </div>
 
-          <ul className="flex flex-wrap gap-1.5" aria-label="Granted roles">
-            {data.roles.map((role) => (
-              <li
-                key={role}
-                className="inline-flex shrink-0 items-center whitespace-nowrap rounded-xs border border-border-hairline bg-surface px-2.5 py-0.5 text-xs font-medium text-ink-strong"
+          <div className="flex flex-wrap items-center gap-2">
+            {viewer?.active_role === "STUDENT" && viewer.id === data.id ? (
+              <Link
+                to="/attendance"
+                className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
-                {formatRole(role)}
-              </li>
-            ))}
-          </ul>
+                <span>View attendance history</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            ) : null}
+            <ul className="flex flex-wrap gap-1.5" aria-label="Granted roles">
+              {data.roles.map((role) => (
+                <li
+                  key={role}
+                  className="rounded-xs border border-border-hairline bg-canvas-well px-2.5 py-1 text-xs font-medium text-ink-strong"
+                >
+                  {formatRole(role)}
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
 
         {data.enrollment_number || data.employee_id || data.phone ? (
@@ -319,48 +331,6 @@ export function PersonDashboardPage() {
           )}
         </div>
       </section>
-
-      {showSessionActivity ? (
-        <section
-          aria-labelledby="session-activity-heading"
-          className="space-y-2.5"
-        >
-          <h2
-            id="session-activity-heading"
-            className="text-base font-semibold text-ink-strong"
-          >
-            Sign-in activity
-          </h2>
-          <div className="card-surface overflow-hidden">
-            {(data.session_activity ?? []).length === 0 ? (
-              <p className="px-4 py-4 text-sm text-ink-muted">
-                No recent sign-ins recorded.
-              </p>
-            ) : (
-              <ul className="divide-y divide-border-hairline">
-                {(data.session_activity ?? []).map((item) => (
-                  <li
-                    key={`${item.created_at}-${item.last_seen_at}`}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-medium text-ink-strong">
-                        Signed in {formatTimestamp(item.created_at)}
-                      </p>
-                      <p className="text-xs text-ink-muted tabular-nums">
-                        Last active {formatTimestamp(item.last_seen_at)}
-                      </p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
-                      {item.is_current ? "Current session" : "Ended"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-      ) : null}
     </div>
   );
 }

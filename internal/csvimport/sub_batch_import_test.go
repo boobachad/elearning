@@ -2,9 +2,13 @@ package csvimport_test
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/apperr"
@@ -12,6 +16,7 @@ import (
 	"github.com/boobachad/elearning/internal/csvimport"
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 func TestSubBatchCSVOnboardingAssignmentProgressionCorrectionAndConclude(t *testing.T) {
@@ -334,5 +339,67 @@ func TestProgressionCohortTransitionsAggregatesBeyondPreviewCap(t *testing.T) {
 	}
 	if len(pre.CohortTransitions) != 1 || pre.CohortTransitions[0].StudentCount != 205 || pre.CohortTransitions[0].IsIntakeChange {
 		t.Fatalf("expected cohort_transitions student_count=205 (beyond 200 preview cap) and is_intake_change=false, got %+v", pre.CohortTransitions)
+	}
+}
+
+func TestCSVImportProgressionConcludeNoDeadlocks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pool := pgtest.NewPool(t)
+	acadSvc := academic.NewService(pool, time.UTC)
+	seedHierarchy(t, acadSvc)
+	svc, err := csvimport.NewService(pool, acadSvc, time.UTC)
+	if err != nil {
+		t.Fatalf("csvimport.NewService: %v", err)
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+	onboardCSV := strings.Join([]string{
+		"name,email,enrollment_number,college,specialization,batch,semester,sub_batch,started_at,effective_from",
+		"Conc One,conc1@inst.edu,ENR-CONC-1,ENG,,2026,S1,A1,2026-07-01T09:00:00Z," + today,
+		"Conc Two,conc2@inst.edu,ENR-CONC-2,ENG,,2026,S1,A1,2026-07-01T09:00:00Z," + today,
+	}, "\n")
+	if _, err := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentOnboarding, onboardCSV, nil, true, true, csvimport.ImportOptions{}); err != nil {
+		t.Fatalf("onboard commit: %v", err)
+	}
+
+	// Reversed student ordering between concurrent PROGRESSION and CONCLUDE batches must never trigger 40P01 deadlocks.
+	progCSV := strings.Join([]string{
+		"enrollment_number,college,specialization,batch,semester,sub_batch,transition_at,effective_from",
+		"ENR-CONC-1,ENG,,2026,S2,B1,2026-08-01T09:00:00Z," + today,
+		"ENR-CONC-2,ENG,,2026,S2,B1,2026-08-01T09:00:00Z," + today,
+	}, "\n")
+	concCSV := strings.Join([]string{
+		"enrollment_number,ended_at",
+		"ENR-CONC-2,2026-08-02T09:00:00Z",
+		"ENR-CONC-1,2026-08-02T09:00:00Z",
+	}, "\n")
+
+	var mu sync.Mutex
+	var deadlocks []error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, cErr := svc.Execute(ctx, auth.RoleManagement, csvimport.OpProgression, progCSV, nil, true, true, csvimport.ImportOptions{}); cErr != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(cErr, &pgErr) && pgErr.Code == pgutil.ErrCodeDeadlockDetected {
+				mu.Lock()
+				deadlocks = append(deadlocks, cErr)
+				mu.Unlock()
+			}
+		}
+	})
+	wg.Go(func() {
+		if _, cErr := svc.Execute(ctx, auth.RoleManagement, csvimport.OpStudentConclude, concCSV, nil, false, false, csvimport.ImportOptions{}); cErr != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(cErr, &pgErr) && pgErr.Code == pgutil.ErrCodeDeadlockDetected {
+				mu.Lock()
+				deadlocks = append(deadlocks, cErr)
+				mu.Unlock()
+			}
+		}
+	})
+	wg.Wait()
+	if len(deadlocks) > 0 {
+		t.Fatalf("detected %d CSV deadlock(s): %v", len(deadlocks), deadlocks)
 	}
 }

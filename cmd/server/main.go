@@ -17,6 +17,7 @@ import (
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/api"
+	"github.com/boobachad/elearning/internal/attendance"
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
@@ -142,6 +143,10 @@ func run() error {
 	}()
 
 	academicSvc := academic.NewService(pool, cfg.InstitutionLocation)
+	attendanceSvc, err := attendance.NewService(pool, academicSvc)
+	if err != nil {
+		return fmt.Errorf("init attendance service: %w", err)
+	}
 	csvImportSvc, err := csvimport.NewService(pool, academicSvc, cfg.InstitutionLocation)
 	if err != nil {
 		return fmt.Errorf("init csvimport service: %w", err)
@@ -166,12 +171,13 @@ func run() error {
 			SessionIdleTTL:      cfg.SessionIdleTTL,
 			SessionMaxTTL:       cfg.SessionMaxTTL,
 		}),
-		PersonService:    personSvc,
-		AcademicService:  academicSvc,
-		StorageService:   storageSvc,
-		SessionService:   sessionSvc,
-		CSVImportService: csvImportSvc,
-		AuditRecorder:    auditRecorder,
+		PersonService:     personSvc,
+		AcademicService:   academicSvc,
+		StorageService:    storageSvc,
+		SessionService:    sessionSvc,
+		AttendanceService: attendanceSvc,
+		CSVImportService:  csvImportSvc,
+		AuditRecorder:     auditRecorder,
 	})
 
 	srv := &http.Server{

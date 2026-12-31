@@ -1,3 +1,4 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronLeft,
   ChevronRight,
@@ -5,7 +6,7 @@ import {
   Play,
   RotateCcw,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   ImportExecuteResponse,
   ImportPreflightResponse,
@@ -45,7 +46,7 @@ export function ImportsPreflightExecuteSection({
 }) {
   const [preflightFilter, setPreflightFilter] =
     useState<PreflightFilter>("ALL");
-  const [preflightPage, setPreflightPage] = useState(1);
+  const preflightScrollRef = useRef<HTMLDivElement | null>(null);
   const [executeFilter, setExecuteFilter] = useState<ExecuteFilter>("ALL");
   const [executePage, setExecutePage] = useState(1);
 
@@ -59,15 +60,29 @@ export function ImportsPreflightExecuteSection({
     return preflightResult.rows.filter((r) => r.status === preflightFilter);
   }, [preflightFilter, preflightResult]);
 
-  const preflightTotalPages = Math.max(
-    1,
-    Math.ceil(filteredPreflightRows.length / IMPORT_RESULTS_PAGE_SIZE),
-  );
-  const safePreflightPage = Math.min(preflightPage, preflightTotalPages);
-  const pagedPreflightRows = useMemo(() => {
-    const start = (safePreflightPage - 1) * IMPORT_RESULTS_PAGE_SIZE;
-    return filteredPreflightRows.slice(start, start + IMPORT_RESULTS_PAGE_SIZE);
-  }, [filteredPreflightRows, safePreflightPage]);
+  const isFirefox =
+    typeof navigator !== "undefined" && navigator.userAgent.includes("Firefox");
+  const preflightVirtualizer = useVirtualizer({
+    count: filteredPreflightRows.length,
+    getScrollElement: () => preflightScrollRef.current,
+    estimateSize: () => 40,
+    overscan: 10,
+    ...(isFirefox
+      ? {}
+      : {
+          measureElement: (el: Element) => el.getBoundingClientRect().height,
+        }),
+  });
+  const virtualPreflightItems = preflightVirtualizer.getVirtualItems();
+  const virtualTopPad =
+    virtualPreflightItems.length > 0
+      ? (virtualPreflightItems[0]?.start ?? 0)
+      : 0;
+  const virtualBottomPad =
+    virtualPreflightItems.length > 0
+      ? preflightVirtualizer.getTotalSize() -
+        (virtualPreflightItems[virtualPreflightItems.length - 1]?.end ?? 0)
+      : 0;
 
   const filteredExecuteRows = useMemo(() => {
     if (!executeResult) {
@@ -285,7 +300,6 @@ export function ImportsPreflightExecuteSection({
                 val === "INVALID"
               ) {
                 setPreflightFilter(val);
-                setPreflightPage(1);
               }
             }}
           >
@@ -329,34 +343,51 @@ export function ImportsPreflightExecuteSection({
               No matching rows in this preview filter.
             </p>
           ) : (
-            <>
-              <div className="overflow-x-auto rounded-sm border border-border-hairline">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                    <tr className="border-b border-border-hairline">
-                      <th scope="col" className="px-3 py-2.5">
-                        Row
+            <div
+              ref={preflightScrollRef}
+              className="scrollbar-stable max-h-120 overflow-auto rounded-sm border border-border-hairline"
+            >
+              <table
+                aria-rowcount={filteredPreflightRows.length + 1}
+                className="w-full border-separate border-spacing-0 text-left text-sm"
+              >
+                <thead className="sticky top-0 z-10 bg-surface-muted text-xs font-medium text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-3 py-2.5">
+                      Row
+                    </th>
+                    {preflightResult.headers.map((h) => (
+                      <th key={h} scope="col" className="px-3 py-2.5 font-mono">
+                        {h}
                       </th>
-                      {preflightResult.headers.map((h) => (
-                        <th
-                          key={h}
-                          scope="col"
-                          className="px-3 py-2.5 font-mono"
-                        >
-                          {h}
-                        </th>
-                      ))}
-                      <th scope="col" className="px-3 py-2.5">
-                        Status
-                      </th>
-                      <th scope="col" className="px-3 py-2.5">
-                        Details
-                      </th>
+                    ))}
+                    <th scope="col" className="px-3 py-2.5">
+                      Status
+                    </th>
+                    <th scope="col" className="px-3 py-2.5">
+                      Details
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {virtualTopPad > 0 ? (
+                    <tr>
+                      <td
+                        colSpan={preflightResult.headers.length + 3}
+                        style={{ height: `${virtualTopPad}px`, padding: 0 }}
+                      />
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-hairline">
-                    {pagedPreflightRows.map((row) => (
-                      <tr key={row.row_number} className="hover:bg-canvas">
+                  ) : null}
+                  {virtualPreflightItems.map((vItem) => {
+                    const row = filteredPreflightRows[vItem.index];
+                    if (!row) return null;
+                    return (
+                      <tr
+                        key={row.row_number}
+                        aria-rowindex={vItem.index + 2}
+                        data-index={vItem.index}
+                        className="hover:bg-canvas"
+                      >
                         <td className="px-3 py-2 tabular-nums text-ink-muted">
                           {row.row_number}
                         </td>
@@ -365,7 +396,7 @@ export function ImportsPreflightExecuteSection({
                             key={h}
                             className="px-3 py-2 text-xs text-ink-strong"
                           >
-                            {row.values ? (row.values[h] ?? "") : "—"}
+                            {row.values?.[h] || "—"}
                           </td>
                         ))}
                         <td className="px-3 py-2">
@@ -377,7 +408,13 @@ export function ImportsPreflightExecuteSection({
                             {row.status}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-xs text-status-red-text">
+                        <td
+                          className={`px-3 py-2 text-xs ${
+                            row.status === "INVALID"
+                              ? "text-status-red-text"
+                              : "text-ink-muted"
+                          }`}
+                        >
                           {row.error_code ? (
                             <span className="mr-1.5 font-mono font-semibold">
                               {row.error_code}
@@ -386,48 +423,22 @@ export function ImportsPreflightExecuteSection({
                           {row.error_message ?? ""}
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {preflightTotalPages > 1 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                  <span className="tabular-nums">
-                    Page {safePreflightPage} of {preflightTotalPages}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={safePreflightPage <= 1}
-                      onClick={() =>
-                        setPreflightPage((p) => Math.max(1, p - 1))
-                      }
-                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Previous</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={safePreflightPage >= preflightTotalPages}
-                      onClick={() =>
-                        setPreflightPage((p) =>
-                          Math.min(preflightTotalPages, p + 1),
-                        )
-                      }
-                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                    >
-                      <span>Next</span>
-                      <ChevronRight
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
+                    );
+                  })}
+                  {virtualBottomPad > 0 ? (
+                    <tr>
+                      <td
+                        colSpan={preflightResult.headers.length + 3}
+                        style={{
+                          height: `${virtualBottomPad}px`,
+                          padding: 0,
+                        }}
                       />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
@@ -571,8 +582,8 @@ export function ImportsPreflightExecuteSection({
           ) : (
             <>
               <div className="overflow-x-auto rounded-sm border border-border-hairline">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                  <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                     <tr className="border-b border-border-hairline">
                       <th scope="col" className="px-3 py-2.5">
                         Row

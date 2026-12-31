@@ -63,6 +63,12 @@ export function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [touched, setTouched] = useState<{ email: boolean; password: boolean }>(
+    {
+      email: false,
+      password: false,
+    },
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
@@ -84,7 +90,6 @@ export function LoginPage() {
       }
       return res.data;
     },
-    retry: false,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -180,7 +185,9 @@ export function LoginPage() {
   );
 
   const submitGoogleCredentialRef = useRef(submitGoogleCredential);
-  submitGoogleCredentialRef.current = submitGoogleCredential;
+  useEffect(() => {
+    submitGoogleCredentialRef.current = submitGoogleCredential;
+  }, [submitGoogleCredential]);
 
   useEffect(() => {
     if (!googleClientId || typeof document === "undefined") {
@@ -288,7 +295,10 @@ export function LoginPage() {
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
+      setTouched({ email: true, password: true });
       setErrorMessage("Enter both email and password.");
+      const firstId = !trimmedEmail ? "login-email" : "login-password";
+      document.getElementById(firstId)?.focus();
       return;
     }
 
@@ -412,33 +422,38 @@ export function LoginPage() {
             <>
               {googleClientId ? (
                 <>
-                  {gisUnavailable ? (
-                    <AlertBanner
-                      variant="info"
-                      message="Google sign-in is unreachable right now. Use your email and password below."
-                    />
-                  ) : (
-                    <div className="min-h-10">
-                      <div
-                        ref={googleBtnContainerRef}
-                        className={
-                          showGisButton
-                            ? "flex min-h-10 items-center justify-center"
-                            : "hidden"
-                        }
-                      />
-                      {!showGisButton ? (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={handleGoogleSignInFallback}
-                          className="btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        >
-                          Continue with Google
-                        </button>
-                      ) : null}
-                    </div>
-                  )}
+                  <div className="min-h-10">
+                    {gisUnavailable ? (
+                      <p
+                        role="status"
+                        className="flex h-10 w-full items-center justify-center rounded-sm border border-border-hairline bg-canvas-well px-3 text-xs text-ink-muted"
+                      >
+                        Google sign-in unavailable — use email and password
+                        below.
+                      </p>
+                    ) : (
+                      <>
+                        <div
+                          ref={googleBtnContainerRef}
+                          className={
+                            showGisButton
+                              ? "flex min-h-10 items-center justify-center"
+                              : "hidden"
+                          }
+                        />
+                        {!showGisButton ? (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={handleGoogleSignInFallback}
+                            className="btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          >
+                            Continue with Google
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
 
                   <div className="relative flex items-center">
                     <div className="grow border-t border-border-hairline" />
@@ -473,9 +488,28 @@ export function LoginPage() {
                     placeholder="name@institution.edu"
                     required
                     value={email}
+                    aria-invalid={
+                      touched.email && email.trim() === "" ? true : undefined
+                    }
+                    aria-describedby={
+                      touched.email && email.trim() === ""
+                        ? "login-email-error"
+                        : undefined
+                    }
+                    onBlur={() =>
+                      setTouched((prev) => ({ ...prev, email: true }))
+                    }
                     onChange={(event) => setEmail(event.target.value)}
-                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted/70 transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-[invalid=true]:border-status-red-border"
                   />
+                  {touched.email && email.trim() === "" ? (
+                    <p
+                      id="login-email-error"
+                      className="text-xs text-status-red-text"
+                    >
+                      Email is required.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="space-y-1.5">
@@ -521,21 +555,40 @@ export function LoginPage() {
                     placeholder="Enter your password"
                     required
                     value={password}
+                    aria-invalid={
+                      touched.password && password === "" ? true : undefined
+                    }
+                    aria-describedby={
+                      touched.password && password === ""
+                        ? "login-password-error"
+                        : undefined
+                    }
+                    onBlur={() =>
+                      setTouched((prev) => ({ ...prev, password: true }))
+                    }
                     onChange={(event) => setPassword(event.target.value)}
-                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted/70 transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="h-10 w-full rounded-sm border border-border-control bg-canvas px-3 text-sm text-ink-strong placeholder:text-ink-muted transition-colors duration-150 focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-[invalid=true]:border-status-red-border"
                   />
+                  {touched.password && password === "" ? (
+                    <p
+                      id="login-password-error"
+                      className="text-xs text-status-red-text"
+                    >
+                      Password is required.
+                    </p>
+                  ) : null}
                 </div>
 
                 <button
                   type="submit"
                   disabled={submitting}
                   className={
-                    googleClientId
+                    showGisButton
                       ? "btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                       : "btn-tactile inline-flex h-10 w-full items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   }
                 >
-                  {submitting ? "Signing in..." : "Sign in"}
+                  {submitting ? "Signing in…" : "Sign in"}
                 </button>
               </form>
             </>

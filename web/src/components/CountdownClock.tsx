@@ -67,7 +67,9 @@ export function CountdownClock(props: CountdownClockProps) {
   const editableUntil = mode === "remaining" ? props.editableUntil : undefined;
   const onExpire = mode === "remaining" ? props.onExpire : undefined;
   const onExpireRef = useRef(onExpire);
-  onExpireRef.current = onExpire;
+  useEffect(() => {
+    onExpireRef.current = onExpire;
+  }, [onExpire]);
   const expiredFiredRef = useRef(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
@@ -81,16 +83,33 @@ export function CountdownClock(props: CountdownClockProps) {
         return;
       }
       const syncNow = () => setNowMs(readNow());
-      const timer = window.setInterval(syncNow, 1000);
+      let timer: number | null = null;
+      const startTimer = () => {
+        if (timer === null) {
+          timer = window.setInterval(syncNow, 1000);
+        }
+      };
+      const stopTimer = () => {
+        if (timer !== null) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      };
+      if (document.visibilityState === "visible") {
+        startTimer();
+      }
       const handleVisibility = () => {
         if (document.visibilityState === "visible") {
           syncNow();
+          startTimer();
+        } else {
+          stopTimer();
         }
       };
       document.addEventListener("visibilitychange", handleVisibility);
       window.addEventListener("online", syncNow);
       return () => {
-        window.clearInterval(timer);
+        stopTimer();
         document.removeEventListener("visibilitychange", handleVisibility);
         window.removeEventListener("online", syncNow);
       };

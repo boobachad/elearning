@@ -139,7 +139,7 @@ test.describe("Teaching sessions: PDF canvas, parallel LIVE sub-batches, strict 
       await roleDlg.getByRole("button", { name: "Grant role" }).click();
       await expect(
         roleDlg.getByRole("button", {
-          name: new RegExp(`Remove ${roleToAdd.role}`),
+          name: new RegExp(`Remove ${roleToAdd.role}`, "i"),
         }),
       ).toBeVisible();
     }
@@ -190,19 +190,20 @@ test.describe("Teaching sessions: PDF canvas, parallel LIVE sub-batches, strict 
         .click();
       await expect(page).toHaveURL(/\/sessions\/new/);
       await page.locator("#new-session-title").fill(title);
-      await selectComboboxOption(
-        page,
-        "new-session-group-picker",
-        "Participating OPEN academic groups",
-        new RegExp(cohortBatch),
-      );
+      await page.getByLabel("Search open cohorts").fill(cohortBatch);
       if (subBatchLabel) {
-        await selectComboboxOption(
-          page,
-          "new-session-sub-batch",
-          "Sub-batch (optional)",
-          new RegExp(`^${subBatchLabel}`),
-        );
+        await page
+          .getByRole("button", {
+            name: new RegExp(`Expand sub-batches for .*${cohortBatch}`),
+          })
+          .click();
+        await page
+          .getByRole("checkbox", { name: new RegExp(`^${subBatchLabel}`) })
+          .click();
+      } else {
+        await page
+          .getByRole("checkbox", { name: new RegExp(cohortBatch) })
+          .click();
       }
       await selectComboboxOption(
         page,
@@ -229,7 +230,7 @@ test.describe("Teaching sessions: PDF canvas, parallel LIVE sub-batches, strict 
       await page.getByRole("link", { name: liveTitle }).click();
       await page.getByRole("button", { name: "End session" }).click();
       await expect(
-        page.getByText("ENDED", { exact: true }).first(),
+        page.getByText("Ended", { exact: true }).first(),
       ).toBeVisible();
       await page.goto("/sessions");
       await page.getByLabel("Search sessions").fill(suffix);
@@ -299,7 +300,7 @@ test.describe("Teaching sessions: PDF canvas, parallel LIVE sub-batches, strict 
 
     await page.getByRole("button", { name: "End session" }).click();
     await expect(
-      page.getByText("ENDED", { exact: true }).first(),
+      page.getByText("Ended", { exact: true }).first(),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Delete session" }),
@@ -330,16 +331,14 @@ test.describe("Teaching sessions: PDF canvas, parallel LIVE sub-batches, strict 
     const postExitTitle = `Post Exit Hidden ${suffix}`;
     await startAcademicSession(postExitTitle);
 
-    // Switch to STUDENT: verify strict tenure, Calendar + Day Drawer, and WCAG 2.1 AA
+    // Switch to STUDENT: verify historical AG visibility, Calendar + Day Drawer, and WCAG 2.1 AA
     await switchRole(page, "STUDENT");
     await page.goto("/sessions");
     await expect(
       page.getByRole("heading", { name: "Teaching sessions" }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: renamedTitle })).toBeVisible();
-    await expect(page.getByRole("link", { name: postExitTitle })).toHaveCount(
-      0,
-    );
+    await expect(page.getByRole("link", { name: postExitTitle })).toBeVisible();
 
     await page.getByRole("button", { name: "Calendar", exact: true }).click();
     const calSection = page.getByRole("region", {

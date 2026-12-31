@@ -75,6 +75,7 @@ type Capability string
 
 const (
 	CapPersonRead                     Capability = "person.read"
+	CapPeopleDirectoryRead            Capability = "people.directory.read"
 	CapPersonCreate                   Capability = "person.create"
 	CapPersonDeactivate               Capability = "person.deactivate"
 	CapPersonRolesAdd                 Capability = "person.roles.add"
@@ -110,6 +111,7 @@ const (
 var capabilityMatrix = map[Role]map[Capability]bool{
 	RoleAdmin: {
 		CapPersonRead:                     true,
+		CapPeopleDirectoryRead:            true,
 		CapPersonCreate:                   true,
 		CapPersonDeactivate:               true,
 		CapPersonRolesAdd:                 true,
@@ -143,6 +145,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 	},
 	RoleManagement: {
 		CapPersonRead:                     true,
+		CapPeopleDirectoryRead:            true,
 		CapPersonCreate:                   true,
 		CapPersonDeactivate:               true,
 		CapPersonRolesAdd:                 true,
@@ -175,6 +178,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 	},
 	RoleFaculty: {
 		CapPersonRead:                true,
+		CapPeopleDirectoryRead:       true,
 		CapSessionCreate:             true,
 		CapSessionUpdate:             true,
 		CapSessionEnd:                true,
@@ -185,6 +189,7 @@ var capabilityMatrix = map[Role]map[Capability]bool{
 	},
 	RoleGuestInstructor: {
 		CapPersonRead:                true,
+		CapPeopleDirectoryRead:       true,
 		CapSessionCreate:             true,
 		CapSessionUpdate:             true,
 		CapSessionEnd:                true,

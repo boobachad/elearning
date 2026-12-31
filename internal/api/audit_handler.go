@@ -102,28 +102,6 @@ func (s *Server) recordActorAudit(
 	})
 }
 
-func (s *Server) recordAuditFromContext(
-	ctx context.Context,
-	operation string,
-	targetType string,
-	targetID string,
-	outcome string,
-	metadata map[string]any,
-) {
-	if actor, ok := auth.SessionFromContext(ctx); ok {
-		s.recordActorAudit(ctx, actor, operation, targetType, targetID, outcome, metadata)
-		return
-	}
-	s.recordAudit(ctx, audit.Entry{
-		ActorActiveRole: "ANONYMOUS",
-		Operation:       operation,
-		TargetType:      targetType,
-		TargetID:        targetID,
-		Outcome:         outcome,
-		Metadata:        metadata,
-	})
-}
-
 func (s *Server) recordAudit(ctx context.Context, entry audit.Entry) {
 	if s.audit == nil {
 		return

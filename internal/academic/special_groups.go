@@ -161,7 +161,7 @@ func (s *Service) GetSpecialGroupBySlug(ctx context.Context, viewer auth.Session
 	if err := ensureSpecialGroupVisible(ctx, s.queries, group.ID, viewer); err != nil {
 		return SpecialGroupDetail{}, err
 	}
-	return s.loadSpecialGroupDetail(ctx, s.queries, group)
+	return s.loadSpecialGroupDetail(ctx, s.queries, group, viewer.ActiveRole != auth.RoleStudent)
 }
 
 func (s *Service) lockAndReloadSpecialGroupTx(ctx context.Context, qtx *db.Queries, slug string) (SpecialGroup, error) {
@@ -328,7 +328,7 @@ func (s *Service) AddSpecialGroupMembers(ctx context.Context, slug string, perso
 			return fmt.Errorf("add special group members batch: %w", addErr)
 		}
 
-		loaded, loadErr := s.loadSpecialGroupDetail(ctx, qtx, group)
+		loaded, loadErr := s.loadSpecialGroupDetail(ctx, qtx, group, true)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -404,7 +404,7 @@ func (s *Service) AddSpecialGroupInstructors(ctx context.Context, slug string, i
 			return fmt.Errorf("allocate special group instructors: %w", upErr)
 		}
 
-		loaded, loadErr := s.loadSpecialGroupDetail(ctx, qtx, group)
+		loaded, loadErr := s.loadSpecialGroupDetail(ctx, qtx, group, true)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -495,25 +495,28 @@ func ensureSpecialGroupVisible(ctx context.Context, q *db.Queries, groupID uuid.
 	}
 }
 
-func (s *Service) loadSpecialGroupDetail(ctx context.Context, q *db.Queries, group SpecialGroup) (SpecialGroupDetail, error) {
-	memRows, err := q.ListSpecialGroupMembers(ctx, pgutil.UUID(group.ID))
-	if err != nil {
-		return SpecialGroupDetail{}, fmt.Errorf("list special group members: %w", err)
-	}
-	members := make([]SpecialGroupMember, 0, len(memRows))
-	for _, r := range memRows {
-		pid, idErr := pgutil.UUIDFromPG(r.PersonID)
-		if idErr != nil {
-			return SpecialGroupDetail{}, fmt.Errorf("decode member person id: %w", idErr)
+func (s *Service) loadSpecialGroupDetail(ctx context.Context, q *db.Queries, group SpecialGroup, includeMembers bool) (SpecialGroupDetail, error) {
+	members := make([]SpecialGroupMember, 0)
+	if includeMembers {
+		memRows, err := q.ListSpecialGroupMembers(ctx, pgutil.UUID(group.ID))
+		if err != nil {
+			return SpecialGroupDetail{}, fmt.Errorf("list special group members: %w", err)
 		}
-		members = append(members, SpecialGroupMember{
-			PersonID:         pid,
-			Name:             r.Name,
-			Email:            r.Email,
-			EnrollmentNumber: r.EnrollmentNumber,
-			EmployeeID:       r.EmployeeID,
-			JoinedAt:         r.JoinedAt.Time.UTC(),
-		})
+		members = make([]SpecialGroupMember, 0, len(memRows))
+		for _, r := range memRows {
+			pid, idErr := pgutil.UUIDFromPG(r.PersonID)
+			if idErr != nil {
+				return SpecialGroupDetail{}, fmt.Errorf("decode member person id: %w", idErr)
+			}
+			members = append(members, SpecialGroupMember{
+				PersonID:         pid,
+				Name:             r.Name,
+				Email:            r.Email,
+				EnrollmentNumber: r.EnrollmentNumber,
+				EmployeeID:       r.EmployeeID,
+				JoinedAt:         r.JoinedAt.Time.UTC(),
+			})
+		}
 	}
 
 	instRows, err := q.ListSpecialGroupInstructors(ctx, pgutil.UUID(group.ID))

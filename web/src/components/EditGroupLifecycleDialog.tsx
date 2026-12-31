@@ -171,11 +171,14 @@ export function EditGroupLifecycleDialog({
       <DialogContent
         showCloseButton={false}
         aria-labelledby={titleId}
-        className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Edit group lifecycle</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Update start and end dates for this academic group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">

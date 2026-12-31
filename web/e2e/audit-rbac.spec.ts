@@ -8,7 +8,7 @@ import {
 } from "./helpers/auth";
 
 test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id privacy", () => {
-  test("verifies /audit-logs filters & inspector, hard 403 RBAC isolation, unified /people governance, and Sign-in activity privacy on /persons/:id", async ({
+  test("verifies /audit-logs filters & inspector, hard 403 RBAC isolation, unified /people governance, and Sign-in activity moved to /settings", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -18,7 +18,7 @@ test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id
       name: "Primary navigation",
     });
 
-    // Unified /people route renders cleanly (legacy /manage/people redirects to /people)
+    // Unified /people route renders cleanly
     await page.goto("/people");
     await expect(
       page.getByRole("heading", { name: "People", exact: true }),
@@ -26,7 +26,7 @@ test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id
     const adminRow = page.locator("tbody tr").filter({ hasText: ADMIN_EMAIL });
     await expect(adminRow).toBeVisible();
 
-    // Verify self-profile shows "Sign-in activity", while another person's profile omits it
+    // Verify "Sign-in activity" appears on /settings and is omitted from /persons/:id
     const [meId, otherPersonId] = await page.evaluate(async () => {
       const meRes = await fetch("/api/v1/persons/me");
       const me = (await meRes.json()) as { id: string };
@@ -38,10 +38,14 @@ test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id
       return [me.id, other] as const;
     });
 
-    await page.goto(`/persons/${meId}`);
+    await page.goto("/settings");
     await expect(
       page.getByRole("heading", { name: "Sign-in activity" }),
     ).toBeVisible();
+    await page.goto(`/persons/${meId}`);
+    await expect(
+      page.getByRole("heading", { name: "Sign-in activity" }),
+    ).toHaveCount(0);
 
     if (otherPersonId) {
       await page.goto(`/persons/${otherPersonId}`);
@@ -51,7 +55,7 @@ test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id
       ).toHaveCount(0);
     }
 
-    // Legacy redirect check: /manage/people -> /people
+    // Direct /people navigation remains on /people for ADMIN
     await page.goto("/people");
     await expect(page).toHaveURL(/\/people$/);
 
@@ -98,6 +102,9 @@ test.describe("Audit logs, RBAC 403 isolation, unified /people, and /persons/:id
     await expect(page).toHaveURL("/");
 
     await page.goto("/imports");
+    await expect(page).toHaveURL("/");
+
+    await page.goto("/people");
     await expect(page).toHaveURL("/");
 
     await switchRole(page, "ADMIN");

@@ -17,7 +17,7 @@ func (s *Server) ListAcademicGroupSubBatches(ctx context.Context, request ListAc
 	if !ok {
 		return ListAcademicGroupSubBatches401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
-	items, err := s.academic.ListSubBatches(ctx, session, request.Slug)
+	res, err := s.academic.ListSubBatches(ctx, session, request.Slug)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -32,11 +32,14 @@ func (s *Server) ListAcademicGroupSubBatches(ctx context.Context, request ListAc
 			return nil, err
 		}
 	}
-	out := make([]AcademicSubBatch, 0, len(items))
-	for _, sb := range items {
+	out := make([]AcademicSubBatch, 0, len(res.Items))
+	for _, sb := range res.Items {
 		out = append(out, toAPIAcademicSubBatch(sb))
 	}
-	return ListAcademicGroupSubBatches200JSONResponse{Items: out}, nil
+	return ListAcademicGroupSubBatches200JSONResponse{
+		Items:                  out,
+		UnassignedStudentCount: res.UnassignedStudentCount,
+	}, nil
 }
 
 func (s *Server) CreateAcademicGroupSubBatch(ctx context.Context, request CreateAcademicGroupSubBatchRequestObject) (CreateAcademicGroupSubBatchResponseObject, error) {

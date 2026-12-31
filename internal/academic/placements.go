@@ -22,7 +22,11 @@ import (
 )
 
 // GetAcademicGroupRoster resolves the academic group by slug, enforces visibility, and returns its roster.
+// STUDENT role is strictly blocked (403 FORBIDDEN) from reading cohort rosters.
 func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.SessionPrincipal, slug string) (AcademicGroupRoster, error) {
+	if viewer.ActiveRole == auth.RoleStudent {
+		return AcademicGroupRoster{}, forbiddenError("Students cannot view cohort rosters")
+	}
 	cfg, err := s.loadHierarchyConfig(ctx, s.queries)
 	if err != nil {
 		return AcademicGroupRoster{}, err
@@ -73,6 +77,11 @@ func (s *Service) GetAcademicGroupRoster(ctx context.Context, viewer auth.Sessio
 			SubBatch:         subBatch,
 		})
 	}
+	unassignedCount, err := s.queries.CountUnassignedStudentsInAcademicGroup(ctx, pgutil.UUID(group.ID))
+	if err != nil {
+		return AcademicGroupRoster{}, fmt.Errorf("count unassigned students: %w", err)
+	}
+	group.UnassignedStudentCount = int(unassignedCount)
 	return AcademicGroupRoster{
 		Group:   group,
 		Members: members,
@@ -958,11 +967,18 @@ func (s *Service) classifyPromoteTargets(
 		if lookupErr != nil {
 			return nil, fmt.Errorf("lookup target academic groups: %w", lookupErr)
 		}
+		existingGroups := make([]AcademicGroup, 0, len(existingRows))
 		for _, row := range existingRows {
 			grp, mapErr := ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, row.ActiveStudentCount, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
 			if mapErr != nil {
 				return nil, mapErr
 			}
+			existingGroups = append(existingGroups, grp)
+		}
+		if popErr := populateUnassignedStudentCounts(ctx, s.queries, existingGroups); popErr != nil {
+			return nil, popErr
+		}
+		for _, grp := range existingGroups {
 			existingByKey[grp.CanonicalKey] = grp
 		}
 	}

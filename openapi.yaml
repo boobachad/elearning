@@ -300,6 +300,7 @@ paths:
           schema:
             type: integer
             minimum: 0
+            maximum: 2147483647
             default: 0
       responses:
         "200":
@@ -761,6 +762,13 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/GroupLifecycleFilter"
+        - name: subject_id
+          in: query
+          required: false
+          description: Filter academic groups mapped to this subject
+          schema:
+            type: string
+            format: uuid
         - name: has_active_students
           in: query
           required: false
@@ -929,6 +937,13 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/GroupLifecycleFilter"
+        - name: subject_id
+          in: query
+          required: false
+          description: Filter distinct tier options to academic groups mapped to this subject
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: Distinct values and null availability per configured tier
@@ -2511,7 +2526,7 @@ paths:
   /api/v1/subjects/{id}:
     patch:
       operationId: updateSubject
-      summary: Update canonical subject name
+      summary: Update subject code and title
       parameters:
         - name: id
           in: path
@@ -2552,6 +2567,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Subject not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate subject_code
           content:
             application/json:
               schema:
@@ -3049,6 +3070,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Session or group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Session participants changed concurrently
           content:
             application/json:
               schema:
@@ -3932,6 +3959,384 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+
+  /api/v1/attendance/statuses:
+    get:
+      operationId: listAttendanceStatuses
+      summary: List attendance statuses
+      parameters:
+        - name: include_inactive
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Attendance statuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttendanceStatusListResponse"
+        "400":
+          description: Invalid request parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createAttendanceStatus
+      summary: Create a custom attendance status (ADMIN/MANAGEMENT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAttendanceStatusRequest"
+      responses:
+        "201":
+          description: Attendance status created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttendanceStatus"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate status code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/attendance/statuses/{id}:
+    patch:
+      operationId: updateAttendanceStatus
+      summary: Update a custom or system attendance status (ADMIN/MANAGEMENT)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAttendanceStatusRequest"
+      responses:
+        "200":
+          description: Attendance status updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttendanceStatus"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Status not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{id}/attendance:
+    get:
+      operationId: getSessionAttendance
+      summary: Get eligible roll-call roster and marks for a teaching session (Staff only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session attendance roll-call state and roster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAttendanceResponse"
+        "400":
+          description: Invalid request parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    put:
+      operationId: saveSessionAttendance
+      summary: Bulk upsert or unmark attendance for a teaching session
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveSessionAttendanceRequest"
+      responses:
+        "200":
+          description: Updated session attendance state and roster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAttendanceResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session or attendance status not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Session locked or conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/sessions/{id}/my-attendance:
+    get:
+      operationId: getMySessionAttendance
+      summary: Get authenticated student's own attendance status for a session
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Student attendance status for session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentSessionAttendanceResponse"
+        "400":
+          description: Invalid request parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/students/me/attendance:
+    get:
+      operationId: getMyAttendanceSummary
+      summary: Get authenticated student's raw-count attendance summary and taken session history
+      parameters:
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: academic_group_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Student attendance summary and history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentAttendanceSummaryResponse"
+        "400":
+          description: Invalid request parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/academic-groups/{slug}/attendance:
+    get:
+      operationId: getAcademicGroupAttendance
+      summary: Get paginated cohort attendance matrix (Staff only)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: sub_batch_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Cohort attendance matrix
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CohortAttendanceResponse"
+        "400":
+          description: Invalid query parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Academic group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -4577,6 +4982,7 @@ components:
         - effective_from
         - closed_at
         - active_student_count
+        - unassigned_student_count
         - lifecycle_state
         - created_at
         - updated_at
@@ -4606,6 +5012,9 @@ components:
           format: date-time
           nullable: true
         active_student_count:
+          type: integer
+          minimum: 0
+        unassigned_student_count:
           type: integer
           minimum: 0
         lifecycle_state:
@@ -4820,6 +5229,7 @@ components:
         - effective_from
         - closed_at
         - active_student_count
+        - unassigned_student_count
         - lifecycle_state
         - created_at
         - updated_at
@@ -4851,6 +5261,9 @@ components:
           format: date-time
           nullable: true
         active_student_count:
+          type: integer
+          minimum: 0
+        unassigned_student_count:
           type: integer
           minimum: 0
         lifecycle_state:
@@ -5045,11 +5458,15 @@ components:
       additionalProperties: false
       required:
         - items
+        - unassigned_student_count
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/AcademicSubBatch"
+        unassigned_student_count:
+          type: integer
+          minimum: 0
 
     CreateSubBatchRequest:
       type: object
@@ -5729,6 +6146,8 @@ components:
       required:
         - name
       properties:
+        subject_code:
+          type: string
         name:
           type: string
 
@@ -5810,6 +6229,24 @@ components:
           type: string
         group_type:
           $ref: "#/components/schemas/SessionGroupType"
+        sub_batch:
+          allOf:
+            - $ref: "#/components/schemas/SubBatchRef"
+          nullable: true
+
+    SessionAcademicAudienceInput:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_id
+      properties:
+        academic_group_id:
+          type: string
+          format: uuid
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
 
     TeachingSessionSummary:
       type: object
@@ -5848,10 +6285,6 @@ components:
           nullable: true
         subject_name:
           type: string
-          nullable: true
-        sub_batch:
-          allOf:
-            - $ref: "#/components/schemas/SubBatchRef"
           nullable: true
         instructor_id:
           type: string
@@ -6078,10 +6511,6 @@ components:
         subject_name:
           type: string
           nullable: true
-        sub_batch:
-          allOf:
-            - $ref: "#/components/schemas/SubBatchRef"
-          nullable: true
         instructor_id:
           type: string
           format: uuid
@@ -6134,20 +6563,15 @@ components:
           type: string
           format: uuid
           nullable: true
-        academic_group_ids:
+        audiences:
           type: array
           items:
-            type: string
-            format: uuid
+            $ref: "#/components/schemas/SessionAcademicAudienceInput"
         special_group_ids:
           type: array
           items:
             type: string
             format: uuid
-        sub_batch_id:
-          type: string
-          format: uuid
-          nullable: true
 
     UpdateSessionRequest:
       type: object
@@ -6162,11 +6586,10 @@ components:
       type: object
       additionalProperties: false
       properties:
-        academic_group_ids:
+        audiences:
           type: array
           items:
-            type: string
-            format: uuid
+            $ref: "#/components/schemas/SessionAcademicAudienceInput"
         special_group_ids:
           type: array
           items:
@@ -7105,3 +7528,453 @@ components:
           items:
             type: string
             format: uuid
+
+    AttendanceStatusTone:
+      type: string
+      enum:
+        - positive
+        - negative
+        - warning
+        - neutral
+
+    SessionAttendanceState:
+      type: string
+      enum:
+        - NOT_TAKEN
+        - TAKEN
+
+    AttendanceStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - label
+        - tone
+        - display_order
+        - is_system
+        - is_active
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        label:
+          type: string
+        tone:
+          $ref: "#/components/schemas/AttendanceStatusTone"
+        display_order:
+          type: integer
+        is_system:
+          type: boolean
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AttendanceStatusRef:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - label
+        - tone
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        label:
+          type: string
+        tone:
+          $ref: "#/components/schemas/AttendanceStatusTone"
+
+    AttendanceStatusListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttendanceStatus"
+
+    CreateAttendanceStatusRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - label
+        - tone
+      properties:
+        code:
+          type: string
+          pattern: "^[A-Z0-9_]{2,32}$"
+        label:
+          type: string
+          minLength: 1
+          maxLength: 48
+        tone:
+          $ref: "#/components/schemas/AttendanceStatusTone"
+        display_order:
+          type: integer
+
+    UpdateAttendanceStatusRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - tone
+        - display_order
+        - is_active
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 48
+        tone:
+          $ref: "#/components/schemas/AttendanceStatusTone"
+        display_order:
+          type: integer
+        is_active:
+          type: boolean
+
+    SessionAttendanceStudentRow:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - name
+        - email
+        - enrollment_number
+        - note
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        enrollment_number:
+          type: string
+        academic_group_id:
+          type: string
+          format: uuid
+          nullable: true
+        academic_group_label:
+          type: string
+          nullable: true
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
+        sub_batch_name:
+          type: string
+          nullable: true
+        special_group_id:
+          type: string
+          format: uuid
+          nullable: true
+        special_group_name:
+          type: string
+          nullable: true
+        status_id:
+          type: string
+          format: uuid
+          nullable: true
+        status_code:
+          type: string
+          nullable: true
+        status_label:
+          type: string
+          nullable: true
+        status_tone:
+          allOf:
+            - $ref: "#/components/schemas/AttendanceStatusTone"
+          nullable: true
+        note:
+          type: string
+        marked_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    SessionAttendanceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - session_id
+        - lifecycle_state
+        - state
+        - statuses
+        - students
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        lifecycle_state:
+          $ref: "#/components/schemas/SessionLifecycleState"
+        state:
+          $ref: "#/components/schemas/SessionAttendanceState"
+        taken_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttendanceStatus"
+        students:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionAttendanceStudentRow"
+
+    SessionAttendanceMarkInput:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - status_id
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        status_id:
+          type: string
+          format: uuid
+        note:
+          type: string
+          maxLength: 240
+
+    SaveSessionAttendanceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - marks
+      properties:
+        marks:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionAttendanceMarkInput"
+        remove_student_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        override_reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          nullable: true
+
+    StudentSessionAttendanceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - taken
+      properties:
+        taken:
+          type: boolean
+        status:
+          allOf:
+            - $ref: "#/components/schemas/AttendanceStatusRef"
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        marked_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    AttendanceStatusCount:
+      type: object
+      additionalProperties: false
+      required:
+        - status_id
+        - code
+        - label
+        - tone
+        - display_order
+        - count
+        - percentage
+      properties:
+        status_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        label:
+          type: string
+        tone:
+          $ref: "#/components/schemas/AttendanceStatusTone"
+        display_order:
+          type: integer
+        count:
+          type: integer
+          minimum: 0
+        percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+
+    StudentAttendanceHistoryItem:
+      type: object
+      additionalProperties: false
+      required:
+        - session_id
+        - session_anchor_id
+        - session_slug
+        - session_title
+        - group_type
+        - started_at
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        session_anchor_id:
+          type: string
+        session_slug:
+          type: string
+        session_title:
+          type: string
+        group_type:
+          $ref: "#/components/schemas/SessionGroupType"
+        subject_id:
+          type: string
+          format: uuid
+          nullable: true
+        subject_code:
+          type: string
+          nullable: true
+        subject_name:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          allOf:
+            - $ref: "#/components/schemas/AttendanceStatusRef"
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        marked_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    StudentAttendanceSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - sessions_conducted
+        - status_counts
+        - sessions
+      properties:
+        sessions_conducted:
+          type: integer
+          minimum: 0
+        status_counts:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttendanceStatusCount"
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentAttendanceHistoryItem"
+
+    CohortAttendanceStudentRow:
+      type: object
+      additionalProperties: false
+      required:
+        - student_id
+        - name
+        - email
+        - enrollment_number
+        - sessions_conducted
+        - status_counts
+      properties:
+        student_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        enrollment_number:
+          type: string
+        sub_batch_id:
+          type: string
+          format: uuid
+          nullable: true
+        sub_batch_name:
+          type: string
+          nullable: true
+        sessions_conducted:
+          type: integer
+          minimum: 0
+        status_counts:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttendanceStatusCount"
+
+    CohortAttendanceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_group_id
+        - academic_group_slug
+        - academic_group_label
+        - unassigned_student_count
+        - statuses
+        - items
+        - total_count
+        - limit
+        - offset
+      properties:
+        academic_group_id:
+          type: string
+          format: uuid
+        academic_group_slug:
+          type: string
+        academic_group_label:
+          type: string
+        unassigned_student_count:
+          type: integer
+          minimum: 0
+        statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttendanceStatus"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CohortAttendanceStudentRow"
+        total_count:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+        offset:
+          type: integer

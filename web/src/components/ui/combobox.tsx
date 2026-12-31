@@ -32,7 +32,7 @@ export interface ComboboxProps {
   debounceMs?: number;
   placeholder?: string;
   helperText?: string | undefined;
-  errorText?: string;
+  errorText?: string | undefined;
   disabled?: boolean;
   required?: boolean;
   clearable?: boolean;
@@ -135,12 +135,12 @@ export function Combobox({
       .join(" ") || undefined;
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <label htmlFor={id} className="block text-sm font-medium text-ink-strong">
         {label}
       </label>
 
-      <div className="relative flex items-center">
+      <div className="relative flex min-w-0 items-center">
         <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger asChild>
             <button
@@ -154,7 +154,7 @@ export function Combobox({
               aria-describedby={describedBy}
               disabled={disabled}
               className={cn(
-                "flex h-9 w-full items-center justify-between rounded-sm border bg-surface pl-2.5 text-left text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:bg-surface-muted disabled:text-ink-muted",
+                "flex h-9 w-full min-w-0 items-center justify-between rounded-sm border bg-surface pl-2.5 text-left text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:bg-surface-muted disabled:text-ink-muted",
                 clearable && value !== "" && !disabled ? "pr-14" : "pr-8",
                 errorText
                   ? "border-status-red-border"
@@ -162,7 +162,10 @@ export function Combobox({
               )}
             >
               <span
-                className={cn("truncate", !selectedLabel && "text-ink-muted")}
+                className={cn(
+                  "min-w-0 flex-1 truncate",
+                  !selectedLabel && "text-ink-muted",
+                )}
               >
                 {selectedLabel || placeholder}
               </span>
@@ -229,10 +232,7 @@ export function Combobox({
                           <span className="truncate">{opt.label}</span>
                         </div>
                         {opt.hint ? (
-                          <span
-                            aria-hidden="true"
-                            className="ml-2 shrink-0 text-xs tabular-nums text-ink-muted"
-                          >
+                          <span className="ml-2 shrink-0 text-xs tabular-nums text-ink-muted">
                             {opt.hint}
                           </span>
                         ) : null}

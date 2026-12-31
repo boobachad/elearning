@@ -91,7 +91,6 @@ export function PlacementDialog({
       }
       return res.data.items.filter((p) => p.roles.includes("STUDENT"));
     },
-    retry: false,
   });
 
   const openGroupsQuery = useQuery({
@@ -114,7 +113,7 @@ export function PlacementDialog({
         throw toApiRequestError(
           res.response.status,
           res.error,
-          "Unable to load OPEN academic groups.",
+          "Unable to load open academic groups.",
         );
       }
       const openItems = res.data.items.filter(
@@ -124,7 +123,6 @@ export function PlacementDialog({
         ? openItems
         : openItems.filter((g) => g.id !== group.id);
     },
-    retry: false,
   });
 
   const targetSubBatchSlug = useMemo(() => {
@@ -152,7 +150,7 @@ export function PlacementDialog({
   const subBatchesQuery = useQuery({
     queryKey: ["academic-group", targetSubBatchSlug, "sub-batches"],
     enabled: Boolean(targetSubBatchSlug),
-    queryFn: async (): Promise<AcademicSubBatch[]> => {
+    queryFn: async ({ signal }): Promise<AcademicSubBatch[]> => {
       if (!targetSubBatchSlug) {
         return [];
       }
@@ -160,6 +158,7 @@ export function PlacementDialog({
         "/api/v1/academic-groups/{slug}/sub-batches",
         {
           params: { path: { slug: targetSubBatchSlug } },
+          signal,
         },
       );
       if (res.error || !res.data) {
@@ -171,7 +170,6 @@ export function PlacementDialog({
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const studentOptions = useMemo<ComboboxOption[]>(() => {
@@ -321,7 +319,7 @@ export function PlacementDialog({
       (state.kind === "progression" || state.kind === "correction") &&
       !targetGroupId
     ) {
-      setErrorMessage("Select a target OPEN academic group.");
+      setErrorMessage("Select a target open academic group.");
       return;
     }
 
@@ -340,11 +338,14 @@ export function PlacementDialog({
       <DialogContent
         showCloseButton={false}
         aria-labelledby="placement-dialog-title"
-        className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Manage student placement in this academic group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -367,7 +368,7 @@ export function PlacementDialog({
           {state.kind === "correction" ? (
             <AlertBanner
               variant="info"
-              message={`Reassigns the current placement in place while keeping started_at (${formatIsoDate(state.member.started_at)}).`}
+              message={`Reassigns the current placement in place while keeping the original start date (${formatIsoDate(state.member.started_at)}).`}
             />
           ) : null}
 
@@ -414,7 +415,7 @@ export function PlacementDialog({
                   setSelectedSubBatchId("");
                   setClearSubBatch(false);
                 }}
-                placeholder="Select OPEN target group"
+                placeholder="Select open target group"
                 required={true}
               />
             ) : null}
@@ -518,13 +519,15 @@ export function PlacementDialog({
                     : "bg-primary hover:bg-primary-hover"
                 }`}
               >
-                {state.kind === "place"
-                  ? "Place student"
-                  : state.kind === "progression"
-                    ? "Run progression"
-                    : state.kind === "correction"
-                      ? "Apply correction"
-                      : "Conclude placement"}
+                {submitting
+                  ? "Saving…"
+                  : state.kind === "place"
+                    ? "Place student"
+                    : state.kind === "progression"
+                      ? "Run progression"
+                      : state.kind === "correction"
+                        ? "Apply correction"
+                        : "Conclude placement"}
               </button>
             </div>
           </form>

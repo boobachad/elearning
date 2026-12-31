@@ -250,10 +250,14 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 		t.Fatalf("expected 200 progression transition, got %d (%s)", res.status, res.body)
 	}
 
-	// Student sees both g1 (historical) and g2 (active) in detail and /persons/me.
-	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/roster", nil, &stuCookies)
+	// Student sees g1 (historical) detail (200), but is blocked (403 FORBIDDEN) from peer cohort roster.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug, nil, &stuCookies)
 	if res.status != http.StatusOK {
-		t.Fatalf("expected 200 historical group roster for student, got %d (%s)", res.status, res.body)
+		t.Fatalf("expected 200 historical group detail for student, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/"+g1.Slug+"/roster", nil, &stuCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 group roster for student, got %d (%s)", res.status, res.body)
 	}
 
 	// Subject creation, SUBJECT_NAME_MISMATCH, map-groups, and bulk-close.
@@ -316,6 +320,16 @@ func TestAcademicHierarchyGroupsPlacementsAndVisibilityHTTP(t *testing.T) {
 	}, &mgmtCookies)
 	if res.status != http.StatusOK {
 		t.Fatalf("expected 200 add student to special group, got %d (%s)", res.status, res.body)
+	}
+
+	// Active special-group STUDENT receives 200 on GET /api/v1/special-groups/{slug} with members: [] (privacy lockdown).
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/special-groups/"+sg.Slug, nil, &stuCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 for active STUDENT on special group, got %d (%s)", res.status, res.body)
+	}
+	sgStuDetail := decodeJSON[api.SpecialGroupDetail](t, res.body)
+	if len(sgStuDetail.Members) != 0 {
+		t.Fatalf("expected empty members list for STUDENT on special group, got %d", len(sgStuDetail.Members))
 	}
 
 	// Check student dashboard counts via GET /api/v1/persons/{id} (2 AcademicGroups, 1 SpecialGroup).
@@ -700,6 +714,71 @@ func TestAcademicGroupsResolvePaginationTierCountsAndSubjectsAPI(t *testing.T) {
 	fullSubj := decodeJSON[api.SubjectListResponse](t, res.body)
 	if len(fullSubj.Items) != 1 || fullSubj.Items[0].MappedGroupCount != 2 || fullSubj.Items[0].AcademicGroupIds == nil || len(*fullSubj.Items[0].AcademicGroupIds) != 2 {
 		t.Fatalf("expected academic_group_ids populated with include_group_ids=true, got %+v", fullSubj)
+	}
+
+	// Filter GET /academic-groups and /academic-groups/tier-options by subject_id.
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/subjects", map[string]any{
+		"subject_code": "CS102",
+		"name":         "Systems",
+	}, &mgmtCookies)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create subject CS102: %d (%s)", res.status, res.body)
+	}
+	subjOnly := decodeJSON[api.Subject](t, res.body)
+
+	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/academic-groups/bulk-map-subjects", map[string]any{
+		"subject_ids":        []string{uuid.UUID(subjOnly.Id).String()},
+		"academic_group_ids": []string{uuid.UUID(g1.Id).String()},
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("bulk-map CS102: %d (%s)", res.status, res.body)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups?subject_id="+uuid.UUID(subjOnly.Id).String(), nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("list academic groups by subject_id: %d (%s)", res.status, res.body)
+	}
+	filteredGroups := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if filteredGroups.TotalCount != 1 || len(filteredGroups.Items) != 1 || filteredGroups.Items[0].Id != g1.Id {
+		t.Fatalf("expected only g1 for CS102, got %+v", filteredGroups)
+	}
+
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups/tier-options?subject_id="+uuid.UUID(subjOnly.Id).String(), nil, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("tier options by subject_id: %d (%s)", res.status, res.body)
+	}
+	filteredOpts := decodeJSON[api.TierOptionsResponse](t, res.body)
+	if len(filteredOpts.Levels) < 2 || filteredOpts.Levels[1].Key != "branch" || filteredOpts.Levels[1].HasNone {
+		t.Fatalf("expected branch tier options scoped to g1 only, got %+v", filteredOpts)
+	}
+	// Unallocated student still sees 0 groups even when filtering by a valid subject_id.
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/academic-groups?subject_id="+uuid.UUID(subjOnly.Id).String(), nil, &stuCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("student list academic groups by subject_id: %d (%s)", res.status, res.body)
+	}
+	stuFiltered := decodeJSON[api.AcademicGroupListResponse](t, res.body)
+	if stuFiltered.TotalCount != 0 || len(stuFiltered.Items) != 0 {
+		t.Fatalf("expected 0 groups for unallocated student with subject_id filter, got %+v", stuFiltered)
+	}
+
+	// PATCH /subjects/{id} edits both code and title, and rejects duplicate code with 409.
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/subjects/"+uuid.UUID(subjOnly.Id).String(), map[string]any{
+		"subject_code": "cs101",
+		"name":         "Systems II",
+	}, &mgmtCookies)
+	if res.status != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate subject_code patch, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodPatch, srv.URL+"/api/v1/subjects/"+uuid.UUID(subjOnly.Id).String(), map[string]any{
+		"subject_code": "CS102A",
+		"name":         "Systems II",
+	}, &mgmtCookies)
+	if res.status != http.StatusOK {
+		t.Fatalf("expected 200 on subject code+title patch, got %d (%s)", res.status, res.body)
+	}
+	patchedSubj := decodeJSON[api.Subject](t, res.body)
+	if patchedSubj.SubjectCode != "CS102A" || patchedSubj.Name != "Systems II" || patchedSubj.MappedGroupCount != 1 {
+		t.Fatalf("unexpected patched subject: %+v", patchedSubj)
 	}
 }
 

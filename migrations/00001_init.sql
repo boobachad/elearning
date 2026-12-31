@@ -181,13 +181,17 @@ CREATE UNIQUE INDEX uq_special_groups_name_lower ON special_groups (lower(name))
 CREATE INDEX idx_special_groups_name_trgm ON special_groups USING GIN (name gin_trgm_ops);
 
 CREATE TABLE special_group_memberships (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     special_group_id UUID NOT NULL REFERENCES special_groups(id) ON DELETE CASCADE,
     person_id UUID NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
     joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (special_group_id, person_id)
+    ended_at TIMESTAMPTZ,
+    CHECK (ended_at IS NULL OR ended_at > joined_at)
 );
 
+CREATE UNIQUE INDEX uq_special_group_memberships_active ON special_group_memberships (special_group_id, person_id) WHERE ended_at IS NULL;
 CREATE INDEX idx_special_group_memberships_person ON special_group_memberships (person_id);
+CREATE INDEX idx_special_group_memberships_active ON special_group_memberships (special_group_id) WHERE ended_at IS NULL;
 
 CREATE TABLE special_group_instructor_allocations (
     special_group_id UUID NOT NULL REFERENCES special_groups(id) ON DELETE CASCADE,
@@ -230,7 +234,6 @@ CREATE TABLE teaching_sessions (
     ended_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    sub_batch_id UUID REFERENCES academic_sub_batches(id) ON DELETE RESTRICT,
     CHECK ((group_type = 'ACADEMIC' AND subject_id IS NOT NULL) OR group_type = 'SPECIAL'),
     CHECK (ended_at IS NULL OR ended_at >= started_at)
 );
@@ -238,25 +241,84 @@ CREATE TABLE teaching_sessions (
 CREATE INDEX idx_teaching_sessions_instructor ON teaching_sessions (instructor_id);
 CREATE INDEX idx_teaching_sessions_subject ON teaching_sessions (subject_id) WHERE subject_id IS NOT NULL;
 CREATE INDEX idx_teaching_sessions_live ON teaching_sessions (ended_at) WHERE ended_at IS NULL;
-CREATE INDEX idx_teaching_sessions_sub_batch ON teaching_sessions (sub_batch_id) WHERE sub_batch_id IS NOT NULL;
 CREATE INDEX idx_teaching_sessions_started_at ON teaching_sessions (started_at DESC, created_at DESC);
 CREATE INDEX idx_teaching_sessions_ended_at ON teaching_sessions (ended_at DESC) WHERE ended_at IS NOT NULL;
 
 CREATE TABLE session_groups (
-    session_id UUID NOT NULL REFERENCES teaching_sessions(id) ON DELETE CASCADE,
-    group_type TEXT NOT NULL CHECK (group_type IN ('ACADEMIC', 'SPECIAL')),
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id        UUID NOT NULL REFERENCES teaching_sessions(id) ON DELETE CASCADE,
+    group_type        TEXT NOT NULL CHECK (group_type IN ('ACADEMIC', 'SPECIAL')),
     academic_group_id UUID REFERENCES academic_groups(id) ON DELETE RESTRICT,
-    special_group_id UUID REFERENCES special_groups(id) ON DELETE RESTRICT,
+    sub_batch_id      UUID,
+    special_group_id  UUID REFERENCES special_groups(id) ON DELETE RESTRICT,
+    added_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_session_groups_sub_batch_group
+        FOREIGN KEY (sub_batch_id, academic_group_id)
+        REFERENCES academic_sub_batches(id, academic_group_id) ON DELETE RESTRICT,
     CHECK (
         (group_type = 'ACADEMIC' AND academic_group_id IS NOT NULL AND special_group_id IS NULL)
-        OR (group_type = 'SPECIAL' AND special_group_id IS NOT NULL AND academic_group_id IS NULL)
+        OR
+        (group_type = 'SPECIAL' AND special_group_id IS NOT NULL AND academic_group_id IS NULL AND sub_batch_id IS NULL)
     )
 );
 
-CREATE UNIQUE INDEX uq_session_groups_academic ON session_groups (session_id, academic_group_id) WHERE academic_group_id IS NOT NULL;
-CREATE UNIQUE INDEX uq_session_groups_special ON session_groups (session_id, special_group_id) WHERE special_group_id IS NOT NULL;
-CREATE INDEX idx_session_groups_academic_group ON session_groups (academic_group_id) WHERE academic_group_id IS NOT NULL;
-CREATE INDEX idx_session_groups_special_group ON session_groups (special_group_id) WHERE special_group_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_session_groups_academic_whole
+    ON session_groups (session_id, academic_group_id)
+    WHERE group_type = 'ACADEMIC' AND sub_batch_id IS NULL;
+
+CREATE UNIQUE INDEX uq_session_groups_academic_sub_batch
+    ON session_groups (session_id, academic_group_id, sub_batch_id)
+    WHERE group_type = 'ACADEMIC' AND sub_batch_id IS NOT NULL;
+
+CREATE UNIQUE INDEX uq_session_groups_special
+    ON session_groups (session_id, special_group_id)
+    WHERE group_type = 'SPECIAL';
+
+CREATE INDEX idx_session_groups_academic_active
+    ON session_groups (academic_group_id, sub_batch_id, session_id)
+    WHERE group_type = 'ACADEMIC';
+
+CREATE INDEX idx_session_groups_special_group
+    ON session_groups (special_group_id)
+    WHERE special_group_id IS NOT NULL;
+
+CREATE TABLE attendance_statuses (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code          TEXT NOT NULL UNIQUE CHECK (code ~ '^[A-Z0-9_]{2,32}$' AND code <> 'UNMARKED'),
+    label         TEXT NOT NULL CHECK (char_length(trim(label)) BETWEEN 1 AND 48),
+    tone          TEXT NOT NULL DEFAULT 'neutral' CHECK (tone IN ('positive', 'negative', 'warning', 'neutral')),
+    display_order INT NOT NULL DEFAULT 100,
+    is_system     BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO attendance_statuses (code, label, tone, display_order, is_system, is_active) VALUES
+    ('PRESENT', 'Present', 'positive', 1, TRUE, TRUE),
+    ('ABSENT',  'Absent',  'negative', 2, TRUE, TRUE);
+
+CREATE TABLE session_attendance_states (
+    session_id      UUID PRIMARY KEY REFERENCES teaching_sessions(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL DEFAULT 'NOT_TAKEN' CHECK (status IN ('NOT_TAKEN', 'TAKEN')),
+    taken_at        TIMESTAMPTZ,
+    taken_by        UUID REFERENCES persons(id) ON DELETE RESTRICT,
+    last_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_updated_by UUID REFERENCES persons(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE session_attendance (
+    session_id   UUID NOT NULL REFERENCES teaching_sessions(id) ON DELETE CASCADE,
+    student_id   UUID NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,
+    status_id    UUID NOT NULL REFERENCES attendance_statuses(id) ON DELETE RESTRICT,
+    note         TEXT NOT NULL DEFAULT '' CHECK (char_length(note) <= 240),
+    marked_by    UUID NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,
+    marked_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (session_id, student_id)
+);
+
+CREATE INDEX idx_session_attendance_student ON session_attendance (student_id, session_id);
+CREATE INDEX idx_session_attendance_status  ON session_attendance (session_id, status_id);
 
 CREATE TABLE session_text_blocks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -352,14 +414,14 @@ CREATE TRIGGER trg_audit_logs_no_truncate
     FOR EACH STATEMENT
     EXECUTE FUNCTION prevent_audit_log_mutation();
 
-CREATE INDEX IF NOT EXISTS idx_file_objects_uploaded_by
+CREATE INDEX idx_file_objects_uploaded_by
     ON file_objects (uploaded_by);
 
-CREATE INDEX IF NOT EXISTS idx_file_objects_replace_file_id
+CREATE INDEX idx_file_objects_replace_file_id
     ON file_objects (replace_file_id)
     WHERE replace_file_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_audit_logs_operation_pattern
+CREATE INDEX idx_audit_logs_operation_pattern
     ON audit_logs (operation text_pattern_ops);
 
 ALTER TABLE audit_logs
@@ -417,6 +479,9 @@ DROP TABLE IF EXISTS audit_logs;
 DROP TABLE IF EXISTS file_objects;
 DROP TABLE IF EXISTS material_sections;
 DROP TABLE IF EXISTS session_text_blocks;
+DROP TABLE IF EXISTS session_attendance;
+DROP TABLE IF EXISTS session_attendance_states;
+DROP TABLE IF EXISTS attendance_statuses;
 DROP TABLE IF EXISTS session_groups;
 DROP TABLE IF EXISTS teaching_sessions;
 DROP TABLE IF EXISTS subject_academic_groups;

@@ -33,6 +33,7 @@ export function SpecialGroupAssignDialog({
 }) {
   const [selectedId, setSelectedId] = useState("");
   const [personSearch, setPersonSearch] = useState("");
+  const [fieldError, setFieldError] = useState<string | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const existingMemberIds = useMemo(
@@ -48,7 +49,7 @@ export function SpecialGroupAssignDialog({
 
   const peopleQuery = useQuery({
     queryKey: ["people", "special-group-picker", mode, group.id, trimmedSearch],
-    queryFn: async (): Promise<PersonSummary[]> => {
+    queryFn: async ({ signal }): Promise<PersonSummary[]> => {
       const res = await apiClient.GET("/api/v1/people", {
         params: {
           query: {
@@ -58,6 +59,7 @@ export function SpecialGroupAssignDialog({
             offset: 0,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -76,7 +78,6 @@ export function SpecialGroupAssignDialog({
           !existingInstructorIds.has(p.id),
       );
     },
-    retry: false,
   });
 
   const options = useMemo<ComboboxOption[]>(() => {
@@ -140,9 +141,10 @@ export function SpecialGroupAssignDialog({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setFieldError(undefined);
     setErrorMessage(null);
     if (!selectedId) {
-      setErrorMessage(
+      setFieldError(
         mode === "members" ? "Select a person." : "Select an instructor.",
       );
       return;
@@ -163,11 +165,18 @@ export function SpecialGroupAssignDialog({
       <DialogContent
         showCloseButton={false}
         aria-labelledby="special-group-assign-title"
-        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          if (selectedId) event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">
+          {mode === "members"
+            ? "Add special group member"
+            : "Assign instructor"}
+        </DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Search and assign a person to this special group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -201,11 +210,16 @@ export function SpecialGroupAssignDialog({
               options={options}
               onQueryChange={setPersonSearch}
               isLoading={peopleQuery.isFetching}
-              onChange={setSelectedId}
+              onChange={(nextId) => {
+                setSelectedId(nextId);
+                if (nextId) setFieldError(undefined);
+                setErrorMessage(null);
+              }}
+              errorText={fieldError}
               placeholder={
                 mode === "members"
                   ? "Search active person"
-                  : "Search FACULTY or GUEST_INSTRUCTOR"
+                  : "Search Faculty or Guest Instructor"
               }
               required={true}
             />
@@ -224,7 +238,13 @@ export function SpecialGroupAssignDialog({
                 disabled={submitting}
                 className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
               >
-                {mode === "members" ? "Add member" : "Assign instructor"}
+                {submitting
+                  ? mode === "members"
+                    ? "Adding…"
+                    : "Assigning…"
+                  : mode === "members"
+                    ? "Add member"
+                    : "Assign instructor"}
               </button>
             </div>
           </form>

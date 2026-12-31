@@ -151,10 +151,10 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 
 	// Student cannot create session (403).
 	res := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
-		"title":              "Forbidden Session",
-		"group_type":         "ACADEMIC",
-		"subject_id":         sub.ID,
-		"academic_group_ids": []uuid.UUID{ag.ID},
+		"title":      "Forbidden Session",
+		"group_type": "ACADEMIC",
+		"subject_id": sub.ID,
+		"audiences":  []map[string]any{{"academic_group_id": ag.ID}},
 	}, &stuC)
 	if res.status != http.StatusForbidden {
 		t.Fatalf("expected 403 for student creating session, got %d (%s)", res.status, string(res.body))
@@ -162,10 +162,10 @@ func TestSessionAndPortableStorageEndToEndHTTP(t *testing.T) {
 
 	// Faculty starts session via HTTP.
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
-		"title":              "OS Processes",
-		"group_type":         "ACADEMIC",
-		"subject_id":         sub.ID,
-		"academic_group_ids": []uuid.UUID{ag.ID},
+		"title":      "OS Processes",
+		"group_type": "ACADEMIC",
+		"subject_id": sub.ID,
+		"audiences":  []map[string]any{{"academic_group_id": ag.ID}},
 	}, &facC)
 	if res.status != http.StatusCreated {
 		t.Fatalf("expected 201 creating session, got %d (%s)", res.status, string(res.body))
@@ -378,10 +378,10 @@ func TestSessionsPaginationAndCalendarSummaryHTTP(t *testing.T) {
 	// Create 3 sessions at distinct timestamps; 1 LIVE at 2026-05-01T20:00:00Z, 2 ENDED on 2026-05-01T10:00:00Z and 2026-04-30T10:00:00Z.
 	createAt := func(title string, started time.Time, end bool) api.TeachingSessionDetail {
 		res := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
-			"title":              title,
-			"group_type":         "ACADEMIC",
-			"subject_id":         sub.ID,
-			"academic_group_ids": []uuid.UUID{ag.ID},
+			"title":      title,
+			"group_type": "ACADEMIC",
+			"subject_id": sub.ID,
+			"audiences":  []map[string]any{{"academic_group_id": ag.ID}},
 		}, &facC)
 		if res.status != http.StatusCreated {
 			t.Fatalf("create %s: %d (%s)", title, res.status, string(res.body))
@@ -540,19 +540,19 @@ func TestSubBatchSessionsParallelLiveLockAndTenureHTTP(t *testing.T) {
 	// Use adminC (ADMIN has CapSessionCreate & CapSessionParticipantsUpdate) to start parallel A1 & A2 sessions.
 	resA1 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
 		"title": "A1 Lab", "group_type": "ACADEMIC", "subject_id": sub.ID,
-		"academic_group_ids": []uuid.UUID{ag.ID}, "sub_batch_id": sbA1.ID,
+		"audiences": []map[string]any{{"academic_group_id": ag.ID, "sub_batch_id": sbA1.ID}},
 	}, &adminC)
 	if resA1.status != http.StatusCreated {
 		t.Fatalf("expected 201 A1 LIVE session, got %d (%s)", resA1.status, string(resA1.body))
 	}
 	sessA1 := decodeJSON[api.TeachingSessionDetail](t, resA1.body)
-	if sessA1.SubBatch == nil || sessA1.SubBatch.Id != sbA1.ID {
-		t.Fatalf("expected SubBatch A1 on response, got %+v", sessA1.SubBatch)
+	if len(sessA1.Groups) != 1 || sessA1.Groups[0].SubBatch == nil || sessA1.Groups[0].SubBatch.Id != sbA1.ID {
+		t.Fatalf("expected SubBatch A1 on response Groups[0], got %+v", sessA1.Groups)
 	}
 
 	resA2 := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
 		"title": "A2 Lab", "group_type": "ACADEMIC", "subject_id": sub.ID,
-		"academic_group_ids": []uuid.UUID{ag.ID}, "sub_batch_id": sbA2.ID,
+		"audiences": []map[string]any{{"academic_group_id": ag.ID, "sub_batch_id": sbA2.ID}},
 	}, &adminC)
 	if resA2.status != http.StatusCreated {
 		t.Fatalf("expected 201 parallel A2 LIVE session, got %d (%s)", resA2.status, string(resA2.body))
@@ -562,18 +562,18 @@ func TestSubBatchSessionsParallelLiveLockAndTenureHTTP(t *testing.T) {
 	// Whole-group LIVE while A1/A2 are LIVE -> 409 GROUP_ALREADY_LIVE.
 	resWhole := doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
 		"title": "Whole Lecture", "group_type": "ACADEMIC", "subject_id": sub.ID,
-		"academic_group_ids": []uuid.UUID{ag.ID},
+		"audiences": []map[string]any{{"academic_group_id": ag.ID}},
 	}, &adminC)
 	if resWhole.status != http.StatusConflict {
 		t.Fatalf("expected 409 GROUP_ALREADY_LIVE for whole-group alongside A1/A2, got %d (%s)", resWhole.status, string(resWhole.body))
 	}
 
-	// Empty-diff PUT /sessions/{slug}/groups on sub-batch session -> 400 BAD_REQUEST.
+	// Promoting A1 -> Whole A while sibling A2 is LIVE -> 409 GROUP_ALREADY_LIVE.
 	resEdit := doJSONRequest(t, http.MethodPut, srv.URL+"/api/v1/sessions/"+sessA1.Slug+"/groups", map[string]any{
-		"academic_group_ids": []uuid.UUID{ag.ID},
+		"audiences": []map[string]any{{"academic_group_id": ag.ID}},
 	}, &adminC)
-	if resEdit.status != http.StatusBadRequest {
-		t.Fatalf("expected 400 on PUT /groups for sub-batch session, got %d (%s)", resEdit.status, string(resEdit.body))
+	if resEdit.status != http.StatusConflict {
+		t.Fatalf("expected 409 GROUP_ALREADY_LIVE when promoting A1 -> Whole A while A2 is LIVE, got %d (%s)", resEdit.status, string(resEdit.body))
 	}
 
 	// Backdate sessA1 and sessA2 to T-5d (before stu switched A1 -> A2 at T-2d).

@@ -1,6 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
 import {
-  ChevronDown,
   ChevronRight,
   Download,
   Eye,
@@ -24,6 +23,16 @@ import {
 } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
 import { FilePreviewDrawer } from "@/components/FilePreviewDrawer";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -76,6 +85,7 @@ export function MaterialSectionAccordion({
   } | null>(null);
   const [deletingSection, setDeletingSection] =
     useState<MaterialSection | null>(null);
+  const [deletingFile, setDeletingFile] = useState<FileObject | null>(null);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -360,7 +370,7 @@ export function MaterialSectionAccordion({
               setCreatingSectionOpen(true);
               setErrorMessage(null);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+            className="btn-tactile inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
           >
             <FolderPlus className="h-4 w-4" aria-hidden="true" />
             <span>New section</span>
@@ -406,14 +416,14 @@ export function MaterialSectionAccordion({
                   setCreatingSectionOpen(false);
                   setNewSectionName("");
                 }}
-                className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busy || !newSectionName.trim()}
-                className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
               >
                 Create section
               </button>
@@ -462,19 +472,14 @@ export function MaterialSectionAccordion({
                       aria-expanded={isOpen}
                       aria-controls={`section-panel-${section.id}`}
                       onClick={() => toggleSection(section.id)}
-                      className="inline-flex items-center gap-2 text-left text-base font-semibold text-ink-strong hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      className="btn-tactile inline-flex items-center gap-2 text-left text-base font-semibold text-ink-strong hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     >
-                      {isOpen ? (
-                        <ChevronDown
-                          className="h-4 w-4 shrink-0 text-ink-muted"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ChevronRight
-                          className="h-4 w-4 shrink-0 text-ink-muted"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <ChevronRight
+                        className={`h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150 ${
+                          isOpen ? "rotate-90" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
                       <span title={section.name} className="truncate">
                         {section.name}
                       </span>
@@ -499,7 +504,7 @@ export function MaterialSectionAccordion({
                             prev === section.id ? null : section.id,
                           );
                         }}
-                        className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                        className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Add Files</span>
@@ -513,7 +518,7 @@ export function MaterialSectionAccordion({
                           setRenameDraft(section.name);
                           setErrorMessage(null);
                         }}
-                        className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                        className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Rename</span>
@@ -523,7 +528,7 @@ export function MaterialSectionAccordion({
                         disabled={busy}
                         aria-label={`Delete ${section.name}`}
                         onClick={() => setDeletingSection(section)}
-                        className="inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
+                        className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Delete section</span>
@@ -562,14 +567,14 @@ export function MaterialSectionAccordion({
                         setRenamingSectionId(null);
                         setRenameDraft("");
                       }}
-                      className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                      className="btn-tactile inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={busy || !renameDraft.trim()}
-                      className="inline-flex h-9 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                      className="btn-tactile inline-flex h-9 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
                     >
                       Save name
                     </button>
@@ -636,25 +641,28 @@ export function MaterialSectionAccordion({
                       sortedFiles.map((file) => (
                         <div
                           key={file.id}
-                          className="cv-row px-4 py-3 space-y-2"
+                          className="cv-row @container px-4 py-3 space-y-2"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-col gap-2.5 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-3">
                             <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="mono-id text-sm font-medium text-ink-strong break-all">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span
+                                  title={file.filename}
+                                  className="mono-id min-w-0 max-w-full truncate text-sm font-medium text-ink-strong"
+                                >
                                   {file.filename}
                                 </span>
-                                <span className="text-xs tabular-nums text-ink-muted">
+                                <span className="shrink-0 text-xs tabular-nums text-ink-muted">
                                   {formatBytes(file.size_bytes)}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                                 <span
                                   title={file.sha256_hex}
-                                  className="mono-id inline-flex items-center gap-1 rounded-xs border border-status-green-border bg-status-green-soft px-1.5 py-0.5 text-status-green-text"
+                                  className="mono-id inline-flex items-center gap-1 text-ink-muted"
                                 >
                                   <ShieldCheck
-                                    className="h-3 w-3"
+                                    className="h-3 w-3 text-ink-muted"
                                     aria-hidden="true"
                                   />
                                   <span>
@@ -707,7 +715,7 @@ export function MaterialSectionAccordion({
                                         file,
                                       });
                                     }}
-                                    className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                                    className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                                   >
                                     <RefreshCw
                                       className="h-3.5 w-3.5"
@@ -730,7 +738,7 @@ export function MaterialSectionAccordion({
                                           targetSectionId: firstOther.id,
                                         });
                                       }}
-                                      className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                                      className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                                     >
                                       <MoveRight
                                         className="h-3.5 w-3.5"
@@ -745,9 +753,9 @@ export function MaterialSectionAccordion({
                                     disabled={busy}
                                     aria-label={`Delete ${file.filename}`}
                                     onClick={() => {
-                                      void handleDeleteFile(file);
+                                      setDeletingFile(file);
                                     }}
-                                    className="inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
+                                    className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
                                   >
                                     <Trash2
                                       className="h-3.5 w-3.5"
@@ -796,14 +804,14 @@ export function MaterialSectionAccordion({
                                 type="button"
                                 disabled={busy}
                                 onClick={() => setMovingFile(null)}
-                                className="inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                                className="btn-tactile inline-flex h-9 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                               >
                                 Cancel
                               </button>
                               <button
                                 type="submit"
                                 disabled={busy}
-                                className="inline-flex h-9 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                                className="btn-tactile inline-flex h-9 items-center rounded-sm bg-primary px-3 text-xs font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
                               >
                                 Confirm move
                               </button>
@@ -838,7 +846,7 @@ export function MaterialSectionAccordion({
         <DialogContent
           showCloseButton={false}
           aria-labelledby="delete-section-dialog-title"
-          className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+          className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
         >
           <DialogTitle className="sr-only">Delete section</DialogTitle>
           <DialogDescription className="sr-only">
@@ -857,7 +865,7 @@ export function MaterialSectionAccordion({
                   type="button"
                   onClick={() => setDeletingSection(null)}
                   aria-label="Close dialog"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                  className="btn-tactile inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -871,7 +879,7 @@ export function MaterialSectionAccordion({
                   type="button"
                   disabled={busy}
                   onClick={() => setDeletingSection(null)}
-                  className="inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                  className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm border border-border-control bg-surface px-4 text-sm font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -881,7 +889,7 @@ export function MaterialSectionAccordion({
                   onClick={() => {
                     void handleConfirmDeleteSection();
                   }}
-                  className="inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50"
+                  className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50"
                 >
                   Delete section
                 </button>
@@ -890,6 +898,42 @@ export function MaterialSectionAccordion({
           ) : null}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(canEdit && deletingFile)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setDeletingFile(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete {deletingFile?.filename ?? "file"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the file from this material section.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() => {
+                if (deletingFile) {
+                  const target = deletingFile;
+                  setDeletingFile(null);
+                  void handleDeleteFile(target);
+                }
+              }}
+            >
+              Delete file
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

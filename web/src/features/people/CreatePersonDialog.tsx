@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { formatRole } from "@/lib/format";
 
 interface CreatePersonDialogProps {
   open: boolean;
@@ -47,6 +48,10 @@ export function CreatePersonDialog({
   const [enrollmentNumber, setEnrollmentNumber] = useState("");
   const [employeeId, setEmployeeId] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [touched, setTouched] = useState<{ name: boolean; email: boolean }>({
+    name: false,
+    email: false,
+  });
 
   const needsEnrollment = requiresEnrollmentNumber(selectedRoles);
   const needsEmployeeId = requiresEmployeeId(selectedRoles);
@@ -112,7 +117,13 @@ export function CreatePersonDialog({
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
     if (!trimmedName || !trimmedEmail) {
+      setTouched({ name: true, email: true });
       setErrorMessage("Name and email are required.");
+      document
+        .getElementById(
+          !trimmedName ? "create-person-name" : "create-person-email",
+        )
+        ?.focus();
       return;
     }
     if (selectedRoles.length === 0) {
@@ -120,12 +131,12 @@ export function CreatePersonDialog({
       return;
     }
     if (needsEnrollment && !enrollmentNumber.trim()) {
-      setErrorMessage("Enrollment number is required for STUDENT role.");
+      setErrorMessage("Enrollment number is required for the Student role.");
       return;
     }
     if (needsEmployeeId && !employeeId.trim()) {
       setErrorMessage(
-        "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role.",
+        "Employee ID is required for Faculty or Guest Instructor roles.",
       );
       return;
     }
@@ -149,7 +160,14 @@ export function CreatePersonDialog({
         }
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent
+        onInteractOutside={(event) => {
+          if (name.trim().length > 0 || email.trim().length > 0) {
+            event.preventDefault();
+          }
+        }}
+        className="sm:max-w-lg"
+      >
         <DialogHeader>
           <DialogTitle>Create person</DialogTitle>
           <DialogDescription>
@@ -173,9 +191,26 @@ export function CreatePersonDialog({
               id="create-person-name"
               type="text"
               required
+              aria-invalid={
+                touched.name && name.trim() === "" ? true : undefined
+              }
+              aria-describedby={
+                touched.name && name.trim() === ""
+                  ? "create-person-name-error"
+                  : undefined
+              }
               value={name}
+              onBlur={() => setTouched((prev) => ({ ...prev, name: true }))}
               onChange={(event) => setName(event.target.value)}
             />
+            {touched.name && name.trim() === "" ? (
+              <p
+                id="create-person-name-error"
+                className="text-xs text-status-red-text"
+              >
+                Name is required.
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -192,9 +227,26 @@ export function CreatePersonDialog({
               autoCapitalize="none"
               spellCheck={false}
               required
+              aria-invalid={
+                touched.email && email.trim() === "" ? true : undefined
+              }
+              aria-describedby={
+                touched.email && email.trim() === ""
+                  ? "create-person-email-error"
+                  : undefined
+              }
               value={email}
+              onBlur={() => setTouched((prev) => ({ ...prev, email: true }))}
               onChange={(event) => setEmail(event.target.value)}
             />
+            {touched.email && email.trim() === "" ? (
+              <p
+                id="create-person-email-error"
+                className="text-xs text-status-red-text"
+              >
+                Email is required.
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -228,7 +280,7 @@ export function CreatePersonDialog({
                     onChange={() => toggleRole(role)}
                     className="h-4 w-4 accent-primary"
                   />
-                  <span>{role}</span>
+                  <span>{formatRole(role)}</span>
                 </label>
               ))}
             </div>
@@ -282,7 +334,7 @@ export function CreatePersonDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={submitting}>
-              Create person
+              {submitting ? "Creating…" : "Create person"}
             </Button>
           </DialogFooter>
         </form>

@@ -34,6 +34,7 @@ export function AssignGuestInstructorDialog({
 }) {
   const [selectedId, setSelectedId] = useState("");
   const [instructorSearch, setInstructorSearch] = useState("");
+  const [fieldError, setFieldError] = useState<string | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const trimmedSearch = instructorSearch.trim();
@@ -69,7 +70,6 @@ export function AssignGuestInstructorDialog({
         (p) => p.roles.includes("GUEST_INSTRUCTOR") && !existingIds.has(p.id),
       );
     },
-    retry: false,
   });
 
   const options = useMemo<ComboboxOption[]>(() => {
@@ -118,9 +118,10 @@ export function AssignGuestInstructorDialog({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setFieldError(undefined);
     setErrorMessage(null);
     if (!selectedId) {
-      setErrorMessage("Select a guest instructor.");
+      setFieldError("Select a guest instructor.");
       return;
     }
 
@@ -139,11 +140,14 @@ export function AssignGuestInstructorDialog({
       <DialogContent
         showCloseButton={false}
         aria-labelledby="assign-instructor-title"
-        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        onInteractOutside={(event) => {
+          if (selectedId) event.preventDefault();
+        }}
+        className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Assign guest instructor</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Allocate a guest instructor to this academic group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -175,7 +179,12 @@ export function AssignGuestInstructorDialog({
               options={options}
               onQueryChange={setInstructorSearch}
               isLoading={instructorsQuery.isFetching}
-              onChange={setSelectedId}
+              onChange={(nextId) => {
+                setSelectedId(nextId);
+                if (nextId) setFieldError(undefined);
+                setErrorMessage(null);
+              }}
+              errorText={fieldError}
               placeholder="Search guest instructor"
               required={true}
             />

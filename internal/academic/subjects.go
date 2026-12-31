@@ -181,20 +181,32 @@ func (s *Service) CreateSubject(ctx context.Context, subjectCode, name string) (
 	return created, nil
 }
 
-// UpdateSubject updates the canonical name of an existing Subject.
-func (s *Service) UpdateSubject(ctx context.Context, subjectID uuid.UUID, name string) (Subject, error) {
+// UpdateSubject updates the code (when provided) and canonical name of an existing Subject.
+func (s *Service) UpdateSubject(ctx context.Context, subjectID uuid.UUID, subjectCode *string, name string) (Subject, error) {
 	title := strings.TrimSpace(name)
 	if title == "" {
 		return Subject{}, badRequestError(ErrCodeBadRequest, "Subject name is required")
 	}
+	var codeArg *string
+	if subjectCode != nil {
+		trimmed := strings.TrimSpace(*subjectCode)
+		if trimmed == "" {
+			return Subject{}, badRequestError(ErrCodeBadRequest, "Subject code is required")
+		}
+		codeArg = &trimmed
+	}
 
-	row, err := s.queries.UpdateSubjectName(ctx, db.UpdateSubjectNameParams{
-		ID:   pgutil.UUID(subjectID),
-		Name: title,
+	row, err := s.queries.UpdateSubject(ctx, db.UpdateSubjectParams{
+		ID:          pgutil.UUID(subjectID),
+		SubjectCode: codeArg,
+		Name:        title,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Subject{}, notFoundError("Subject not found")
+		}
+		if isUniqueViolation(err, "uq_subjects_code_lower") {
+			return Subject{}, conflictError(ErrCodeSubjectAlreadyExists, "Subject code already exists")
 		}
 		return Subject{}, fmt.Errorf("update subject: %w", err)
 	}

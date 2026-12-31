@@ -50,13 +50,13 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    If you already ran one option or changed records in the database and want to switch or start over, wipe the containers first:
 
    ```bash
-   docker compose down -v && docker compose up -d --wait
+   docker compose --profile app --profile tools down -v && docker compose up -d --wait
    ```
 
 4. Start the app and open `http://127.0.0.1:8080/login`:
 
    ```bash
-   docker compose --profile app up -d app
+   docker compose --profile app up -d --build app
    ```
 
    Sign in using **Sign in with password** with the accounts printed in step 3 (admin password comes from `BOOTSTRAP_ADMIN_PASSWORD` in `.env`). (The **Continue with Google** button only works if you set `GOOGLE_CLIENT_ID` in `.env` to a real Google OAuth client ID; leaving it blank is valid for email + password sign-in.)
@@ -110,7 +110,7 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
 
    ```bash
    just dev-deps-reset && just dev-deps
-   # without just: docker compose down -v && docker compose up -d --wait
+   # without just: docker compose --profile app --profile tools down -v && docker compose up -d --wait
    ```
 
 4. Build the frontend, compile the server, and run it:
@@ -132,6 +132,37 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 (`do
    Open `http://127.0.0.1:8080/login` and sign in with the accounts printed in step 3 (admin password comes from `BOOTSTRAP_ADMIN_PASSWORD` in `.env`).
 
    If you want live frontend hot reload (`http://127.0.0.1:5173`), build `web/dist` once first (`web/embed.go` embeds `web/dist` when Go compiles), then run `bun run --cwd web dev` alongside `go run ./cmd/server`.
+
+## Updating After `git pull`
+
+Run **either** the Docker `app` container **or** `./bin/server` (both bind port `8080`). Check `.env.example` for any newly added keys before restarting. Migrations run automatically on boot, so only wipe volumes when you want a clean slate.
+
+- **Docker (keep existing data):**
+
+  ```bash
+  git pull
+  docker compose --profile app up -d --build app
+  # Optional: rebuild and re-run idempotent demo seed
+  docker compose --profile tools run --rm --build --entrypoint /app/seed tools --allow-dev-defaults
+  ```
+
+- **Local Go + Bun (keep existing data):**
+
+  ```bash
+  git pull
+  just dev-deps
+  just build
+  ./bin/server
+  ```
+
+- **Full wipe / clean slate (erases DB and S3 volumes):**
+
+  ```bash
+  docker compose --profile app --profile tools down -v
+  docker compose up -d --wait
+  docker compose --profile tools run --rm --build --entrypoint /app/seed tools --allow-dev-defaults   # or /app/bootstrap-admin
+  docker compose --profile app up -d --build app                                                      # or `just build && ./bin/server`
+  ```
 
 ## Verification & Quality Gates
 

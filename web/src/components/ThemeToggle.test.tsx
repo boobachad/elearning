@@ -6,8 +6,8 @@ import { ThemeToggle } from "./ThemeToggle";
 describe("ThemeToggle", () => {
   beforeEach(() => {
     localStorage.clear();
-    delete document.documentElement.dataset.theme;
-    delete document.documentElement.dataset.themeTransition;
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme-transition");
     document.documentElement.classList.remove("theme-switching");
     useThemeStore.setState({ preference: "light", resolvedTheme: "light" });
   });

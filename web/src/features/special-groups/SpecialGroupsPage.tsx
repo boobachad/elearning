@@ -20,6 +20,7 @@ import { AlertBanner } from "@/components/AlertBanner";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { CreateSpecialGroupDialog } from "@/features/special-groups/CreateSpecialGroupDialog";
 import { SpecialGroupDetailView } from "@/features/special-groups/SpecialGroupDetailView";
+import { queryKeys } from "@/lib/queryKeys";
 
 /** Special groups directory and detail workspace supporting membership and instructor allocations. */
 export function SpecialGroupsPage() {
@@ -65,8 +66,8 @@ export function SpecialGroupsPage() {
 
   const workspaceSummaryQuery = useQuery({
     queryKey: ["workspace-summary", person?.id, person?.active_role],
-    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
-      const res = await apiClient.GET("/api/v1/workspace-summary");
+    queryFn: async ({ signal }): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary", { signal });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
@@ -76,16 +77,15 @@ export function SpecialGroupsPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const businessToday = workspaceSummaryQuery.data?.business_today;
 
   const listQuery = useQuery({
-    queryKey: ["special-groups", "list", lifecycle, trimmedSearch],
+    queryKey: queryKeys.specialGroupsList(lifecycle, trimmedSearch),
     enabled: !slug,
     placeholderData: keepPreviousData,
-    queryFn: async (): Promise<SpecialGroup[]> => {
+    queryFn: async ({ signal }): Promise<SpecialGroup[]> => {
       const res = await apiClient.GET("/api/v1/special-groups", {
         params: {
           query: {
@@ -93,6 +93,7 @@ export function SpecialGroupsPage() {
             ...(trimmedSearch ? { q: trimmedSearch } : {}),
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -103,7 +104,6 @@ export function SpecialGroupsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   if (slug) {
@@ -222,7 +222,7 @@ export function SpecialGroupsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-separate border-spacing-0 text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                 <tr className="border-b border-border-hairline">
                   <th scope="col" className="px-4 py-3">
                     Special group
@@ -251,7 +251,7 @@ export function SpecialGroupsPage() {
                         </p>
                       ) : null}
                     </td>
-                    <td className="px-4 py-3 tabular-nums text-ink-body">
+                    <td className="whitespace-nowrap px-4 py-3 tabular-nums text-ink-body">
                       {sg.effective_from} – {sg.effective_to ?? "Ongoing"}
                     </td>
                     <td className="px-4 py-3">

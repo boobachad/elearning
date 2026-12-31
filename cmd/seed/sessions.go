@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"slices"
@@ -166,6 +169,11 @@ func buildLiveAndEndedSessionSpecs() []sessionSeedSpec {
 								{title: "Page 3: Complexity Comparison", subtitle: "Asymptotic Bounds", lines: []string{"peek-min:    O(1)", "insert:      O(log n)", "extract-min: O(log n)", "build-heap:  O(n)"}},
 							}),
 						},
+						{
+							filename:    "heap-array-layout.png",
+							contentType: "image/png",
+							content:     buildDiagramPNG(0x2d, 0x5a, 0x88),
+						},
 					},
 				},
 				{
@@ -219,6 +227,18 @@ func buildLiveAndEndedSessionSpecs() []sessionSeedSpec {
 			startedHoursAgo: 1,
 			textBlocks: []string{
 				"## Live Protocol Trace\n\nInspect `KeyShare`, `EncryptedExtensions`, and `Finished` messages in `tshark`.\n\n```bash\ntshark -r tls13.pcap -Y 'tls.handshake.type == 1 || tls.handshake.type == 2'\n```\n\n- Verify forward secrecy via ephemeral X25519 key exchange.",
+			},
+			sections: []materialSectionSpec{
+				{
+					name: "Protocol Diagrams",
+					files: []materialFileSpec{
+						{
+							filename:    "tls13-handshake.png",
+							contentType: "image/png",
+							content:     buildDiagramPNG(0x1f, 0x6f, 0x5c),
+						},
+					},
+				},
 			},
 		},
 		{
@@ -651,12 +671,15 @@ func buildCreateSessionInput(spec sessionSeedSpec, sc sessionSeedContext) sessio
 	subj := sc.subjects[spec.subjectCode]
 	input.SubjectID = &subj.ID
 	for _, gk := range spec.groupKeys {
-		input.AcademicGroupIDs = append(input.AcademicGroupIDs, sc.groups[gk].ID)
-	}
-	if spec.subBatchName != "" && len(spec.groupKeys) == 1 {
-		sb := sc.subBatches[spec.groupKeys[0]][spec.subBatchName]
-		sbID := sb.ID
-		input.SubBatchID = &sbID
+		aud := session.AcademicAudienceInput{
+			AcademicGroupID: sc.groups[gk].ID,
+		}
+		if spec.subBatchName != "" && len(spec.groupKeys) == 1 {
+			sb := sc.subBatches[gk][spec.subBatchName]
+			sbID := sb.ID
+			aud.SubBatchID = &sbID
+		}
+		input.Audiences = append(input.Audiences, aud)
 	}
 	return input
 }
@@ -820,5 +843,74 @@ func buildMultiPagePDF(pages []pdfPage) []byte {
 		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
 	}
 	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xrefOffset)
+	return buf.Bytes()
+}
+
+// buildDiagramPNG generates a crisp, deterministic 640x360 institutional diagram PNG
+// using Go's standard library image/png so inline image preview drawers work locally.
+func buildDiagramPNG(accentR, accentG, accentB uint8) []byte {
+	const w, h = 640, 360
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	bg := color.RGBA{R: 250, G: 249, B: 246, A: 255}
+	grid := color.RGBA{R: 232, G: 230, B: 224, A: 255}
+	border := color.RGBA{R: 205, G: 202, B: 194, A: 255}
+	accent := color.RGBA{R: accentR, G: accentG, B: accentB, A: 255}
+	accentSoft := color.RGBA{R: 232, G: 240, B: 248, A: 255}
+	ink := color.RGBA{R: 32, G: 36, B: 42, A: 255}
+
+	for y := range h {
+		for x := range w {
+			if x%32 == 0 || y%32 == 0 {
+				img.SetRGBA(x, y, grid)
+			} else {
+				img.SetRGBA(x, y, bg)
+			}
+		}
+	}
+
+	fillRect := func(x0, y0, x1, y1 int, c color.RGBA) {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				img.SetRGBA(x, y, c)
+			}
+		}
+	}
+	strokeRect := func(x0, y0, x1, y1 int, c color.RGBA) {
+		for x := x0; x < x1; x++ {
+			img.SetRGBA(x, y0, c)
+			img.SetRGBA(x, y1-1, c)
+		}
+		for y := y0; y < y1; y++ {
+			img.SetRGBA(x0, y, c)
+			img.SetRGBA(x1-1, y, c)
+		}
+	}
+
+	// Header banner + 3 connected architecture/node boxes
+	fillRect(32, 28, 608, 76, accent)
+	boxes := [][4]int{
+		{56, 124, 212, 216},
+		{242, 124, 398, 216},
+		{428, 124, 584, 216},
+	}
+	for _, b := range boxes {
+		fillRect(b[0], b[1], b[2], b[3], accentSoft)
+		strokeRect(b[0], b[1], b[2], b[3], accent)
+		fillRect(b[0]+16, b[1]+20, b[2]-16, b[1]+34, ink)
+		fillRect(b[0]+16, b[1]+48, b[2]-40, b[1]+58, accent)
+	}
+	// Connectors
+	fillRect(212, 168, 242, 172, ink)
+	fillRect(398, 168, 428, 172, ink)
+	// Bottom array / timeline strip
+	for i := range 8 {
+		x0 := 56 + i*66
+		fillRect(x0, 256, x0+58, 312, bg)
+		strokeRect(x0, 256, x0+58, 312, border)
+		fillRect(x0+10, 274, x0+48, 294, accentSoft)
+	}
+
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
 	return buf.Bytes()
 }

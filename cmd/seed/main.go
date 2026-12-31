@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/attendance"
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/config"
@@ -39,6 +40,7 @@ type seedDeps struct {
 	queries        *db.Queries
 	personSvc      *person.Service
 	academicSvc    *academic.Service
+	attendanceSvc  *attendance.Service
 	storageSvc     *storage.Service
 	sessionSvc     *session.Service
 	auditRec       *audit.Recorder
@@ -54,13 +56,16 @@ type seedCLIOptions struct {
 }
 
 type seedCounts struct {
-	people        int
-	groups        int
-	subBatches    int
-	specialGroups int
-	subjects      int
-	sessions      int
-	auditLogs     int
+	people             int
+	groups             int
+	subBatches         int
+	specialGroups      int
+	subjects           int
+	sessions           int
+	attendanceStatuses int
+	attendanceTaken    int
+	attendanceMarks    int
+	auditLogs          int
 }
 
 func main() {
@@ -115,6 +120,11 @@ func newSeedDeps(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, opt
 	if err != nil {
 		return nil, fmt.Errorf("init person service: %w", err)
 	}
+	academicSvc := academic.NewService(pool, cfg.InstitutionLocation)
+	attendanceSvc, err := attendance.NewService(pool, academicSvc)
+	if err != nil {
+		return nil, fmt.Errorf("init attendance service: %w", err)
+	}
 	sessionSvc, err := session.NewService(pool, storageSvc, cfg.InstitutionLocation)
 	if err != nil {
 		return nil, fmt.Errorf("init session service: %w", err)
@@ -123,7 +133,8 @@ func newSeedDeps(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, opt
 		pool:           pool,
 		queries:        db.New(pool),
 		personSvc:      personSvc,
-		academicSvc:    academic.NewService(pool, cfg.InstitutionLocation),
+		academicSvc:    academicSvc,
+		attendanceSvc:  attendanceSvc,
 		storageSvc:     storageSvc,
 		sessionSvc:     sessionSvc,
 		auditRec:       audit.NewRecorder(pool),
@@ -222,16 +233,30 @@ func (d *seedDeps) seedAll(ctx context.Context, port int, admin person.PersonSum
 	if err != nil {
 		return err
 	}
+	if err := d.ensureSpecialGroupHistoricalRemovals(ctx, specialGroups, people); err != nil {
+		return err
+	}
 	if err := d.closePastSpecialGroups(ctx, closeSpecialSlugs); err != nil {
 		return err
 	}
+	attStatuses, err := d.ensureAttendanceStatuses(ctx, adminPrincipal)
+	if err != nil {
+		return err
+	}
+	takenCount, markCount, err := d.ensureAttendanceRecords(ctx, adminPrincipal, attStatuses)
+	if err != nil {
+		return err
+	}
 	counts := seedCounts{
-		people:        len(people),
-		groups:        len(groups),
-		subBatches:    subBatchCount,
-		specialGroups: len(specialGroups),
-		subjects:      len(subjects),
-		sessions:      sessionCount,
+		people:             len(people),
+		groups:             len(groups),
+		subBatches:         subBatchCount,
+		specialGroups:      len(specialGroups),
+		subjects:           len(subjects),
+		sessions:           sessionCount,
+		attendanceStatuses: len(attStatuses),
+		attendanceTaken:    takenCount,
+		attendanceMarks:    markCount,
 	}
 	auditCount, err := d.ensureAuditLogs(ctx, adminPrincipal, people, counts)
 	if err != nil {
@@ -374,6 +399,12 @@ func buildAuditSeedSpecs(c seedCounts) []auditSeedSpec {
 		{actorKey: "fac_arjun", actorRole: "FACULTY", operation: "teaching_session.create", targetType: "teaching_session", targetID: "lecture-12-combined", outcome: audit.OutcomeSuccess, hoursAgo: 1, metadata: map[string]any{"groups": []string{"eng_aiml_s4_a", "sci_cse_s4_a"}}},
 		{actorKey: "fac_arjun", actorRole: "FACULTY", operation: "file_object.complete", targetType: "file_object", targetID: "lecture-12-heaps-priority-queues.pdf", outcome: audit.OutcomeSuccess, hoursAgo: 1, metadata: map[string]any{"pages": 3, "sha256_verified": true}},
 		{actorKey: "guest_rohan", actorRole: "GUEST_INSTRUCTOR", operation: "teaching_session.create", targetType: "teaching_session", targetID: "system-design-drill", outcome: audit.OutcomeSuccess, hoursAgo: 1, metadata: map[string]any{"group_type": "SPECIAL"}},
+		{actorKey: "admin_registrar", actorRole: "ADMIN", operation: "attendance.status.create", targetType: "attendance_status", targetID: "LATE", outcome: audit.OutcomeSuccess, hoursAgo: 140, metadata: map[string]any{"code": "LATE", "tone": "warning", "display_order": 30}},
+		{actorKey: "admin_registrar", actorRole: "ADMIN", operation: "attendance.status.create", targetType: "attendance_status", targetID: "UNMARKED", outcome: audit.OutcomeFailure, hoursAgo: 138, metadata: map[string]any{"error_code": "BAD_REQUEST", "reason": "reserved_status_code"}},
+		{actorKey: "admin_registrar", actorRole: "ADMIN", operation: "attendance.status.update", targetType: "attendance_status", targetID: "EXCUSED_LEGACY", outcome: audit.OutcomeSuccess, hoursAgo: 70, metadata: map[string]any{"is_active": false}},
+		{actorKey: "fac_arjun", actorRole: "FACULTY", operation: "attendance.record.save", targetType: "teaching_session", targetID: "raft-consensus", outcome: audit.OutcomeFailure, hoursAgo: 40, metadata: map[string]any{"error_code": "SESSION_LOCKED"}},
+		{actorRole: "ADMIN", operation: "attendance.record.override", targetType: "teaching_session", targetID: "raft-consensus", outcome: audit.OutcomeSuccess, hoursAgo: 38, metadata: map[string]any{"override_reason": "Verified late medical certificate submitted to academic office", "saved_count": 3}},
+		{actorKey: "fac_arjun", actorRole: "FACULTY", operation: "attendance.record.save", targetType: "teaching_session", targetID: "lecture-12-combined", outcome: audit.OutcomeSuccess, hoursAgo: 1, metadata: map[string]any{"saved_count": 14, "state": "TAKEN"}},
 	}
 }
 
@@ -456,6 +487,7 @@ func printSummary(admin person.PersonSummary, port int, c seedCounts, usedDevDef
 	fmt.Printf("  Special groups:  %d (OPEN, CLOSED, NOT_STARTED)\n", c.specialGroups)
 	fmt.Printf("  Subjects:        %d (incl. 2 unmapped)\n", c.subjects)
 	fmt.Printf("  Sessions:        %d (LIVE, ENDED, LOCKED)\n", c.sessions)
+	fmt.Printf("  Attendance:      %d statuses, %d taken sessions (%d student marks)\n", c.attendanceStatuses, c.attendanceTaken, c.attendanceMarks)
 	fmt.Printf("  Audit logs:      %d (SUCCESS + FAILURE across 7 roles)\n", c.auditLogs)
 	fmt.Printf("\nSign in with password at http://127.0.0.1:%d/login:\n", port)
 	fmt.Printf("  ADMIN:            %s  (password: redacted; from BOOTSTRAP_ADMIN_PASSWORD)\n", admin.Email)

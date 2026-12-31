@@ -893,7 +893,7 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Update canonical subject name */
+    /** Update subject code and title */
     patch: operations["updateSubject"];
     trace?: never;
   };
@@ -1276,6 +1276,110 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/attendance/statuses": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List attendance statuses */
+    get: operations["listAttendanceStatuses"];
+    put?: never;
+    /** Create a custom attendance status (ADMIN/MANAGEMENT) */
+    post: operations["createAttendanceStatus"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/attendance/statuses/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Update a custom or system attendance status (ADMIN/MANAGEMENT) */
+    patch: operations["updateAttendanceStatus"];
+    trace?: never;
+  };
+  "/api/v1/sessions/{id}/attendance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get eligible roll-call roster and marks for a teaching session (Staff only) */
+    get: operations["getSessionAttendance"];
+    /** Bulk upsert or unmark attendance for a teaching session */
+    put: operations["saveSessionAttendance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sessions/{id}/my-attendance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get authenticated student's own attendance status for a session */
+    get: operations["getMySessionAttendance"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/students/me/attendance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get authenticated student's raw-count attendance summary and taken session history */
+    get: operations["getMyAttendanceSummary"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/academic-groups/{slug}/attendance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get paginated cohort attendance matrix (Staff only) */
+    get: operations["getAcademicGroupAttendance"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1510,6 +1614,7 @@ export interface components {
       /** Format: date-time */
       closed_at: string | null;
       active_student_count: number;
+      unassigned_student_count: number;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1597,6 +1702,7 @@ export interface components {
       /** Format: date-time */
       closed_at: string | null;
       active_student_count: number;
+      unassigned_student_count: number;
       lifecycle_state: components["schemas"]["GroupLifecycleState"];
       /** Format: date-time */
       created_at: string;
@@ -1668,6 +1774,7 @@ export interface components {
     };
     AcademicSubBatchListResponse: {
       items: components["schemas"]["AcademicSubBatch"][];
+      unassigned_student_count: number;
     };
     CreateSubBatchRequest: {
       name: string;
@@ -1917,6 +2024,7 @@ export interface components {
       name: string;
     };
     UpdateSubjectRequest: {
+      subject_code?: string;
       name: string;
     };
     MapSubjectGroupsRequest: {
@@ -1943,6 +2051,13 @@ export interface components {
       slug: string;
       name: string;
       group_type: components["schemas"]["SessionGroupType"];
+      sub_batch?: components["schemas"]["SubBatchRef"] | null;
+    };
+    SessionAcademicAudienceInput: {
+      /** Format: uuid */
+      academic_group_id: string;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
     };
     TeachingSessionSummary: {
       /** Format: uuid */
@@ -1955,7 +2070,6 @@ export interface components {
       subject_id?: string | null;
       subject_code?: string | null;
       subject_name?: string | null;
-      sub_batch?: components["schemas"]["SubBatchRef"] | null;
       /** Format: uuid */
       instructor_id: string;
       instructor_name: string;
@@ -2043,7 +2157,6 @@ export interface components {
       subject_id?: string | null;
       subject_code?: string | null;
       subject_name?: string | null;
-      sub_batch?: components["schemas"]["SubBatchRef"] | null;
       /** Format: uuid */
       instructor_id: string;
       instructor_name: string;
@@ -2067,16 +2180,14 @@ export interface components {
       group_type: components["schemas"]["SessionGroupType"];
       /** Format: uuid */
       subject_id?: string | null;
-      academic_group_ids?: string[];
+      audiences?: components["schemas"]["SessionAcademicAudienceInput"][];
       special_group_ids?: string[];
-      /** Format: uuid */
-      sub_batch_id?: string | null;
     };
     UpdateSessionRequest: {
       title: string;
     };
     UpdateSessionGroupsRequest: {
-      academic_group_ids?: string[];
+      audiences?: components["schemas"]["SessionAcademicAudienceInput"][];
       special_group_ids?: string[];
     };
     CreateTextBlockRequest: {
@@ -2407,6 +2518,160 @@ export interface components {
     };
     RosterExportRequest: {
       academic_group_ids: string[];
+    };
+    /** @enum {string} */
+    AttendanceStatusTone: "positive" | "negative" | "warning" | "neutral";
+    /** @enum {string} */
+    SessionAttendanceState: "NOT_TAKEN" | "TAKEN";
+    AttendanceStatus: {
+      /** Format: uuid */
+      id: string;
+      code: string;
+      label: string;
+      tone: components["schemas"]["AttendanceStatusTone"];
+      display_order: number;
+      is_system: boolean;
+      is_active: boolean;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    AttendanceStatusRef: {
+      /** Format: uuid */
+      id: string;
+      code: string;
+      label: string;
+      tone: components["schemas"]["AttendanceStatusTone"];
+    };
+    AttendanceStatusListResponse: {
+      items: components["schemas"]["AttendanceStatus"][];
+    };
+    CreateAttendanceStatusRequest: {
+      code: string;
+      label: string;
+      tone: components["schemas"]["AttendanceStatusTone"];
+      display_order?: number;
+    };
+    UpdateAttendanceStatusRequest: {
+      label: string;
+      tone: components["schemas"]["AttendanceStatusTone"];
+      display_order: number;
+      is_active: boolean;
+    };
+    SessionAttendanceStudentRow: {
+      /** Format: uuid */
+      student_id: string;
+      name: string;
+      email: string;
+      enrollment_number: string;
+      /** Format: uuid */
+      academic_group_id?: string | null;
+      academic_group_label?: string | null;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
+      sub_batch_name?: string | null;
+      /** Format: uuid */
+      special_group_id?: string | null;
+      special_group_name?: string | null;
+      /** Format: uuid */
+      status_id?: string | null;
+      status_code?: string | null;
+      status_label?: string | null;
+      status_tone?: components["schemas"]["AttendanceStatusTone"] | null;
+      note: string;
+      /** Format: date-time */
+      marked_at?: string | null;
+    };
+    SessionAttendanceResponse: {
+      /** Format: uuid */
+      session_id: string;
+      lifecycle_state: components["schemas"]["SessionLifecycleState"];
+      state: components["schemas"]["SessionAttendanceState"];
+      /** Format: date-time */
+      taken_at?: string | null;
+      /** Format: date-time */
+      last_updated_at?: string | null;
+      statuses: components["schemas"]["AttendanceStatus"][];
+      students: components["schemas"]["SessionAttendanceStudentRow"][];
+    };
+    SessionAttendanceMarkInput: {
+      /** Format: uuid */
+      student_id: string;
+      /** Format: uuid */
+      status_id: string;
+      note?: string;
+    };
+    SaveSessionAttendanceRequest: {
+      marks: components["schemas"]["SessionAttendanceMarkInput"][];
+      remove_student_ids?: string[];
+      override_reason?: string | null;
+    };
+    StudentSessionAttendanceResponse: {
+      taken: boolean;
+      status?: components["schemas"]["AttendanceStatusRef"] | null;
+      note?: string | null;
+      /** Format: date-time */
+      marked_at?: string | null;
+    };
+    AttendanceStatusCount: {
+      /** Format: uuid */
+      status_id: string;
+      code: string;
+      label: string;
+      tone: components["schemas"]["AttendanceStatusTone"];
+      display_order: number;
+      count: number;
+      percentage: number;
+    };
+    StudentAttendanceHistoryItem: {
+      /** Format: uuid */
+      session_id: string;
+      session_anchor_id: string;
+      session_slug: string;
+      session_title: string;
+      group_type: components["schemas"]["SessionGroupType"];
+      /** Format: uuid */
+      subject_id?: string | null;
+      subject_code?: string | null;
+      subject_name?: string | null;
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      ended_at?: string | null;
+      status?: components["schemas"]["AttendanceStatusRef"] | null;
+      note?: string | null;
+      /** Format: date-time */
+      marked_at?: string | null;
+    };
+    StudentAttendanceSummaryResponse: {
+      sessions_conducted: number;
+      status_counts: components["schemas"]["AttendanceStatusCount"][];
+      sessions: components["schemas"]["StudentAttendanceHistoryItem"][];
+    };
+    CohortAttendanceStudentRow: {
+      /** Format: uuid */
+      student_id: string;
+      name: string;
+      email: string;
+      enrollment_number: string;
+      /** Format: uuid */
+      sub_batch_id?: string | null;
+      sub_batch_name?: string | null;
+      sessions_conducted: number;
+      status_counts: components["schemas"]["AttendanceStatusCount"][];
+    };
+    CohortAttendanceResponse: {
+      /** Format: uuid */
+      academic_group_id: string;
+      academic_group_slug: string;
+      academic_group_label: string;
+      unassigned_student_count: number;
+      statuses: components["schemas"]["AttendanceStatus"][];
+      items: components["schemas"]["CohortAttendanceStudentRow"][];
+      total_count: number;
+      limit: number;
+      offset: number;
     };
   };
   responses: never;
@@ -3418,6 +3683,8 @@ export interface operations {
         /** @description Tier filters in key:value format (use __none__ or (None) for omitted optional tiers) */
         tier?: string[];
         lifecycle?: components["schemas"]["GroupLifecycleFilter"];
+        /** @description Filter academic groups mapped to this subject */
+        subject_id?: string;
         has_active_students?: boolean;
         q?: string;
         limit?: number;
@@ -3616,6 +3883,8 @@ export interface operations {
       query?: {
         tier?: string[];
         lifecycle?: components["schemas"]["GroupLifecycleFilter"];
+        /** @description Filter distinct tier options to academic groups mapped to this subject */
+        subject_id?: string;
       };
       header?: never;
       path?: never;
@@ -5780,6 +6049,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      /** @description Duplicate subject_code */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   listSessions: {
@@ -6300,6 +6578,15 @@ export interface operations {
       };
       /** @description Session or group not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Session participants changed concurrently */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -7397,6 +7684,469 @@ export interface operations {
       };
       /** @description Insufficient capability (audit_log.read required) */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  listAttendanceStatuses: {
+    parameters: {
+      query?: {
+        include_inactive?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Attendance statuses */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttendanceStatusListResponse"];
+        };
+      };
+      /** @description Invalid request parameter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  createAttendanceStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateAttendanceStatusRequest"];
+      };
+    };
+    responses: {
+      /** @description Attendance status created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttendanceStatus"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Duplicate status code */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  updateAttendanceStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateAttendanceStatusRequest"];
+      };
+    };
+    responses: {
+      /** @description Attendance status updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttendanceStatus"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Status not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getSessionAttendance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Session attendance roll-call state and roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionAttendanceResponse"];
+        };
+      };
+      /** @description Invalid request parameter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Session not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  saveSessionAttendance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SaveSessionAttendanceRequest"];
+      };
+    };
+    responses: {
+      /** @description Updated session attendance state and roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionAttendanceResponse"];
+        };
+      };
+      /** @description Validation error */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Session or attendance status not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Session locked or conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getMySessionAttendance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Student attendance status for session */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StudentSessionAttendanceResponse"];
+        };
+      };
+      /** @description Invalid request parameter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Session not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getMyAttendanceSummary: {
+    parameters: {
+      query?: {
+        subject_id?: string;
+        academic_group_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Student attendance summary and history */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StudentAttendanceSummaryResponse"];
+        };
+      };
+      /** @description Invalid request parameter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getAcademicGroupAttendance: {
+    parameters: {
+      query?: {
+        subject_id?: string;
+        sub_batch_id?: string;
+        search?: string;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path: {
+        slug: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Cohort attendance matrix */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CohortAttendanceResponse"];
+        };
+      };
+      /** @description Invalid query parameter */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Authentication required */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Academic group not found */
+      404: {
         headers: {
           [name: string]: unknown;
         };

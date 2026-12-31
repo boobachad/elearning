@@ -98,7 +98,15 @@ export function useSelectionBasketStore(): {
           if (anchorIdx !== -1 && targetIdx !== -1) {
             const start = Math.min(anchorIdx, targetIdx);
             const end = Math.max(anchorIdx, targetIdx);
-            zState.addGroups(orderedRows.slice(start, end + 1));
+            const slice = orderedRows.slice(start, end + 1);
+            const targetWasSelected = Boolean(zState.groupsById[group.id]);
+            if (targetWasSelected) {
+              for (const row of slice) {
+                zState.removeGroup(row.id);
+              }
+            } else {
+              zState.addGroups(slice);
+            }
             lastAnchorIdRef.current = group.id;
             return;
           }
@@ -185,7 +193,6 @@ export function useSelectionBasketStore(): {
     queryKey: ["academic-groups", "selection-resolve", personId, stagedIdsKey],
     enabled: stagedIds.length > 0,
     staleTime: 30_000,
-    retry: false,
     queryFn: async ({ signal }): Promise<AcademicGroup[] | null> => {
       try {
         const res = await apiClient.POST("/api/v1/academic-groups/resolve", {
@@ -423,7 +430,7 @@ function SelectedGroupsDialogBody({
   }, [filteredItems, intakeTierKey, showPrefixGroups]);
 
   return (
-    <div className="flex max-h-[82vh] flex-col gap-3.5">
+    <div className="flex max-h-[82dvh] flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-3">
         <div className="flex items-center gap-2">
           <CheckSquare className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -673,7 +680,7 @@ export function SelectionBasket({
     <>
       <aside
         aria-label="Selected groups"
-        className="fixed inset-x-3 bottom-16 z-20 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-control bg-surface px-3.5 py-2 shadow-popover md:inset-x-auto md:bottom-5 md:left-[calc(50%+7rem)] md:-translate-x-1/2 md:px-4"
+        className="fixed inset-x-3 bottom-16 z-20 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-control bg-surface px-3.5 py-2 pb-safe shadow-popover md:inset-x-auto md:bottom-5 md:left-1/2 md:-translate-x-1/2 md:px-4"
       >
         <div className="flex items-center gap-2">
           <CheckSquare
@@ -732,7 +739,7 @@ export function SelectionBasket({
         <DialogContent
           showCloseButton={false}
           aria-label="Selected groups"
-          className="w-full max-w-md rounded-md border border-border-hairline bg-surface p-5 text-ink-body shadow-popover"
+          className="w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-5 text-ink-body shadow-popover"
         >
           <DialogTitle className="sr-only">Selected groups</DialogTitle>
           <DialogDescription className="sr-only">

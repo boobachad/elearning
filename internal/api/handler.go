@@ -14,6 +14,7 @@ import (
 
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/apperr"
+	"github.com/boobachad/elearning/internal/attendance"
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
@@ -40,6 +41,7 @@ type Server struct {
 	academic           *academic.Service
 	storage            *storage.Service
 	session            *session.Service
+	attendance         *attendance.Service
 	csvImport          *csvimport.Service
 	audit              *audit.Recorder
 	logger             *slog.Logger
@@ -55,6 +57,7 @@ func NewServer(
 	academicSvc *academic.Service,
 	storageSvc *storage.Service,
 	sessionSvc *session.Service,
+	attendanceSvc *attendance.Service,
 	csvImportSvc *csvimport.Service,
 	auditRecorder *audit.Recorder,
 	logger *slog.Logger,
@@ -70,6 +73,7 @@ func NewServer(
 		academic:           academicSvc,
 		storage:            storageSvc,
 		session:            sessionSvc,
+		attendance:         attendanceSvc,
 		csvImport:          csvImportSvc,
 		audit:              auditRecorder,
 		logger:             logger,
@@ -649,7 +653,8 @@ func (s *Server) RemovePersonRole(ctx context.Context, request RemovePersonRoleR
 }
 
 func (s *Server) UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoogleRequestObject) (UnlinkPersonGoogleResponseObject, error) {
-	if _, ok := auth.SessionFromContext(ctx); !ok {
+	actor, ok := auth.SessionFromContext(ctx)
+	if !ok {
 		return UnlinkPersonGoogle401JSONResponse{Code: auth.ErrCodeUnauthorized, Message: "Authentication required"}, nil
 	}
 	updated, err := s.person.UnlinkGoogle(ctx, uuid.UUID(request.Id))
@@ -670,7 +675,7 @@ func (s *Server) UnlinkPersonGoogle(ctx context.Context, request UnlinkPersonGoo
 		}
 	}
 
-	s.recordAuditFromContext(ctx, "person.google.unlink", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
+	s.recordActorAudit(ctx, actor, "person.google.unlink", "person", updated.ID.String(), audit.OutcomeSuccess, nil)
 	return UnlinkPersonGoogle200JSONResponse(toAPIPersonSummary(updated)), nil
 }
 

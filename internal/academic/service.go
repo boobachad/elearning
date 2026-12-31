@@ -176,12 +176,12 @@ func isUniqueViolation(err error, constraintName string) bool {
 
 func isExclusionViolation(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23P01"
+	return errors.As(err, &pgErr) && pgErr.Code == pgutil.ErrCodeExclusionViolation
 }
 
 func isCheckViolation(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23514"
+	return errors.As(err, &pgErr) && pgErr.Code == pgutil.ErrCodeCheckViolation
 }
 
 func validatePersonHasActiveRole(ctx context.Context, q *db.Queries, personID uuid.UUID, allowedRoles ...auth.Role) error {

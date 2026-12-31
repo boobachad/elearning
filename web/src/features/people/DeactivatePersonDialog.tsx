@@ -1,14 +1,15 @@
 import type { PersonSummary } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 interface DeactivatePersonDialogProps {
   target: PersonSummary;
@@ -18,7 +19,7 @@ interface DeactivatePersonDialogProps {
   errorMessage: string | null;
 }
 
-/** Confirmation dialog for deactivating an active person account. */
+/** Confirmation AlertDialog for deactivating an active person account. */
 export function DeactivatePersonDialog({
   target,
   onClose,
@@ -27,7 +28,7 @@ export function DeactivatePersonDialog({
   errorMessage,
 }: DeactivatePersonDialogProps) {
   return (
-    <Dialog
+    <AlertDialog
       open
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !submitting) {
@@ -35,39 +36,37 @@ export function DeactivatePersonDialog({
         }
       }}
     >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Deactivate {target.name}?</DialogTitle>
-          <DialogDescription>
-            Deactivate {target.name}? They will be signed out immediately.
-          </DialogDescription>
-        </DialogHeader>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Deactivate {target.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This revokes active sessions for{" "}
+            <span className="font-mono text-ink-strong">{target.email}</span>{" "}
+            and prevents future sign-ins until reactivated. Historical academic
+            and attendance records remain intact.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
 
         {errorMessage ? (
           <AlertBanner variant="error" message={errorMessage} />
         ) : null}
 
-        <DialogFooter className="border-t border-border-hairline pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submitting}
-            onClick={onClose}
-          >
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={submitting} onClick={onClose}>
             Cancel
-          </Button>
-          <Button
-            type="button"
+          </AlertDialogCancel>
+          <AlertDialogAction
             variant="destructive"
             disabled={submitting}
-            onClick={() => {
+            onClick={(event) => {
+              event.preventDefault();
               void onConfirm(target);
             }}
           >
             Deactivate person
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

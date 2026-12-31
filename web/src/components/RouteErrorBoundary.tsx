@@ -24,8 +24,8 @@ export class RouteErrorBoundary extends Component<
   }
 
   private resetErrorBoundary = () => {
-    this.setState({ error: null });
     this.props.onReset?.();
+    this.setState({ error: null });
   };
 
   override render(): ReactNode {
@@ -44,7 +44,7 @@ export class RouteErrorBoundary extends Component<
           <button
             type="button"
             onClick={this.resetErrorBoundary}
-            className="inline-flex h-9 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
+            className="btn-tactile pointer-coarse:min-h-11 inline-flex h-9 items-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover"
           >
             Try again
           </button>

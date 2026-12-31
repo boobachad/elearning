@@ -186,6 +186,16 @@ func (s *Service) executeProgressionChunk(
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
+		lockedParents, lockErr := qtx.LockActivePlacementsForSubBatchBatch(ctx, db.LockActivePlacementsForSubBatchBatchParams{
+			MembershipIds: memIDs,
+			StudentIds:    studentIDs,
+		})
+		if lockErr != nil {
+			return lockErr
+		}
+		if len(lockedParents) != len(chunkIdx) {
+			return errBatchChunkConflict
+		}
 		if closeSBErr := qtx.CloseSubBatchMembershipsPerRowBatch(ctx, db.CloseSubBatchMembershipsPerRowBatchParams{
 			ParentMembershipIds: memIDs,
 			EffectiveAts:        effectiveAts,
@@ -231,6 +241,16 @@ func (s *Service) executeStudentConcludeChunk(
 
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
+		lockedParents, lockErr := qtx.LockActivePlacementsForSubBatchBatch(ctx, db.LockActivePlacementsForSubBatchBatchParams{
+			MembershipIds: memIDs,
+			StudentIds:    studentIDs,
+		})
+		if lockErr != nil {
+			return lockErr
+		}
+		if len(lockedParents) != len(chunkIdx) {
+			return errBatchChunkConflict
+		}
 		if closeSBErr := qtx.CloseSubBatchMembershipsPerRowBatch(ctx, db.CloseSubBatchMembershipsPerRowBatchParams{
 			ParentMembershipIds: memIDs,
 			EffectiveAts:        effectiveAts,

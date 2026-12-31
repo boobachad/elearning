@@ -47,7 +47,7 @@ export function CloseTermsPanel({
           htmlFor="bulk-close-date"
           className="block text-sm font-medium text-ink-strong"
         >
-          Close date (effective_to)
+          Close date
         </label>
         <input
           id="bulk-close-date"

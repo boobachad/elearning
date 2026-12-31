@@ -33,9 +33,8 @@ export const useBreadcrumbStore = create<BreadcrumbState>((set) => ({
       if (!(segment in state.labels)) {
         return state;
       }
-      const next = { ...state.labels };
-      delete next[segment];
-      return { labels: next };
+      const { [segment]: _removed, ...rest } = state.labels;
+      return { labels: rest };
     });
   },
 }));

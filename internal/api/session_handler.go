@@ -119,22 +119,18 @@ func (s *Server) CreateSession(ctx context.Context, request CreateSessionRequest
 		id := uuid.UUID(*request.Body.SubjectId)
 		subjectID = &id
 	}
-	var academicIDs []uuid.UUID
-	if request.Body.AcademicGroupIds != nil {
-		academicIDs = toUUIDSlice(*request.Body.AcademicGroupIds)
-	}
+	audiences := toSessionAcademicAudiences(request.Body.Audiences)
 	var specialIDs []uuid.UUID
 	if request.Body.SpecialGroupIds != nil {
 		specialIDs = toUUIDSlice(*request.Body.SpecialGroupIds)
 	}
 
 	created, err := s.session.CreateSession(ctx, actor, session.CreateSessionInput{
-		Title:            request.Body.Title,
-		GroupType:        string(request.Body.GroupType),
-		SubjectID:        subjectID,
-		AcademicGroupIDs: academicIDs,
-		SpecialGroupIDs:  specialIDs,
-		SubBatchID:       (*uuid.UUID)(request.Body.SubBatchId),
+		Title:           request.Body.Title,
+		GroupType:       string(request.Body.GroupType),
+		SubjectID:       subjectID,
+		Audiences:       audiences,
+		SpecialGroupIDs: specialIDs,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -283,18 +279,15 @@ func (s *Server) UpdateSessionGroups(ctx context.Context, request UpdateSessionG
 		return UpdateSessionGroups400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
 
-	var academicIDs []uuid.UUID
-	if request.Body.AcademicGroupIds != nil {
-		academicIDs = toUUIDSlice(*request.Body.AcademicGroupIds)
-	}
+	audiences := toSessionAcademicAudiences(request.Body.Audiences)
 	var specialIDs []uuid.UUID
 	if request.Body.SpecialGroupIds != nil {
 		specialIDs = toUUIDSlice(*request.Body.SpecialGroupIds)
 	}
 
 	updated, err := s.session.UpdateParticipants(ctx, actor, request.Slug, session.UpdateParticipantsInput{
-		AcademicGroupIDs: academicIDs,
-		SpecialGroupIDs:  specialIDs,
+		Audiences:       audiences,
+		SpecialGroupIDs: specialIDs,
 	})
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
@@ -339,6 +332,8 @@ func (s *Server) RemoveSessionGroup(ctx context.Context, request RemoveSessionGr
 			return RemoveSessionGroup403JSONResponse(errResp), nil
 		case http.StatusNotFound:
 			return RemoveSessionGroup404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return RemoveSessionGroup409JSONResponse(errResp), nil
 		default:
 			return nil, err
 		}
@@ -786,20 +781,21 @@ func toAPISessionSummary(s session.SessionSummary) TeachingSessionSummary {
 	}
 	groups := make([]SessionGroupSummary, 0, len(s.Groups))
 	for _, g := range s.Groups {
+		var sbRef *SubBatchRef
+		if g.SubBatch != nil {
+			sbRef = &SubBatchRef{
+				Id:   openapi_types.UUID(g.SubBatch.ID),
+				Name: g.SubBatch.Name,
+			}
+		}
 		groups = append(groups, SessionGroupSummary{
 			Id:        openapi_types.UUID(g.ID),
 			AnchorId:  g.AnchorID,
 			Slug:      g.Slug,
 			Name:      g.Name,
 			GroupType: SessionGroupType(g.GroupType),
+			SubBatch:  sbRef,
 		})
-	}
-	var subBatch *SubBatchRef
-	if s.SubBatch != nil {
-		subBatch = &SubBatchRef{
-			Id:   openapi_types.UUID(s.SubBatch.ID),
-			Name: s.SubBatch.Name,
-		}
 	}
 	return TeachingSessionSummary{
 		Id:             openapi_types.UUID(s.ID),
@@ -810,7 +806,6 @@ func toAPISessionSummary(s session.SessionSummary) TeachingSessionSummary {
 		SubjectId:      subID,
 		SubjectCode:    s.SubjectCode,
 		SubjectName:    s.SubjectName,
-		SubBatch:       subBatch,
 		InstructorId:   openapi_types.UUID(s.InstructorID),
 		InstructorName: s.InstructorName,
 		LifecycleState: SessionLifecycleState(s.LifecycleState),
@@ -884,7 +879,6 @@ func toAPISessionDetail(d session.SessionDetail) TeachingSessionDetail {
 		SubjectId:        sum.SubjectId,
 		SubjectCode:      sum.SubjectCode,
 		SubjectName:      sum.SubjectName,
-		SubBatch:         sum.SubBatch,
 		InstructorId:     sum.InstructorId,
 		InstructorName:   sum.InstructorName,
 		LifecycleState:   sum.LifecycleState,
@@ -942,4 +936,18 @@ func uuidPtrFromOpenAPI(raw *openapi_types.UUID) *uuid.UUID {
 	}
 	id := uuid.UUID(*raw)
 	return &id
+}
+
+func toSessionAcademicAudiences(raw *[]SessionAcademicAudienceInput) []session.AcademicAudienceInput {
+	if raw == nil || len(*raw) == 0 {
+		return nil
+	}
+	out := make([]session.AcademicAudienceInput, 0, len(*raw))
+	for _, item := range *raw {
+		out = append(out, session.AcademicAudienceInput{
+			AcademicGroupID: uuid.UUID(item.AcademicGroupId),
+			SubBatchID:      uuidPtrFromOpenAPI(item.SubBatchId),
+		})
+	}
+	return out
 }

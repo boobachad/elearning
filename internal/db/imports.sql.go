@@ -12,11 +12,11 @@ import (
 )
 
 const addSpecialGroupMembersBatch = `-- name: AddSpecialGroupMembersBatch :exec
-INSERT INTO special_group_memberships (special_group_id, person_id)
-SELECT sg.val, p.val
+INSERT INTO special_group_memberships (special_group_id, person_id, joined_at, ended_at)
+SELECT sg.val, p.val, now(), NULL
 FROM unnest($1::uuid[]) WITH ORDINALITY AS sg(val, ord)
 JOIN unnest($2::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
-ON CONFLICT (special_group_id, person_id) DO NOTHING
+ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING
 `
 
 type AddSpecialGroupMembersBatchParams struct {
@@ -1032,6 +1032,7 @@ SELECT
 FROM persons p
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE lower(p.email) = ANY($1::text[])
+ORDER BY p.id ASC
 FOR UPDATE OF p
 `
 
@@ -1314,6 +1315,7 @@ SELECT id
 FROM persons
 WHERE id = ANY($1::uuid[])
   AND account_status = 'ACTIVE'
+ORDER BY id ASC
 FOR UPDATE
 `
 
@@ -1355,6 +1357,7 @@ JOIN persons p ON p.id = u.student_id
 WHERE agm.student_id = u.student_id
   AND agm.ended_at IS NULL
   AND p.account_status = 'ACTIVE'
+ORDER BY agm.id ASC
 FOR UPDATE OF agm
 `
 
@@ -1419,6 +1422,7 @@ WHERE agm.student_id = u.student_id
   AND ag.closed_at IS NULL
   AND ag.effective_from <= (now() AT TIME ZONE $4::text)::date
   AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE $4::text)::date)
+ORDER BY agm.id ASC
 FOR UPDATE OF agm
 `
 

@@ -309,10 +309,15 @@ func TestPeopleGovernanceRoleSwitchRevocationAndUniformDashboardHTTP(t *testing.
 		t.Fatalf("expected 403 when MANAGEMENT unlinks Google, got %d", res.status)
 	}
 
-	// STUDENT can read /people and /persons/{other_id} uniformly.
+	// STUDENT is blocked (403 FORBIDDEN) from the institutional /people directory (CapPeopleDirectoryRead),
+	// while staff (FACULTY) still receives 200 OK with all 4 people.
 	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people", nil, &stuCookies)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("expected 403 /people for STUDENT, got %d (%s)", res.status, res.body)
+	}
+	res = doJSONRequest(t, http.MethodGet, srv.URL+"/api/v1/people", nil, &facCookies)
 	if res.status != http.StatusOK {
-		t.Fatalf("expected 200 /people for STUDENT, got %d (%s)", res.status, res.body)
+		t.Fatalf("expected 200 /people for FACULTY, got %d (%s)", res.status, res.body)
 	}
 	var dir api.PeopleListResponse
 	if err := json.Unmarshal(res.body, &dir); err != nil || len(dir.Items) != 4 {

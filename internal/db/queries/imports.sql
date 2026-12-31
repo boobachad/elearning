@@ -374,6 +374,7 @@ WHERE agm.student_id = u.student_id
   AND ag.closed_at IS NULL
   AND ag.effective_from <= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date
   AND (ag.effective_to IS NULL OR ag.effective_to >= (now() AT TIME ZONE sqlc.arg(institution_tz)::text)::date)
+ORDER BY agm.id ASC
 FOR UPDATE OF agm;
 
 -- name: DeleteAllSubBatchMembershipsByParentIDsBatch :exec
@@ -455,6 +456,7 @@ JOIN persons p ON p.id = u.student_id
 WHERE agm.student_id = u.student_id
   AND agm.ended_at IS NULL
   AND p.account_status = 'ACTIVE'
+ORDER BY agm.id ASC
 FOR UPDATE OF agm;
 
 -- name: CloseSubBatchMembershipsByIDsBatch :many
@@ -514,14 +516,15 @@ SELECT id
 FROM persons
 WHERE id = ANY(sqlc.arg(ids)::uuid[])
   AND account_status = 'ACTIVE'
+ORDER BY id ASC
 FOR UPDATE;
 
 -- name: AddSpecialGroupMembersBatch :exec
-INSERT INTO special_group_memberships (special_group_id, person_id)
-SELECT sg.val, p.val
+INSERT INTO special_group_memberships (special_group_id, person_id, joined_at, ended_at)
+SELECT sg.val, p.val, now(), NULL
 FROM unnest(sqlc.arg(special_group_ids)::uuid[]) WITH ORDINALITY AS sg(val, ord)
 JOIN unnest(sqlc.arg(person_ids)::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
-ON CONFLICT (special_group_id, person_id) DO NOTHING;
+ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING;
 
 -- name: GetPersonsForEmployeeBatchUpdate :many
 SELECT
@@ -541,6 +544,7 @@ SELECT
 FROM persons p
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE lower(p.email) = ANY(sqlc.arg(emails)::text[])
+ORDER BY p.id ASC
 FOR UPDATE OF p;
 
 -- name: CreatePersonsBatch :many

@@ -69,12 +69,11 @@ function applyThemeAttributes(resolved: ResolvedTheme): void {
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.style.colorScheme = resolved;
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) {
-    metaTheme.setAttribute(
-      "content",
-      resolved === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR,
-    );
+  const themeColor = resolved === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR;
+  for (const metaTheme of document.querySelectorAll(
+    'meta[name="theme-color"]',
+  )) {
+    metaTheme.setAttribute("content", themeColor);
   }
 }
 
@@ -183,7 +182,7 @@ function commitThemeChange(
     });
 
     if (!transition) {
-      delete root.dataset.themeTransition;
+      root.removeAttribute("data-theme-transition");
       const applied = applyThemeAtomically(preference);
       commitState(applied);
       return;
@@ -214,10 +213,10 @@ function commitThemeChange(
         // Ignore transition cancellation errors.
       })
       .finally(() => {
-        delete root.dataset.themeTransition;
+        root.removeAttribute("data-theme-transition");
       });
   } catch {
-    delete root.dataset.themeTransition;
+    root.removeAttribute("data-theme-transition");
     const applied = applyThemeAtomically(preference);
     commitState(applied);
   }

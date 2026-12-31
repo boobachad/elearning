@@ -61,15 +61,15 @@ SELECT (
         JOIN academic_group_memberships agm ON agm.academic_group_id = sg.academic_group_id
         WHERE ts.id = $1
           AND ts.group_type = 'ACADEMIC'
+          AND sg.group_type = 'ACADEMIC'
           AND agm.student_id = $2
-          AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
           AND (
-              ts.sub_batch_id IS NULL
+              sg.sub_batch_id IS NULL
               OR EXISTS (
                   SELECT 1
                   FROM academic_sub_batch_memberships sbm
                   WHERE sbm.parent_membership_id = agm.id
-                    AND sbm.sub_batch_id = ts.sub_batch_id
+                    AND sbm.sub_batch_id = sg.sub_batch_id
                     AND ts.created_at >= sbm.started_at
                     AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
               )
@@ -81,7 +81,9 @@ SELECT (
         JOIN special_group_memberships sgm ON sgm.special_group_id = sg.special_group_id
         WHERE ts.id = $1
           AND ts.group_type = 'SPECIAL'
+          AND sg.group_type = 'SPECIAL'
           AND sgm.person_id = $2
+          AND sgm.ended_at IS NULL
     )
 )::boolean AS eligible;
 

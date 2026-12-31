@@ -29,6 +29,7 @@ import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SessionTimeline } from "@/components/SessionTimeline";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AssignGuestInstructorDialog } from "@/features/groups/AssignGuestInstructorDialog";
+import { CohortAttendanceTab } from "@/features/groups/CohortAttendanceTab";
 import {
   PlacementDialog,
   type PlacementModalState,
@@ -37,12 +38,14 @@ import { writeStagedBasketGroups } from "@/features/groups/SelectionBasketBar";
 import { SubBatchesPanel } from "@/features/groups/SubBatchesPanel";
 import { formatIsoDate as formatDate } from "@/lib/date";
 import { parseDownloadFilename, triggerBlobDownload } from "@/lib/download";
+import { queryKeys } from "@/lib/queryKeys";
 import { useBreadcrumbStore } from "@/stores/useBreadcrumbStore";
 
 type GroupTab =
   | "sessions"
   | "subjects"
   | "roster"
+  | "attendance"
   | "sub-batches"
   | "instructors";
 
@@ -51,6 +54,7 @@ function parseGroupTab(raw: string | null): GroupTab {
     case "sessions":
     case "subjects":
     case "roster":
+    case "attendance":
     case "sub-batches":
     case "instructors":
       return raw;
@@ -66,7 +70,12 @@ export function GroupDetailPage() {
   const queryClient = useQueryClient();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = parseGroupTab(searchParams.get("tab"));
+  const rawTab = parseGroupTab(searchParams.get("tab"));
+  const isStudentRole = person?.active_role === "STUDENT";
+  const activeTab: GroupTab =
+    isStudentRole && (rawTab === "roster" || rawTab === "attendance")
+      ? "sessions"
+      : rawTab;
   const setActiveTab = (nextTab: GroupTab) => {
     setSearchParams(
       (prev) => {
@@ -94,8 +103,8 @@ export function GroupDetailPage() {
 
   const workspaceSummaryQuery = useQuery({
     queryKey: ["workspace-summary", person?.id, person?.active_role],
-    queryFn: async (): Promise<WorkspaceSummaryResponse> => {
-      const res = await apiClient.GET("/api/v1/workspace-summary");
+    queryFn: async ({ signal }): Promise<WorkspaceSummaryResponse> => {
+      const res = await apiClient.GET("/api/v1/workspace-summary", { signal });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
@@ -105,17 +114,17 @@ export function GroupDetailPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const businessToday = workspaceSummaryQuery.data?.business_today;
 
   const detailQuery = useQuery({
-    queryKey: ["academic-group", slug],
+    queryKey: queryKeys.academicGroupDetail(slug),
     enabled: Boolean(slug),
-    queryFn: async (): Promise<AcademicGroupDetail> => {
+    queryFn: async ({ signal }): Promise<AcademicGroupDetail> => {
       const res = await apiClient.GET("/api/v1/academic-groups/{slug}", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -126,7 +135,6 @@ export function GroupDetailPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const groupId = detailQuery.data?.id;
@@ -141,7 +149,9 @@ export function GroupDetailPage() {
   const groupSessionsQuery = useQuery({
     queryKey: ["sessions", "academic-group", groupId],
     enabled: Boolean(groupId),
-    queryFn: async (): Promise<{
+    queryFn: async ({
+      signal,
+    }): Promise<{
       items: TeachingSessionSummary[];
       totalCount: number;
     }> => {
@@ -150,6 +160,7 @@ export function GroupDetailPage() {
       }
       const res = await apiClient.GET("/api/v1/sessions", {
         params: { query: { academic_group_id: groupId, limit: 200 } },
+        signal,
       });
       if (res.response.status === 404) {
         return { items: [], totalCount: 0 };
@@ -166,16 +177,20 @@ export function GroupDetailPage() {
         totalCount: res.data.total_count ?? res.data.items.length,
       };
     },
-    retry: false,
   });
+
+  const isStudent = person?.active_role === "STUDENT";
 
   const rosterQuery = useQuery({
     queryKey: ["academic-group", slug, "roster"],
     enabled:
-      Boolean(slug) && (activeTab === "roster" || activeTab === "sub-batches"),
-    queryFn: async (): Promise<AcademicGroupRosterResponse> => {
+      !isStudent &&
+      Boolean(slug) &&
+      (activeTab === "roster" || activeTab === "sub-batches"),
+    queryFn: async ({ signal }): Promise<AcademicGroupRosterResponse> => {
       const res = await apiClient.GET("/api/v1/academic-groups/{slug}/roster", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -186,18 +201,21 @@ export function GroupDetailPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const subBatchesQuery = useQuery({
     queryKey: ["academic-group", slug, "sub-batches"],
     enabled:
-      Boolean(slug) && (activeTab === "roster" || activeTab === "sub-batches"),
-    queryFn: async (): Promise<AcademicSubBatch[]> => {
+      Boolean(slug) &&
+      (activeTab === "roster" ||
+        activeTab === "sub-batches" ||
+        activeTab === "attendance"),
+    queryFn: async ({ signal }): Promise<AcademicSubBatch[]> => {
       const res = await apiClient.GET(
         "/api/v1/academic-groups/{slug}/sub-batches",
         {
           params: { path: { slug } },
+          signal,
         },
       );
       if (res.error || !res.data) {
@@ -209,12 +227,13 @@ export function GroupDetailPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const refreshGroup = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["academic-group", slug] }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.academicGroupDetail(slug),
+      }),
       queryClient.invalidateQueries({
         queryKey: ["academic-group", slug, "sub-batches"],
       }),
@@ -364,11 +383,19 @@ export function GroupDetailPage() {
   const tabs: Array<{ id: GroupTab; label: string; count?: number }> = [
     { id: "sessions", label: "Sessions" },
     { id: "subjects", label: "Subjects", count: group.subjects.length },
-    {
-      id: "roster",
-      label: "Roster",
-      ...(rosterQuery.data ? { count: members.length } : {}),
-    },
+    ...(isStudent
+      ? []
+      : [
+          {
+            id: "roster" as const,
+            label: "Roster",
+            ...(rosterQuery.data ? { count: members.length } : {}),
+          },
+          {
+            id: "attendance" as const,
+            label: "Attendance",
+          },
+        ]),
     {
       id: "sub-batches",
       label: "Sub-batches",
@@ -610,8 +637,8 @@ export function GroupDetailPage() {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                   <tr className="border-b border-border-hairline">
                     <th scope="col" className="px-4 py-3">
                       Code
@@ -655,7 +682,7 @@ export function GroupDetailPage() {
         </section>
       ) : null}
 
-      {activeTab === "roster" ? (
+      {!isStudent && activeTab === "roster" ? (
         <section
           role="tabpanel"
           id="panel-roster"
@@ -699,8 +726,8 @@ export function GroupDetailPage() {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                   <tr className="border-b border-border-hairline">
                     <th scope="col" className="px-4 py-3">
                       Student
@@ -823,6 +850,20 @@ export function GroupDetailPage() {
         </section>
       ) : null}
 
+      {!isStudent && activeTab === "attendance" ? (
+        <section
+          role="tabpanel"
+          id="panel-attendance"
+          aria-labelledby="tab-attendance"
+        >
+          <CohortAttendanceTab
+            slug={slug}
+            subjects={group.subjects}
+            subBatches={subBatches}
+          />
+        </section>
+      ) : null}
+
       {activeTab === "sub-batches" ? (
         <SubBatchesPanel
           slug={slug}
@@ -865,8 +906,8 @@ export function GroupDetailPage() {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                   <tr className="border-b border-border-hairline">
                     <th scope="col" className="px-4 py-3">
                       Instructor

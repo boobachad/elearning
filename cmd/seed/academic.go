@@ -199,6 +199,7 @@ func placementSpecs() []placementSeedSpec {
 		{studentKey: "stu_dhruv", currentGroupKey: "eng_aiml_s4_a", priorDaysAgo: 115},
 		{studentKey: "stu_kiara", currentGroupKey: "eng_aiml_s4_a", priorDaysAgo: 115},
 		{studentKey: "stu_omkar", currentGroupKey: "eng_aiml_s4_a", priorDaysAgo: 115},
+		{studentKey: "stu_unassigned_a1", currentGroupKey: "eng_aiml_s4_a", priorDaysAgo: 115},
 		// ENG AIML S4 B (with rollover transitions from S3 B)
 		{studentKey: "stu_tanvi", priorGroupKey: "eng_aiml_s3_b_past", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 280, transitionDays: 115},
 		{studentKey: "stu_dev", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 115},
@@ -207,6 +208,7 @@ func placementSpecs() []placementSeedSpec {
 		{studentKey: "stu_arjun_s", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 115},
 		{studentKey: "stu_myra", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 115},
 		{studentKey: "stu_yash", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 115},
+		{studentKey: "stu_unassigned_b1", currentGroupKey: "eng_aiml_s4_b", priorDaysAgo: 115},
 		// ENG Cyber Security S4 A
 		{studentKey: "stu_tanya", currentGroupKey: "eng_cs_s4_a", priorDaysAgo: 115},
 		{studentKey: "stu_varun", currentGroupKey: "eng_cs_s4_a", priorDaysAgo: 115},
@@ -410,12 +412,12 @@ func (d *seedDeps) syncOneGroupSubBatches(
 	people map[string]person.PersonSummary,
 	assignAt time.Time,
 ) (map[string]academic.AcademicSubBatch, error) {
-	existingList, err := d.academicSvc.ListSubBatches(ctx, admin, grp.Slug)
+	existingRes, err := d.academicSvc.ListSubBatches(ctx, admin, grp.Slug)
 	if err != nil {
 		return nil, fmt.Errorf("list sub-batches for %s: %w", groupKey, err)
 	}
-	byName := make(map[string]academic.AcademicSubBatch, len(existingList))
-	for _, sb := range existingList {
+	byName := make(map[string]academic.AcademicSubBatch, len(existingRes.Items))
+	for _, sb := range existingRes.Items {
 		byName[sb.Name] = sb
 	}
 
@@ -547,9 +549,9 @@ func (d *seedDeps) ensureSubjects(ctx context.Context, admin auth.SessionPrincip
 		{code: "402101209", name: "Financial Derivatives & Risk Engineering", groupKeys: []string{"biz_mba_s2_a"}},
 		{code: "501101202", name: "Pharmacology & Clinical Therapeutics I", groupKeys: []string{"pharm_bpharm_s2_a", "pharm_bpharm_s4_a", "pharm_bpharm_s1_next"}},
 		{code: "501101304", name: "Molecular Toxicology & Drug Metabolism", groupKeys: []string{"pharm_bpharm_s4_a", "pharm_mpharm_s2_a"}},
-		// Intentionally unmapped subjects (for testing unmapped empty states & subject mapping flows)
-		{code: "601101101", name: "Scientific Writing & Research Ethics (Unmapped)"},
-		{code: "601101102", name: "Quantum Algorithms Elective (Unmapped)"},
+		// Intentionally unmapped subjects (for testing unmapped badges & subject mapping flows)
+		{code: "601101101", name: "Scientific Writing & Research Ethics"},
+		{code: "601101102", name: "Quantum Algorithms Elective"},
 	}
 
 	out := make(map[string]academic.Subject, len(specs))
@@ -599,7 +601,7 @@ func specialGroupSpecs() []specialGroupSeedSpec {
 			key:            "sg_tp_cell",
 			name:           "Training & Placement Cell (T&P) — 2027/2028",
 			description:    "Cross-cohort technical interview preparation, systems design workshops, and placement readiness for ENG, SCI, and BIZ cohorts.",
-			memberKeys:     []string{"stu_aarav", "stu_diya", "stu_kabir", "stu_anika", "stu_vivek", "stu_riya", "stu_harsh", "stu_krish", "stu_mehak", "stu_chirag"},
+			memberKeys:     []string{"stu_aarav", "stu_diya", "stu_kabir", "stu_anika", "stu_vivek", "stu_riya", "stu_harsh", "stu_krish", "stu_mehak"},
 			instructorKeys: []string{"fac_arjun", "guest_rohan", "dual_aditya"},
 		},
 		{
@@ -613,7 +615,7 @@ func specialGroupSpecs() []specialGroupSeedSpec {
 			key:            "sg_cp_club",
 			name:           "Competitive Programming & ICPC Prep Cohort",
 			description:    "Weekly timed algorithm contests, graph theory deep dives, and dynamic programming editorial reviews.",
-			memberKeys:     []string{"stu_aarav", "stu_reyansh", "stu_dev", "stu_varun", "stu_aanya", "stu_bhavya", "stu_jay", "stu_gaurav", "dual_siddhi"},
+			memberKeys:     []string{"stu_aarav", "stu_reyansh", "stu_dev", "stu_varun", "stu_aanya", "stu_bhavya", "stu_jay", "dual_siddhi"},
 			instructorKeys: []string{"fac_arjun", "guest_kiran", "dual_siddhi"},
 		},
 		{
@@ -669,6 +671,62 @@ func (d *seedDeps) ensureSpecialGroups(ctx context.Context, admin auth.SessionPr
 		}
 	}
 	return out, closeAt, nil
+}
+
+func (d *seedDeps) ensureSpecialGroupHistoricalRemovals(
+	ctx context.Context,
+	specialGroups map[string]academic.SpecialGroup,
+	people map[string]person.PersonSummary,
+) error {
+	removals := []struct {
+		sgKey      string
+		studentKey string
+		joinedDays int
+	}{
+		{sgKey: "sg_tp_cell", studentKey: "stu_chirag", joinedDays: 45},
+		{sgKey: "sg_cp_club", studentKey: "stu_gaurav", joinedDays: 40},
+	}
+
+	now := time.Now().UTC()
+	for _, rm := range removals {
+		sg, ok := specialGroups[rm.sgKey]
+		if !ok {
+			continue
+		}
+		stu, ok := people[rm.studentKey]
+		if !ok {
+			continue
+		}
+		var endedCount int64
+		if err := d.pool.QueryRow(
+			ctx,
+			`SELECT count(*) FROM special_group_memberships WHERE special_group_id = $1 AND person_id = $2 AND ended_at IS NOT NULL`,
+			pgutil.UUID(sg.ID),
+			pgutil.UUID(stu.ID),
+		).Scan(&endedCount); err != nil {
+			return fmt.Errorf("check special group ended membership %s/%s: %w", rm.sgKey, rm.studentKey, err)
+		}
+		if endedCount > 0 {
+			continue
+		}
+		if _, err := d.academicSvc.AddSpecialGroupMembers(ctx, sg.Slug, []uuid.UUID{stu.ID}); err != nil {
+			return fmt.Errorf("add historical special group member %s/%s: %w", rm.sgKey, rm.studentKey, err)
+		}
+		joinedAt := now.AddDate(0, 0, -rm.joinedDays)
+		if _, err := d.pool.Exec(
+			ctx,
+			`UPDATE special_group_memberships SET joined_at = $3 WHERE special_group_id = $1 AND person_id = $2 AND ended_at IS NULL`,
+			pgutil.UUID(sg.ID),
+			pgutil.UUID(stu.ID),
+			joinedAt,
+		); err != nil {
+			return fmt.Errorf("backdate special group joined_at %s/%s: %w", rm.sgKey, rm.studentKey, err)
+		}
+		if err := d.academicSvc.RemoveSpecialGroupMember(ctx, sg.Slug, stu.ID); err != nil {
+			return fmt.Errorf("remove special group member %s/%s: %w", rm.sgKey, rm.studentKey, err)
+		}
+	}
+	return nil
 }
 
 func (d *seedDeps) closePastSpecialGroups(ctx context.Context, closeAt map[string]time.Time) error {

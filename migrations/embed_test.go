@@ -226,6 +226,9 @@ func verifyInitialSchema(t *testing.T, ctx context.Context, db *sql.DB, expected
 		"subject_academic_groups",
 		"teaching_sessions",
 		"session_groups",
+		"attendance_statuses",
+		"session_attendance_states",
+		"session_attendance",
 		"session_text_blocks",
 		"material_sections",
 		"file_objects",
@@ -246,7 +249,8 @@ func verifyInitialSchema(t *testing.T, ctx context.Context, db *sql.DB, expected
 		{"academic_groups", "search_text"},
 		{"academic_groups", "closed_at"},
 		{"special_groups", "closed_at"},
-		{"teaching_sessions", "sub_batch_id"},
+		{"session_groups", "sub_batch_id"},
+		{"special_group_memberships", "ended_at"},
 		{"audit_logs", "search_text"},
 	}
 	for _, col := range cols {
@@ -270,12 +274,23 @@ func verifyInitialSchema(t *testing.T, ctx context.Context, db *sql.DB, expected
 		"idx_academic_groups_open_indefinite",
 		"idx_academic_groups_eff_bounds",
 		"idx_person_roles_role",
+		"uq_academic_group_memberships_active_student",
 		"idx_academic_group_memberships_active_group",
+		"uq_special_group_memberships_active",
+		"idx_file_objects_uploaded_by",
+		"idx_file_objects_replace_file_id",
+		"idx_audit_logs_operation_pattern",
 		"uq_academic_sub_batches_group_name_lower",
 		"uq_academic_sub_batch_memberships_active",
 		"idx_academic_sub_batch_memberships_tenure",
 		"idx_academic_sub_batch_memberships_parent",
-		"idx_teaching_sessions_sub_batch",
+		"uq_session_groups_academic_whole",
+		"uq_session_groups_academic_sub_batch",
+		"uq_session_groups_special",
+		"idx_session_groups_academic_active",
+		"idx_special_group_memberships_active",
+		"idx_session_attendance_student",
+		"idx_session_attendance_status",
 		"idx_teaching_sessions_started_at",
 		"idx_teaching_sessions_ended_at",
 		"idx_persons_name_trgm",
@@ -292,6 +307,7 @@ func verifyInitialSchema(t *testing.T, ctx context.Context, db *sql.DB, expected
 		"idx_audit_logs_actor_created",
 		"idx_person_sessions_prune",
 		"idx_file_objects_failed_created",
+		"idx_session_groups_special_group",
 	}
 	for _, idxName := range indexes {
 		var exists bool
@@ -317,16 +333,40 @@ func verifyInitialSchema(t *testing.T, ctx context.Context, db *sql.DB, expected
 		t.Fatalf("constraint file_objects_size_bytes_check exists=%v, expected=%v", sizeCheckExists, expected)
 	}
 
-	var triggerExists bool
-	if err := db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_trigger
-			WHERE tgname = 'trg_audit_logs_append_only' AND NOT tgisinternal
-		)`).Scan(&triggerExists); err != nil {
-		t.Fatalf("check trg_audit_logs_append_only: %v", err)
+	for _, tgName := range []string{"trg_audit_logs_append_only", "trg_audit_logs_no_truncate"} {
+		var triggerExists bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_trigger
+				WHERE tgname = $1 AND NOT tgisinternal
+			)`, tgName).Scan(&triggerExists); err != nil {
+			t.Fatalf("check %s: %v", tgName, err)
+		}
+		if triggerExists != expected {
+			t.Fatalf("trigger %s exists=%v, expected=%v", tgName, triggerExists, expected)
+		}
 	}
-	if triggerExists != expected {
-		t.Fatalf("trigger trg_audit_logs_append_only exists=%v, expected=%v", triggerExists, expected)
+
+	if expected {
+		var legacySubBatchCol bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'teaching_sessions' AND column_name = 'sub_batch_id'
+			)`).Scan(&legacySubBatchCol); err != nil {
+			t.Fatalf("check legacy teaching_sessions.sub_batch_id: %v", err)
+		}
+		if legacySubBatchCol {
+			t.Fatal("expected legacy column teaching_sessions.sub_batch_id to be removed")
+		}
+
+		var seedCount int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM attendance_statuses WHERE code IN ('PRESENT', 'ABSENT') AND is_system = TRUE AND is_active = TRUE`).Scan(&seedCount); err != nil {
+			t.Fatalf("check attendance_statuses seeds: %v", err)
+		}
+		if seedCount != 2 {
+			t.Fatalf("expected 2 built-in attendance_statuses seeds, got %d", seedCount)
+		}
 	}
 }
 

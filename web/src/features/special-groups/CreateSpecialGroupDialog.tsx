@@ -27,6 +27,7 @@ export function CreateSpecialGroupDialog({
   >(null);
   const [effectiveTo, setEffectiveTo] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [nameTouched, setNameTouched] = useState(false);
 
   const effectiveFrom = effectiveFromOverride ?? businessToday ?? "";
 
@@ -76,7 +77,9 @@ export function CreateSpecialGroupDialog({
 
     const trimmedName = name.trim();
     if (!trimmedName) {
+      setNameTouched(true);
       setErrorMessage("Group name is required.");
+      document.getElementById("special-group-name")?.focus();
       return;
     }
     if (!effectiveFrom) {
@@ -107,12 +110,23 @@ export function CreateSpecialGroupDialog({
     >
       <DialogContent
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          const isDirty =
+            submitting ||
+            name.trim() !== "" ||
+            description.trim() !== "" ||
+            effectiveFrom.trim() !== "" ||
+            effectiveTo.trim() !== "";
+          if (isDirty) {
+            event.preventDefault();
+          }
+        }}
         aria-labelledby="create-special-group-title"
-        className="m-auto w-full max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        className="m-auto w-full sm:max-w-lg rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Create special group</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Create a cross-cohort special group.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -149,10 +163,27 @@ export function CreateSpecialGroupDialog({
                 type="text"
                 required
                 value={name}
+                aria-invalid={
+                  nameTouched && name.trim() === "" ? true : undefined
+                }
+                aria-describedby={
+                  nameTouched && name.trim() === ""
+                    ? "special-group-name-error"
+                    : undefined
+                }
+                onBlur={() => setNameTouched(true)}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Honors Robotics Lab"
-                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted"
+                className="h-10 w-full rounded-sm border border-border-control bg-surface px-3 text-sm text-ink-strong placeholder:text-ink-muted aria-[invalid=true]:border-status-red-border"
               />
+              {nameTouched && name.trim() === "" ? (
+                <p
+                  id="special-group-name-error"
+                  className="text-xs text-status-red-text"
+                >
+                  Group name is required.
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -163,6 +194,17 @@ export function CreateSpecialGroupDialog({
                 Description (optional)
               </label>
               <textarea
+                onKeyDown={(event) => {
+                  if (
+                    (event.metaKey || event.ctrlKey) &&
+                    event.key === "Enter" &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 id="special-group-description"
                 rows={2}
                 value={description}
@@ -220,9 +262,9 @@ export function CreateSpecialGroupDialog({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-60"
               >
-                Save special group
+                {submitting ? "Creating…" : "Save special group"}
               </button>
             </div>
           </form>

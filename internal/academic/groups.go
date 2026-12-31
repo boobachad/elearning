@@ -169,6 +169,9 @@ func (s *Service) BatchCreateAcademicGroups(ctx context.Context, input BatchCrea
 			}
 		}
 
+		if popErr := populateUnassignedStudentCounts(ctx, qtx, existing); popErr != nil {
+			return popErr
+		}
 		result = BatchCreateAcademicGroupsResult{
 			Created:           created,
 			Existing:          existing,
@@ -348,16 +351,10 @@ func (s *Service) EnsureAcademicGroupByTiersTx(
 	}
 
 	qtx := s.queries.WithTx(tx)
-	existing, err := qtx.GetAcademicGroupByCanonicalKey(ctx, db.GetAcademicGroupByCanonicalKeyParams{
-		CanonicalKey:  canonicalKey,
-		InstitutionTz: s.institutionTZ(),
-	})
-	if err == nil {
-		group, mapErr := ToAcademicGroup(levels, existing.ID, existing.AnchorID, existing.CanonicalKey, existing.Tiers, existing.EffectiveFrom, existing.EffectiveTo, existing.ClosedAt, existing.ActiveStudentCount, existing.LifecycleState, existing.CreatedAt, existing.UpdatedAt)
-		return group, false, mapErr
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return AcademicGroup{}, false, fmt.Errorf("lookup academic group by canonical_key: %w", err)
+	if existingGroup, found, err := loadExistingAcademicGroupByCanonicalKeyTx(ctx, qtx, levels, canonicalKey, s.institutionTZ()); err != nil {
+		return AcademicGroup{}, false, err
+	} else if found {
+		return existingGroup, false, nil
 	}
 
 	effFrom := NormalizeDate(effectiveFrom)
@@ -395,31 +392,26 @@ func (s *Service) EnsureAcademicGroupByTiersTx(
 			EffectiveTo:   pgOptionalDate(effTo),
 			InstitutionTz: s.institutionTZ(),
 		})
-		if insErr != nil {
-			if isUniqueViolation(insErr, "academic_groups_anchor_id_key") {
-				continue
-			}
-			if isUniqueViolation(insErr, "academic_groups_canonical_key_key") {
-				existingRow, lookupErr := qtx.GetAcademicGroupByCanonicalKey(ctx, db.GetAcademicGroupByCanonicalKeyParams{
-					CanonicalKey:  canonicalKey,
-					InstitutionTz: s.institutionTZ(),
-				})
-				if lookupErr != nil {
-					return AcademicGroup{}, false, fmt.Errorf("lookup academic group after race: %w", lookupErr)
-				}
-				group, mapErr := ToAcademicGroup(levels, existingRow.ID, existingRow.AnchorID, existingRow.CanonicalKey, existingRow.Tiers, existingRow.EffectiveFrom, existingRow.EffectiveTo, existingRow.ClosedAt, existingRow.ActiveStudentCount, existingRow.LifecycleState, existingRow.CreatedAt, existingRow.UpdatedAt)
-				return group, false, mapErr
-			}
-			return AcademicGroup{}, false, fmt.Errorf("auto-create academic group: %w", insErr)
+		if insErr == nil {
+			group, mapErr := ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, 0, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
+			return group, mapErr == nil, mapErr
 		}
-
-		group, mapErr := ToAcademicGroup(levels, row.ID, row.AnchorID, row.CanonicalKey, row.Tiers, row.EffectiveFrom, row.EffectiveTo, row.ClosedAt, 0, row.LifecycleState, row.CreatedAt, row.UpdatedAt)
-		if mapErr != nil {
-			return AcademicGroup{}, false, mapErr
+		if isUniqueViolation(insErr, "academic_groups_anchor_id_key") {
+			continue
 		}
-		return group, true, nil
+		if isUniqueViolation(insErr, "academic_groups_canonical_key_key") {
+			return resolveCanonicalKeyRaceTx(ctx, qtx, levels, canonicalKey, s.institutionTZ())
+		}
+		return AcademicGroup{}, false, fmt.Errorf("auto-create academic group: %w", insErr)
 	}
 	return AcademicGroup{}, false, errors.New("failed to generate unique academic group anchor_id")
+}
+
+func optionalUUIDParam(id *uuid.UUID) pgtype.UUID {
+	if id == nil || *id == uuid.Nil {
+		return pgtype.UUID{}
+	}
+	return pgutil.UUID(*id)
 }
 
 // ListAcademicGroups executes a role-scoped faceted prefix query over academic_groups with pagination.
@@ -457,12 +449,14 @@ func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPri
 		pattern := escapeLikePattern(trimmed)
 		searchArg = &pattern
 	}
+	subjectArg := optionalUUIDParam(filter.SubjectID)
 
 	rows, err := s.queries.ListAcademicGroups(ctx, db.ListAcademicGroupsParams{
 		InstitutionTz:     s.institutionTZ(),
 		TiersContain:      tiersContain,
 		NoneKeys:          noneKeys,
 		Lifecycle:         lifecycleArg,
+		SubjectID:         subjectArg,
 		HasActiveStudents: filter.HasActiveStudents,
 		SearchLike:        searchArg,
 		ViewerRole:        string(viewer.ActiveRole),
@@ -482,6 +476,7 @@ func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPri
 			TiersContain:      tiersContain,
 			NoneKeys:          noneKeys,
 			Lifecycle:         lifecycleArg,
+			SubjectID:         subjectArg,
 			InstitutionTz:     s.institutionTZ(),
 			HasActiveStudents: filter.HasActiveStudents,
 			SearchLike:        searchArg,
@@ -501,6 +496,9 @@ func (s *Service) ListAcademicGroups(ctx context.Context, viewer auth.SessionPri
 			return ListAcademicGroupsResult{}, mapErr
 		}
 		groups = append(groups, g)
+	}
+	if err := populateUnassignedStudentCounts(ctx, s.queries, groups); err != nil {
+		return ListAcademicGroupsResult{}, err
 	}
 	return ListAcademicGroupsResult{
 		Items:      groups,
@@ -552,6 +550,9 @@ func (s *Service) ResolveAcademicGroupsByIDs(ctx context.Context, viewer auth.Se
 		}
 	}
 
+	if err := populateUnassignedStudentCounts(ctx, s.queries, items); err != nil {
+		return ResolveAcademicGroupsResult{}, err
+	}
 	return ResolveAcademicGroupsResult{
 		Items:      items,
 		MissingIDs: missingIDs,
@@ -578,10 +579,12 @@ func (s *Service) GetAcademicGroupTierOptions(ctx context.Context, viewer auth.S
 	if trimmed := strings.TrimSpace(filter.Lifecycle); trimmed != "" && trimmed != LifecycleAll {
 		lifecycleArg = &trimmed
 	}
+	subjectArg := optionalUUIDParam(filter.SubjectID)
 
 	tierRows, err := s.queries.ListAcademicGroupTiersForOptions(ctx, db.ListAcademicGroupTiersForOptionsParams{
 		InstitutionTz: s.institutionTZ(),
 		Lifecycle:     lifecycleArg,
+		SubjectID:     subjectArg,
 		ViewerRole:    string(viewer.ActiveRole),
 		ViewerID:      pgutil.UUID(viewer.PersonID),
 	})
@@ -777,6 +780,12 @@ func (s *Service) GetAcademicGroupBySlug(ctx context.Context, viewer auth.Sessio
 		})
 	}
 
+	unassignedCount, err := s.queries.CountUnassignedStudentsInAcademicGroup(ctx, pgutil.UUID(group.ID))
+	if err != nil {
+		return AcademicGroupDetail{}, fmt.Errorf("count unassigned students: %w", err)
+	}
+	group.UnassignedStudentCount = int(unassignedCount)
+
 	return AcademicGroupDetail{
 		AcademicGroup: group,
 		Instructors:   instructors,
@@ -933,6 +942,11 @@ func (s *Service) UpdateAcademicGroup(ctx context.Context, slug string, input Up
 		if mapErr != nil {
 			return mapErr
 		}
+		unassignedCount, uErr := qtx.CountUnassignedStudentsInAcademicGroup(ctx, row.ID)
+		if uErr != nil {
+			return fmt.Errorf("count unassigned students: %w", uErr)
+		}
+		mapped.UnassignedStudentCount = int(unassignedCount)
 		updated = mapped
 		return nil
 	})
@@ -1322,4 +1336,80 @@ func ToAcademicGroup(
 		CreatedAt:          createdAt.Time.UTC(),
 		UpdatedAt:          updatedAt.Time.UTC(),
 	}, nil
+}
+
+func populateUnassignedStudentCounts(ctx context.Context, q *db.Queries, groups []AcademicGroup) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	pgIDs := make([]pgtype.UUID, len(groups))
+	for i, g := range groups {
+		pgIDs[i] = pgutil.UUID(g.ID)
+	}
+	rows, err := q.CountUnassignedStudentsByGroupIDs(ctx, pgIDs)
+	if err != nil {
+		return fmt.Errorf("count unassigned students by group ids: %w", err)
+	}
+	counts := make(map[uuid.UUID]int, len(rows))
+	for _, r := range rows {
+		id, idErr := pgutil.UUIDFromPG(r.AcademicGroupID)
+		if idErr != nil {
+			return fmt.Errorf("decode unassigned count group id: %w", idErr)
+		}
+		counts[id] = int(r.UnassignedStudentCount)
+	}
+	for i := range groups {
+		groups[i].UnassignedStudentCount = counts[groups[i].ID]
+	}
+	return nil
+}
+
+func loadExistingAcademicGroupByCanonicalKeyTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	levels []HierarchyLevel,
+	canonicalKey string,
+	institutionTZ string,
+) (AcademicGroup, bool, error) {
+	existing, err := qtx.GetAcademicGroupByCanonicalKey(ctx, db.GetAcademicGroupByCanonicalKeyParams{
+		CanonicalKey:  canonicalKey,
+		InstitutionTz: institutionTZ,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AcademicGroup{}, false, nil
+	}
+	if err != nil {
+		return AcademicGroup{}, false, fmt.Errorf("lookup academic group by canonical_key: %w", err)
+	}
+	group, mapErr := ToAcademicGroup(
+		levels, existing.ID, existing.AnchorID, existing.CanonicalKey, existing.Tiers,
+		existing.EffectiveFrom, existing.EffectiveTo, existing.ClosedAt,
+		existing.ActiveStudentCount, existing.LifecycleState, existing.CreatedAt, existing.UpdatedAt,
+	)
+	if mapErr != nil {
+		return AcademicGroup{}, false, mapErr
+	}
+	unassigned, cntErr := qtx.CountUnassignedStudentsInAcademicGroup(ctx, existing.ID)
+	if cntErr != nil {
+		return AcademicGroup{}, false, fmt.Errorf("count unassigned students: %w", cntErr)
+	}
+	group.UnassignedStudentCount = int(unassigned)
+	return group, true, nil
+}
+
+func resolveCanonicalKeyRaceTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	levels []HierarchyLevel,
+	canonicalKey string,
+	institutionTZ string,
+) (AcademicGroup, bool, error) {
+	existingGroup, found, lookupErr := loadExistingAcademicGroupByCanonicalKeyTx(ctx, qtx, levels, canonicalKey, institutionTZ)
+	if lookupErr != nil {
+		return AcademicGroup{}, false, fmt.Errorf("lookup academic group after race: %w", lookupErr)
+	}
+	if !found {
+		return AcademicGroup{}, false, errors.New("academic group disappeared after canonical_key race")
+	}
+	return existingGroup, false, nil
 }

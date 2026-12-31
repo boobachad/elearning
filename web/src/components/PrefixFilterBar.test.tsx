@@ -400,7 +400,7 @@ describe("PrefixFilterBar & Combobox", () => {
 
     const collegeInput = screen.getByRole("combobox", { name: "College" });
     fireEvent.click(collegeInput);
-    const bcaOption = screen.getByRole("option", { name: "BCA" });
+    const bcaOption = screen.getByRole("option", { name: /^BCA\b/ });
     expect(bcaOption).toHaveTextContent("6");
 
     expect(

@@ -98,7 +98,7 @@ func (s *Server) UpdateSubject(ctx context.Context, request UpdateSubjectRequest
 		return UpdateSubject400JSONResponse{Code: "BAD_REQUEST", Message: "Request body is required"}, nil
 	}
 
-	updated, err := s.academic.UpdateSubject(ctx, uuid.UUID(request.Id), request.Body.Name)
+	updated, err := s.academic.UpdateSubject(ctx, uuid.UUID(request.Id), request.Body.SubjectCode, request.Body.Name)
 	if err != nil {
 		status, errResp, handled := mapDomainError(err)
 		if !handled {
@@ -111,6 +111,8 @@ func (s *Server) UpdateSubject(ctx context.Context, request UpdateSubjectRequest
 			return UpdateSubject403JSONResponse(errResp), nil
 		case http.StatusNotFound:
 			return UpdateSubject404JSONResponse(errResp), nil
+		case http.StatusConflict:
+			return UpdateSubject409JSONResponse(errResp), nil
 		default:
 			return nil, err
 		}

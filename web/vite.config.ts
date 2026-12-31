@@ -189,6 +189,19 @@ export default defineConfig(({ mode }) => {
       outDir: "dist",
       emptyOutDir: true,
       sourcemap: false,
+      modulePreload: {
+        resolveDependencies: (_filename, deps, context) => {
+          if (context.hostType !== "html") {
+            return deps;
+          }
+          return deps.filter(
+            (dep) =>
+              !dep.includes("markdown-vendor") &&
+              !dep.includes("table-vendor") &&
+              !dep.includes("radix-vendor"),
+          );
+        },
+      },
       assetsInlineLimit: (filePath) =>
         filePath.includes("worker") || /\.(woff2?|ttf|otf|eot)$/i.test(filePath)
           ? false
@@ -204,6 +217,17 @@ export default defineConfig(({ mode }) => {
               "rehype-sanitize",
             ],
             "table-vendor": ["@tanstack/react-table"],
+            "radix-vendor": [
+              "@radix-ui/react-alert-dialog",
+              "@radix-ui/react-checkbox",
+              "@radix-ui/react-dialog",
+              "@radix-ui/react-dropdown-menu",
+              "@radix-ui/react-popover",
+              "@radix-ui/react-slot",
+              "@radix-ui/react-switch",
+              "@radix-ui/react-tabs",
+              "@radix-ui/react-tooltip",
+            ],
           },
         },
       },

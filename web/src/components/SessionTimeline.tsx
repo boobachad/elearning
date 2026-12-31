@@ -10,6 +10,7 @@ import {
 } from "../api/client";
 import { canViewSessionContent } from "../auth/roles";
 import { prefetchRouteChunk } from "../lib/prefetch";
+import { queryKeys } from "../lib/queryKeys";
 import { ParticipatingGroups } from "./ParticipatingGroups";
 
 const SESSION_PREFETCH_STALE_MS = 30_000;
@@ -52,11 +53,12 @@ export function prefetchSessionDetail(
 ): void {
   prefetchRouteChunk(`/sessions/${slug}`);
   void queryClient.prefetchQuery({
-    queryKey: ["session-detail", slug],
+    queryKey: queryKeys.sessionDetail(slug),
     staleTime: SESSION_PREFETCH_STALE_MS,
-    queryFn: async (): Promise<TeachingSessionDetail> => {
+    queryFn: async ({ signal }): Promise<TeachingSessionDetail> => {
       const res = await apiClient.GET("/api/v1/sessions/{slug}", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -83,21 +85,21 @@ function SessionStatusBadge({
           className="h-1.5 w-1.5 shrink-0 rounded-pill bg-status-green-border"
           aria-hidden="true"
         />
-        <span>LIVE</span>
+        <span>Live</span>
       </span>
     );
   }
   if (state === "ENDED") {
     return (
       <span className="inline-flex items-center rounded-xs border border-status-amber-border bg-status-amber-soft px-2 py-0.5 text-xs font-semibold tracking-wide text-status-amber-text tabular-nums">
-        ENDED
+        Ended
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 rounded-xs border border-status-slate-border bg-status-slate-soft px-2 py-0.5 text-xs font-semibold tracking-wide text-status-slate-text tabular-nums">
       <Lock className="h-3 w-3" aria-hidden="true" />
-      <span>LOCKED</span>
+      <span>Locked</span>
     </span>
   );
 }
@@ -201,12 +203,6 @@ export function SessionTimeline({
                           {sess.subject_name}
                         </span>
                       ) : null}
-                    </span>
-                  ) : null}
-
-                  {sess.sub_batch ? (
-                    <span className="inline-flex items-center rounded-xs border border-border-hairline bg-surface-tint px-2 py-0.5 text-xs font-medium text-primary">
-                      Sub-batch: {sess.sub_batch.name}
                     </span>
                   ) : null}
                 </div>

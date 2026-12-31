@@ -851,7 +851,7 @@ func escapeLikePattern(s string) string {
 
 func mapPGConflict(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if errors.As(err, &pgErr) && pgErr.Code == pgutil.ErrCodeUniqueViolation {
 		switch pgErr.ConstraintName {
 		case "uq_persons_email_lower":
 			return conflictError(ErrCodeEmailAlreadyExists, "A person with this email already exists")

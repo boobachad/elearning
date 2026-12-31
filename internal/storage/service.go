@@ -569,16 +569,26 @@ func (s *Service) DeleteFile(ctx context.Context, actor auth.SessionPrincipal, f
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
 
+		initialFile, err := qtx.GetFileObjectByID(ctx, pgutil.UUID(fileID))
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return notFoundError("File object not found")
+			}
+			return fmt.Errorf("load file object: %w", err)
+		}
+		sess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, initialFile.SessionID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return notFoundError("File object not found")
+			}
+			return fmt.Errorf("lock teaching session: %w", err)
+		}
 		fileRow, err := qtx.GetFileObjectByIDForUpdate(ctx, pgutil.UUID(fileID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return notFoundError("File object not found")
 			}
 			return fmt.Errorf("lock file object: %w", err)
-		}
-		sess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, fileRow.SessionID)
-		if err != nil {
-			return fmt.Errorf("lock teaching session: %w", err)
 		}
 		if err := EnsureSessionWriteAccess(ctx, qtx, db.GetSessionAuthAndLockStateRow(sess), actor); err != nil {
 			return err
@@ -1202,16 +1212,26 @@ func (s *Service) verifyUploadedObject(ctx context.Context, row db.FileObject) e
 }
 
 func lockWritableCompletedFileTx(ctx context.Context, qtx *db.Queries, actor auth.SessionPrincipal, fileID uuid.UUID) (db.FileObject, error) {
+	initialFile, err := qtx.GetFileObjectByID(ctx, pgutil.UUID(fileID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.FileObject{}, notFoundError("File object not found")
+		}
+		return db.FileObject{}, fmt.Errorf("load file object: %w", err)
+	}
+	sess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, initialFile.SessionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.FileObject{}, notFoundError("File object not found")
+		}
+		return db.FileObject{}, fmt.Errorf("lock teaching session: %w", err)
+	}
 	fileRow, err := qtx.GetFileObjectByIDForUpdate(ctx, pgutil.UUID(fileID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return db.FileObject{}, notFoundError("File object not found")
 		}
 		return db.FileObject{}, fmt.Errorf("lock file object: %w", err)
-	}
-	sess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, fileRow.SessionID)
-	if err != nil {
-		return db.FileObject{}, fmt.Errorf("lock teaching session: %w", err)
 	}
 	if err := EnsureSessionWriteAccess(ctx, qtx, db.GetSessionAuthAndLockStateRow(sess), actor); err != nil {
 		return db.FileObject{}, err
@@ -1310,16 +1330,26 @@ func classifyZipDocumentEntry(entry *zip.File, lowerName string) (ooxmlCT, ooxml
 }
 
 func finalizeCompletedUploadTx(ctx context.Context, qtx *db.Queries, fileID uuid.UUID) (db.FileObject, string, error) {
+	initialFile, err := qtx.GetFileObjectByID(ctx, pgutil.UUID(fileID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.FileObject{}, "", notFoundError("File object not found")
+		}
+		return db.FileObject{}, "", fmt.Errorf("load file object: %w", err)
+	}
+	lockedSess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, initialFile.SessionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.FileObject{}, "", notFoundError("File object not found")
+		}
+		return db.FileObject{}, "", fmt.Errorf("lock session for complete: %w", err)
+	}
 	lockedFile, err := qtx.GetFileObjectByIDForUpdate(ctx, pgutil.UUID(fileID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return db.FileObject{}, "", notFoundError("File object not found")
 		}
 		return db.FileObject{}, "", fmt.Errorf("lock file object: %w", err)
-	}
-	lockedSess, err := qtx.GetSessionAuthAndLockStateForUpdate(ctx, lockedFile.SessionID)
-	if err != nil {
-		return db.FileObject{}, "", fmt.Errorf("lock session for complete: %w", err)
 	}
 	if lockedSess.LifecycleState == "LOCKED" {
 		return db.FileObject{}, "", forbiddenError(ErrCodeSessionLocked, "Teaching session is locked 24 hours after ending")

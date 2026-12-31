@@ -1,11 +1,11 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import {
   createColumnHelper,
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
 import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   type AuditLogEntry,
@@ -15,18 +15,22 @@ import {
   toApiRequestError,
 } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
+import { Kbd } from "@/components/ui/kbd";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
+import { useHybridInfiniteScroll } from "@/hooks/useHybridInfiniteScroll";
 import {
   exclusiveEndOfDayIsoInTz,
   resolveBrowserTimeZone,
   startOfDayIsoInTz,
 } from "@/lib/date";
 import { formatAuditOutcome, formatRole, pluralize } from "@/lib/format";
+import { queryKeys } from "@/lib/queryKeys";
 
 const PAGE_SIZE = 25;
 
@@ -166,7 +170,7 @@ const columns = columnHelper.columns([
       return (
         <span
           title={reqId}
-          className="block max-w-36 truncate font-mono text-xs text-ink-muted"
+          className="block max-w-24 truncate font-mono text-xs text-ink-muted"
         >
           {reqId}
         </span>
@@ -180,7 +184,7 @@ const columns = columnHelper.columns([
       return (
         <span
           title={summary}
-          className="block max-w-44 truncate font-mono text-xs text-ink-muted"
+          className="block max-w-36 truncate font-mono text-xs text-ink-muted"
         >
           {summary}
         </span>
@@ -203,9 +207,13 @@ function AuditInspectorDialog({
   onClose: () => void;
 }) {
   const entry = entries[selectedIndex];
+  const { lastCopiedId, copy } = useCopyToClipboard();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
       const target = event.target instanceof HTMLElement ? event.target : null;
       const tag = target?.tagName;
       if (
@@ -237,7 +245,7 @@ function AuditInspectorDialog({
   }
 
   return (
-    <Dialog
+    <Sheet
       open={true}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
@@ -245,18 +253,19 @@ function AuditInspectorDialog({
         }
       }}
     >
-      <DialogContent
+      <SheetContent
+        side="right"
         showCloseButton={false}
         aria-label={`Audit record ${entry.operation}`}
-        className="fixed inset-y-0 right-0 left-auto top-0 m-0 block h-dvh max-h-none w-full max-w-lg translate-x-0 translate-y-0 rounded-none border-0 border-l border-border-hairline bg-surface p-0 text-ink-body shadow-popover"
+        className="gap-0 p-0 sm:max-w-lg text-ink-body"
       >
-        <DialogTitle className="sr-only">
+        <SheetTitle className="sr-only">
           {`Audit record ${entry.operation}`}
-        </DialogTitle>
-        <DialogDescription className="sr-only">
+        </SheetTitle>
+        <SheetDescription className="sr-only">
           Audit record details and metadata for {entry.operation}
-        </DialogDescription>
-        <div className="flex h-full flex-col">
+        </SheetDescription>
+        <div className="flex h-full flex-col pb-safe">
           <header className="flex items-center justify-between gap-3 border-b border-border-hairline px-5 py-4">
             <div className="min-w-0">
               <p className="eyebrow-label tabular-nums">
@@ -276,10 +285,10 @@ function AuditInspectorDialog({
                 onClick={() => onSelectIndex(selectedIndex - 1)}
                 aria-label="Previous record (K)"
                 title="Previous record (K)"
-                className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
+                className="btn-tactile inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <kbd className="font-mono text-xs">K</kbd>
+                <Kbd>K</Kbd>
               </button>
               <button
                 type="button"
@@ -287,16 +296,16 @@ function AuditInspectorDialog({
                 onClick={() => onSelectIndex(selectedIndex + 1)}
                 aria-label="Next record (J)"
                 title="Next record (J)"
-                className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
+                className="btn-tactile inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted disabled:opacity-40"
               >
-                <kbd className="font-mono text-xs">J</kbd>
+                <Kbd>J</Kbd>
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close inspector"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
+                className="btn-tactile inline-flex h-8 w-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -355,8 +364,17 @@ function AuditInspectorDialog({
                 <dt className="text-xs font-medium text-ink-muted">
                   Request ID
                 </dt>
-                <dd className="mt-1 font-mono text-xs text-ink-strong">
-                  {entry.request_id || "—"}
+                <dd className="mt-1 flex items-center gap-2 font-mono text-xs text-ink-strong">
+                  <span className="truncate">{entry.request_id || "—"}</span>
+                  {entry.request_id ? (
+                    <button
+                      type="button"
+                      onClick={() => void copy(entry.request_id, entry.id)}
+                      className="btn-tactile inline-flex h-6 pointer-coarse:min-h-11 shrink-0 items-center rounded-sm border border-border-control bg-surface px-2 font-sans text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                    >
+                      {lastCopiedId === entry.id ? "Copied" : "Copy"}
+                    </button>
+                  ) : null}
                 </dd>
               </div>
             </dl>
@@ -369,8 +387,8 @@ function AuditInspectorDialog({
             </section>
           </div>
         </div>
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -385,27 +403,25 @@ export function AuditLogsPage() {
   const searchQuery = searchParams.get("q") ?? "";
   const fromDate = searchParams.get("from") ?? "";
   const toDate = searchParams.get("to") ?? "";
-  const parsedOffset = Number.parseInt(searchParams.get("offset") ?? "0", 10);
-  const offset =
-    Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const entryParam = searchParams.get("entry");
 
-  const updateParams = (
-    updater: (next: URLSearchParams) => void,
-    resetOffset = true,
-  ) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        updater(next);
-        if (resetOffset) {
-          next.delete("offset");
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const updateParams = useCallback(
+    (updater: (next: URLSearchParams) => void, resetOffset = true) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          updater(next);
+          if (resetOffset) {
+            next.delete("offset");
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   const setOutcome = (val: AuditOutcomeFilter) =>
     updateParams((next) => {
@@ -432,36 +448,58 @@ export function AuditLogsPage() {
       if (val) next.set("to", val);
       else next.delete("to");
     });
-  const setOffset = (updater: number | ((prev: number) => number)) => {
-    const nextOffset =
-      typeof updater === "function" ? updater(offset) : updater;
-    updateParams((next) => {
-      if (nextOffset > 0) next.set("offset", String(nextOffset));
-      else next.delete("offset");
-    }, false);
-  };
 
-  const trimmedOperation = operationPrefix.trim();
-  const trimmedQuery = searchQuery.trim();
+  const [debouncedOperation, setDebouncedOperation] = useState(
+    operationPrefix.trim(),
+  );
+  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery.trim());
+
+  useEffect(() => {
+    const trimmed = operationPrefix.trim();
+    if (!trimmed) {
+      setDebouncedOperation("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedOperation(trimmed), 250);
+    return () => window.clearTimeout(timer);
+  }, [operationPrefix]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const trimmedOperation = debouncedOperation;
+  const trimmedQuery = debouncedQuery;
   const fromIso = toFromDateTime(fromDate, browserTz);
   const toIso = toToDateTime(toDate, browserTz);
 
   const dateRangeInvalid =
     Boolean(fromDate) && Boolean(toDate) && fromDate > toDate;
 
-  const { data, isPending, error } = useQuery({
-    queryKey: [
-      "audit-logs",
+  const auditFilterResetKey = `${outcome}|${trimmedOperation}|${trimmedQuery}|${fromIso ?? ""}|${toIso ?? ""}`;
+
+  const auditQuery = useInfiniteQuery({
+    queryKey: queryKeys.auditLogsInfinite({
+      operation: trimmedOperation,
       outcome,
-      trimmedOperation,
-      trimmedQuery,
-      fromIso ?? "",
-      toIso ?? "",
-      offset,
-    ],
+      targetType: "",
+      actorId: "",
+      from: fromIso ?? "",
+      to: toIso ?? "",
+      q: trimmedQuery,
+    }),
     enabled: !dateRangeInvalid,
-    placeholderData: keepPreviousData,
-    queryFn: async (): Promise<AuditLogListResponse> => {
+    initialPageParam: 0,
+    queryFn: async ({
+      pageParam,
+      signal,
+    }): Promise<AuditLogListResponse & { nextOffset: number | null }> => {
       const res = await apiClient.GET("/api/v1/audit-logs", {
         params: {
           query: {
@@ -471,9 +509,10 @@ export function AuditLogsPage() {
             ...(fromIso !== undefined ? { from: fromIso } : {}),
             ...(toIso !== undefined ? { to: toIso } : {}),
             limit: PAGE_SIZE,
-            offset,
+            offset: pageParam,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -482,13 +521,31 @@ export function AuditLogsPage() {
           "Unable to load audit logs.",
         );
       }
-      return res.data;
+      const loaded = pageParam + res.data.items.length;
+      return {
+        ...res.data,
+        nextOffset:
+          loaded < res.data.total && res.data.items.length > 0 ? loaded : null,
+      };
     },
-    retry: false,
+    placeholderData: keepPreviousData,
+    getNextPageParam: (lastPage) => lastPage.nextOffset,
   });
 
-  const rows = data?.items ?? EMPTY_ITEMS;
-  const total = data?.total ?? 0;
+  const { isPending, error } = auditQuery;
+  const rows = useMemo(
+    () => auditQuery.data?.pages.flatMap((page) => page.items) ?? EMPTY_ITEMS,
+    [auditQuery.data],
+  );
+  const total = auditQuery.data?.pages[0]?.total ?? 0;
+  const remainingCount = Math.max(0, total - rows.length);
+
+  const { sentinelRef, showLoadMoreButton } = useHybridInfiniteScroll({
+    hasNextPage: Boolean(auditQuery.hasNextPage),
+    isFetching: auditQuery.isFetchingNextPage,
+    fetchNextPage: auditQuery.fetchNextPage,
+    resetKey: auditFilterResetKey,
+  });
 
   const tableColumns = useMemo(
     () =>
@@ -500,25 +557,47 @@ export function AuditLogsPage() {
           cell: (info) => (
             <button
               type="button"
-              onClick={() => setSelectedIndex(info.row.index)}
+              onClick={() => {
+                setSelectedIndex(info.row.index);
+                updateParams((next) => {
+                  next.set("entry", info.row.original.id);
+                }, true);
+              }}
               aria-label={`Inspect ${info.row.original.operation} record`}
-              className="inline-flex h-7 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
+              className="btn-tactile inline-flex h-7 pointer-coarse:min-h-11 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted"
             >
               Inspect
             </button>
           ),
         }),
       ]),
-    [],
+    [updateParams],
   );
 
   const table = useTable({
     features: tableConfigFeatures,
     columns: tableColumns,
     data: rows,
+    getRowId: (row) => row.id,
   });
 
   const tableRows = table.getRowModel().rows;
+
+  const appliedEntryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!entryParam) {
+      appliedEntryRef.current = null;
+      return;
+    }
+    if (appliedEntryRef.current === entryParam || rows.length === 0) {
+      return;
+    }
+    const idx = rows.findIndex((item) => item.id === entryParam);
+    if (idx >= 0) {
+      appliedEntryRef.current = entryParam;
+      setSelectedIndex(idx);
+    }
+  }, [entryParam, rows]);
 
   const hasActiveFilters =
     outcome !== "ALL" ||
@@ -537,11 +616,6 @@ export function AuditLogsPage() {
       next.delete("offset");
     }, false);
   };
-
-  const canGoPrev = offset > 0;
-  const canGoNext = offset + rows.length < total;
-  const rangeStart = total === 0 ? 0 : offset + 1;
-  const rangeEnd = offset + rows.length;
 
   return (
     <div className="space-y-6">
@@ -673,7 +747,9 @@ export function AuditLogsPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-6">
             <span className="text-xs text-ink-muted">
-              Date filters use local timezone ({browserTz}).
+              {browserTz === "UTC"
+                ? "Date filters use UTC."
+                : `Date filters use your local timezone (${browserTz}).`}
             </span>
             {hasActiveFilters ? (
               <button
@@ -735,7 +811,12 @@ export function AuditLogsPage() {
           </div>
         ) : (
           <>
-            <div className="max-h-150 overflow-auto overscroll-contain">
+            <div
+              aria-busy={auditQuery.isFetching}
+              className={`max-h-150 overflow-auto overscroll-contain transition-opacity duration-150 ${
+                auditQuery.isPlaceholderData ? "opacity-60" : ""
+              }`}
+            >
               <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
                 <thead className="sticky top-0 z-10 border-b border-border-hairline bg-surface-muted">
                   {table.getHeaderGroups().map((headerGroup) => (
@@ -744,7 +825,7 @@ export function AuditLogsPage() {
                         <th
                           key={header.id}
                           scope="col"
-                          className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-ink-muted"
+                          className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-ink-muted"
                         >
                           {header.isPlaceholder ? null : (
                             <table.FlexRender header={header} />
@@ -771,38 +852,29 @@ export function AuditLogsPage() {
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-4 py-3">
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline px-4 py-3"
+            >
               <p className="text-xs text-ink-muted tabular-nums">
-                Showing{" "}
-                <span className="tabular-nums">
-                  {rangeStart}–{rangeEnd}
-                </span>{" "}
-                of <span className="tabular-nums">{total}</span>{" "}
+                Showing <span className="tabular-nums">{rows.length}</span> of{" "}
+                <span className="tabular-nums">{total}</span>{" "}
                 {pluralize(total, "record")}
               </p>
-              <div className="flex items-center gap-2">
+              {auditQuery.isFetchingNextPage ? (
+                <span className="text-xs text-ink-muted">Loading more…</span>
+              ) : showLoadMoreButton && remainingCount > 0 ? (
                 <button
                   type="button"
-                  disabled={!canGoPrev}
-                  onClick={() =>
-                    setOffset((prev) => Math.max(0, prev - PAGE_SIZE))
-                  }
-                  className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                  onClick={() => void auditQuery.fetchNextPage()}
+                  className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-3 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Previous</span>
+                  Load more ({remainingCount} remaining)
                 </button>
-                <button
-                  type="button"
-                  disabled={!canGoNext}
-                  onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
-                  className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
+              ) : null}
             </div>
+            <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />
           </>
         )}
       </section>
@@ -812,7 +884,12 @@ export function AuditLogsPage() {
           entries={rows}
           selectedIndex={selectedIndex}
           onSelectIndex={setSelectedIndex}
-          onClose={() => setSelectedIndex(null)}
+          onClose={() => {
+            setSelectedIndex(null);
+            updateParams((next) => {
+              next.delete("entry");
+            }, true);
+          }}
         />
       ) : null}
     </div>

@@ -14,6 +14,7 @@ import { canStartSession, canViewSubjects } from "@/auth/roles";
 import { AlertBanner } from "@/components/AlertBanner";
 import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { SessionTimeline } from "@/components/SessionTimeline";
+import { queryKeys } from "@/lib/queryKeys";
 import { useBreadcrumbStore } from "@/stores/useBreadcrumbStore";
 
 /** Subject-within-cohort workspace page displaying academic group context and mapped subject metadata. */
@@ -29,11 +30,12 @@ export function GroupSubjectPage() {
   }
 
   const groupQuery = useQuery({
-    queryKey: ["academic-group", slug],
+    queryKey: queryKeys.academicGroupDetail(slug),
     enabled: Boolean(slug),
-    queryFn: async (): Promise<AcademicGroupDetail> => {
+    queryFn: async ({ signal }): Promise<AcademicGroupDetail> => {
       const res = await apiClient.GET("/api/v1/academic-groups/{slug}", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -44,7 +46,6 @@ export function GroupSubjectPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const groupId = groupQuery.data?.id;
@@ -77,7 +78,9 @@ export function GroupSubjectPage() {
   const sessionsQuery = useQuery({
     queryKey: ["sessions", "group-subject", groupId, resolvedSubjectId],
     enabled: Boolean(groupId && resolvedSubjectId),
-    queryFn: async (): Promise<{
+    queryFn: async ({
+      signal,
+    }): Promise<{
       items: TeachingSessionSummary[];
       totalCount: number;
     }> => {
@@ -92,6 +95,7 @@ export function GroupSubjectPage() {
             limit: 200,
           },
         },
+        signal,
       });
       if (res.response.status === 404) {
         return { items: [], totalCount: 0 };
@@ -108,7 +112,6 @@ export function GroupSubjectPage() {
         totalCount: res.data.total_count ?? res.data.items.length,
       };
     },
-    retry: false,
   });
 
   if (groupQuery.isPending) {

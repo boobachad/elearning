@@ -6,13 +6,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 
@@ -21,6 +25,7 @@ import (
 	"github.com/boobachad/elearning/internal/config"
 	"github.com/boobachad/elearning/internal/db/pgtest"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/pgutil"
 	"github.com/boobachad/elearning/internal/storage"
 	"github.com/boobachad/elearning/internal/storage/s3test"
 )
@@ -583,8 +588,8 @@ func TestSpecialGroupRemovalAndHistoricalTenureDownload(t *testing.T) {
 		t.Fatalf("special student download before removal: %v", err)
 	}
 
-	// Remove special group member -> immediate revocation.
-	if _, err := fx.pool.Exec(ctx, `DELETE FROM special_group_memberships WHERE special_group_id = $1 AND person_id = $2`, fx.specialGroupID, fx.specialStudent.PersonID); err != nil {
+	// Soft-end special group member -> immediate revocation.
+	if _, err := fx.pool.Exec(ctx, `UPDATE special_group_memberships SET ended_at = GREATEST(now(), joined_at + interval '1 microsecond') WHERE special_group_id = $1 AND person_id = $2 AND ended_at IS NULL`, fx.specialGroupID, fx.specialStudent.PersonID); err != nil {
 		t.Fatalf("remove special group member: %v", err)
 	}
 	if _, err := fx.svc.PresignDownload(ctx, fx.specialStudent, comp.ID); !isForbidden(err) {
@@ -644,13 +649,13 @@ func TestSubBatchSwitchStrictTenureFileDownload(t *testing.T) {
 
 	var a2EarlySessID uuid.UUID
 	if err := fx.pool.QueryRow(ctx, `
-		INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, created_at)
-		VALUES ('sba2sess', 'A2 Early Lab', 'ACADEMIC', $1, $2, $3, $4, $4)
+		INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id, started_at, created_at)
+		VALUES ('sba2sess', 'A2 Early Lab', 'ACADEMIC', $1, $2, $3, $3)
 		RETURNING id
-	`, subID, sbA2, facID, tMinus3).Scan(&a2EarlySessID); err != nil {
+	`, subID, facID, tMinus3).Scan(&a2EarlySessID); err != nil {
 		t.Fatalf("insert A2 early session: %v", err)
 	}
-	if _, err := fx.pool.Exec(ctx, `INSERT INTO session_groups (session_id, group_type, academic_group_id) VALUES ($1, 'ACADEMIC', $2)`, a2EarlySessID, agID); err != nil {
+	if _, err := fx.pool.Exec(ctx, `INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id) VALUES ($1, 'ACADEMIC', $2, $3)`, a2EarlySessID, agID, sbA2); err != nil {
 		t.Fatalf("insert session_group: %v", err)
 	}
 
@@ -775,5 +780,68 @@ func TestCompleteUploadRejectsSHA256MismatchMacroDocsAndMaintenanceGC(t *testing
 	stats, acquired, err := fx.svc.RunMaintenancePass(ctx, time.Hour, true)
 	if err != nil || !acquired || stats.SessionsPruned < 1 || stats.FailedFilesPruned < 1 {
 		t.Fatalf("unexpected RunMaintenancePass result: stats=%+v acquired=%v err=%v", stats, acquired, err)
+	}
+}
+
+func TestStorageABBALockOrderingNoDeadlocks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := setupStorageFixture(t)
+
+	// Upload two files into the same academic session, then concurrently complete a third upload
+	// while deleting one file across workers to verify session-first lock ordering prevents 40P01 deadlocks.
+	sec := "Notes"
+	fileIDs := make([]uuid.UUID, 0, 6)
+	for i := range 6 {
+		payload := []byte(fmt.Sprintf("concurrent-file-%d", i))
+		pre, err := fx.svc.PresignUpload(ctx, fx.faculty, storage.PresignUploadInput{
+			SessionID:   fx.academicSessID,
+			SectionName: &sec,
+			Filename:    fmt.Sprintf("f%d.txt", i),
+			ContentType: "text/plain",
+			SizeBytes:   int64(len(payload)),
+			SHA256Hex:   sha256Of(payload),
+		})
+		if err != nil {
+			t.Fatalf("PresignUpload %d: %v", i, err)
+		}
+		httpPutPresigned(t, pre.UploadURL, payload, "text/plain")
+		fileIDs = append(fileIDs, pre.FileID)
+	}
+
+	var mu sync.Mutex
+	var deadlocks []error
+	var wg sync.WaitGroup
+	for i := range 3 {
+		completeID := fileIDs[i]
+		deleteID := fileIDs[i+3]
+		// Pre-complete the delete target so DeleteFile exercises full session+file locking.
+		if _, err := fx.svc.CompleteUpload(ctx, fx.faculty, deleteID); err != nil {
+			t.Fatalf("pre-complete delete target %d: %v", i, err)
+		}
+		wg.Go(func() {
+			if _, err := fx.svc.CompleteUpload(ctx, fx.faculty, completeID); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == pgutil.ErrCodeDeadlockDetected {
+					mu.Lock()
+					deadlocks = append(deadlocks, err)
+					mu.Unlock()
+				}
+			}
+		})
+		wg.Go(func() {
+			if err := fx.svc.DeleteFile(ctx, fx.faculty, deleteID); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == pgutil.ErrCodeDeadlockDetected {
+					mu.Lock()
+					deadlocks = append(deadlocks, err)
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if len(deadlocks) > 0 {
+		t.Fatalf("detected %d storage deadlock(s): %v", len(deadlocks), deadlocks)
 	}
 }

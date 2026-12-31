@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/boobachad/elearning/internal/academic"
+	"github.com/boobachad/elearning/internal/attendance"
 	"github.com/boobachad/elearning/internal/audit"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/csvimport"
@@ -97,6 +98,7 @@ type RouterOptions struct {
 	AcademicService     *academic.Service
 	StorageService      *storage.Service
 	SessionService      *session.Service
+	AttendanceService   *attendance.Service
 	CSVImportService    *csvimport.Service
 	AuditRecorder       *audit.Recorder
 	RateLimit           RateLimitConfig
@@ -134,6 +136,12 @@ var authenticatedOnlyRoutes = map[string]bool{
 	"GET /api/v1/sessions/calendar-summary":          true,
 	"GET /api/v1/sessions/{slug}":                    true,
 	"GET /api/v1/files/{id}/download":                true,
+	"GET /api/v1/attendance/statuses":                true,
+	"GET /api/v1/sessions/{id}/attendance":           true,
+	"PUT /api/v1/sessions/{id}/attendance":           true,
+	"GET /api/v1/sessions/{id}/my-attendance":        true,
+	"GET /api/v1/students/me/attendance":             true,
+	"GET /api/v1/academic-groups/{slug}/attendance":  true,
 }
 
 // IsRoutePolicyDeclared reports whether "METHOD pattern" has an explicit auth policy in the router.
@@ -150,7 +158,7 @@ func IsRoutePolicyDeclared(method, pattern string) bool {
 }
 
 var routeCapabilities = map[string]auth.Capability{
-	"GET /api/v1/people":                                               auth.CapPersonRead,
+	"GET /api/v1/people":                                               auth.CapPeopleDirectoryRead,
 	"GET /api/v1/persons/{id}":                                         auth.CapPersonRead,
 	"POST /api/v1/persons":                                             auth.CapPersonCreate,
 	"PATCH /api/v1/persons/{id}":                                       auth.CapPersonCreate,
@@ -213,6 +221,8 @@ var routeCapabilities = map[string]auth.Capability{
 	"POST /api/v1/imports/spreadsheet/parse":                           auth.CapStudentOnboard,
 	"POST /api/v1/imports/preflight":                                   auth.CapStudentOnboard,
 	"POST /api/v1/imports/execute":                                     auth.CapStudentOnboard,
+	"POST /api/v1/attendance/statuses":                                 auth.CapAcademicHierarchyManage,
+	"PATCH /api/v1/attendance/statuses/{id}":                           auth.CapAcademicHierarchyManage,
 	"GET /api/v1/audit-logs":                                           auth.CapAuditLogRead,
 }
 
@@ -275,6 +285,14 @@ func NewRouter(opts RouterOptions) http.Handler {
 			panic(err)
 		}
 	}
+	attendanceSvc := opts.AttendanceService
+	if attendanceSvc == nil {
+		var err error
+		attendanceSvc, err = attendance.NewService(opts.Pool, academicSvc)
+		if err != nil {
+			panic(err)
+		}
+	}
 	csvImportSvc := opts.CSVImportService
 	if csvImportSvc == nil {
 		var err error
@@ -288,7 +306,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 		auditRecorder = audit.NewRecorder(opts.Pool)
 	}
 
-	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, csvImportSvc, auditRecorder, logger)
+	server := NewServer(opts.Pool, authSvc, personSvc, academicSvc, storageSvc, sessionSvc, attendanceSvc, csvImportSvc, auditRecorder, logger)
 	googleEnabled := authSvc.GoogleClientID() != ""
 	cspHeader := buildContentSecurityPolicy(opts.S3Endpoint, opts.S3UseSSL, googleEnabled)
 	rateLimiter := newIPRateLimiter(opts.RateLimit.withDefaults(), opts.TrustedProxies, server.metrics)
@@ -308,13 +326,8 @@ func NewRouter(opts RouterOptions) http.Handler {
 	r.Get("/metrics", metricsAuthMiddleware(opts.MetricsToken, authSvc, server.metrics.handler(opts.Pool)))
 
 	strictHandler := NewStrictHandlerWithOptions(server, []StrictMiddlewareFunc{httpBridgeMiddleware(server.metrics)}, StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				writeJSONError(w, http.StatusBadRequest, csvimport.ErrCodeCSVLimitExceeded, "Uploaded spreadsheet exceeds 5 MiB size limit")
-				return
-			}
-			logger.Warn("invalid api request", "error", err)
-			writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid request")
+		RequestErrorHandlerFunc: func(w http.ResponseWriter, req *http.Request, err error) {
+			handleStrictRequestError(logger, w, req, err)
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if status, errResp, handled := mapDomainError(err); handled {
@@ -882,4 +895,17 @@ func spaAssetCacheControl(cleanPath string) string {
 		return "public, max-age=31536000, immutable"
 	}
 	return ""
+}
+
+func handleStrictRequestError(logger *slog.Logger, w http.ResponseWriter, req *http.Request, err error) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		if req != nil && strings.HasPrefix(req.URL.Path, "/api/v1/imports/") {
+			writeJSONError(w, http.StatusBadRequest, csvimport.ErrCodeCSVLimitExceeded, "Uploaded spreadsheet exceeds 5 MiB size limit")
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, "REQUEST_BODY_TOO_LARGE", "Request body exceeds size limit")
+		return
+	}
+	logger.Warn("invalid api request", "error", err)
+	writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid request")
 }

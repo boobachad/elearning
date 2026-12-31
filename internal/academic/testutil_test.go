@@ -14,6 +14,7 @@ import (
 	"github.com/boobachad/elearning/internal/academic"
 	"github.com/boobachad/elearning/internal/auth"
 	"github.com/boobachad/elearning/internal/person"
+	"github.com/boobachad/elearning/internal/pgutil"
 )
 
 func seedHierarchy(t *testing.T, svc *academic.Service) {
@@ -70,7 +71,7 @@ func testInsertOverlappingMembership(ctx context.Context, pool *pgxpool.Pool, st
 		return errors.New("expected PG 23P01 exclusion error, insert succeeded")
 	}
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23P01" {
+	if !errors.As(err, &pgErr) || pgErr.Code != pgutil.ErrCodeExclusionViolation {
 		return fmt.Errorf("expected PG 23P01 exclusion_violation, got %w", err)
 	}
 	return nil

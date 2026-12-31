@@ -41,11 +41,13 @@ export function CommandDialog({
       <DialogContent
         aria-label={title}
         showCloseButton={false}
-        className="max-w-xl overflow-hidden p-0 top-1/4 translate-y-0"
+        overlayClassName="data-[state=open]:animate-none data-[state=closed]:animate-none"
+        className="sm:max-w-xl overflow-hidden p-0 top-[12%] sm:top-[20%] translate-y-0 data-[state=open]:animate-none data-[state=closed]:animate-none"
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
         <Command
+          vimBindings={false}
           {...(shouldFilter !== undefined ? { shouldFilter } : {})}
           className="rounded-none bg-surface"
         >

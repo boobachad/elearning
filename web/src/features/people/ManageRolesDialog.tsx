@@ -11,6 +11,16 @@ import {
 } from "@/api/client";
 import { assignableRolesForActor } from "@/auth/roles";
 import { AlertBanner } from "@/components/AlertBanner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +31,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { formatRole } from "@/lib/format";
 
 interface ManageRolesDialogProps {
   target: PersonSummary;
@@ -47,6 +58,7 @@ export function ManageRolesDialog({
   const [enrollmentNumber, setEnrollmentNumber] = useState("");
   const [employeeId, setEmployeeId] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingRevokeRole, setPendingRevokeRole] = useState<Role | null>(null);
 
   const effectiveRole: Role | "" =
     selectedRole && grantableRoles.includes(selectedRole)
@@ -106,7 +118,7 @@ export function ManageRolesDialog({
       return role;
     },
     onSuccess: async (role) => {
-      toast.success(`Removed ${role} from ${target.name}.`);
+      toast.success(`Removed ${formatRole(role)} from ${target.name}.`);
       await onSuccess();
     },
     onError: (err) => {
@@ -128,12 +140,12 @@ export function ManageRolesDialog({
       return;
     }
     if (needsEnrollment && !enrollmentNumber.trim()) {
-      setErrorMessage("Enrollment number is required for STUDENT role.");
+      setErrorMessage("Enrollment number is required for the Student role.");
       return;
     }
     if (needsEmployeeId && !employeeId.trim()) {
       setErrorMessage(
-        "Employee ID is required for FACULTY or GUEST_INSTRUCTOR role.",
+        "Employee ID is required for Faculty or Guest Instructor roles.",
       );
       return;
     }
@@ -150,7 +162,17 @@ export function ManageRolesDialog({
         }
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onInteractOutside={(event) => {
+          const isDirty =
+            enrollmentNumber.trim() !== (target.enrollment_number ?? "") ||
+            employeeId.trim() !== (target.employee_id ?? "");
+          if (isDirty || submitting) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Manage roles for {target.name}</DialogTitle>
           <DialogDescription>
@@ -170,15 +192,15 @@ export function ManageRolesDialog({
                 key={role}
                 className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-surface-muted px-2 py-1 text-xs font-medium text-ink-strong"
               >
-                <span>{role}</span>
+                <span>{formatRole(role)}</span>
                 {target.roles.length > 1 && assignableRoles.includes(role) ? (
                   <button
                     type="button"
                     disabled={submitting}
-                    aria-label={`Remove ${role} from ${target.name}`}
+                    aria-label={`Remove ${formatRole(role)} from ${target.name}`}
                     onClick={() => {
                       setErrorMessage(null);
-                      removeRoleMutation.mutate(role);
+                      setPendingRevokeRole(role);
                     }}
                     className="rounded-xs p-0.5 text-ink-muted hover:bg-surface hover:text-status-red-text disabled:opacity-60"
                   >
@@ -223,7 +245,7 @@ export function ManageRolesDialog({
               >
                 {grantableRoles.map((role) => (
                   <option key={role} value={role}>
-                    {role}
+                    {formatRole(role)}
                   </option>
                 ))}
               </select>
@@ -277,7 +299,7 @@ export function ManageRolesDialog({
                 Done
               </Button>
               <Button type="submit" disabled={submitting}>
-                Grant role
+                {submitting ? "Granting…" : "Grant role"}
               </Button>
             </DialogFooter>
           </form>
@@ -294,6 +316,45 @@ export function ManageRolesDialog({
           </DialogFooter>
         )}
       </DialogContent>
+      <AlertDialog
+        open={Boolean(pendingRevokeRole)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setPendingRevokeRole(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Revoke{" "}
+              {pendingRevokeRole ? formatRole(pendingRevokeRole) : "role"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove{" "}
+              {pendingRevokeRole ? formatRole(pendingRevokeRole) : "this role"}{" "}
+              from {target.name}? Active sessions using that role will lose
+              access immediately.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={submitting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={submitting}
+              onClick={() => {
+                if (pendingRevokeRole) {
+                  const targetRole = pendingRevokeRole;
+                  setPendingRevokeRole(null);
+                  removeRoleMutation.mutate(targetRole);
+                }
+              }}
+            >
+              Revoke role
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

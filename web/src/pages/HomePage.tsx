@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CountdownClock } from "@/components/CountdownClock";
 import { formatRoleLabel } from "@/lib/nav";
+import { queryKeys } from "@/lib/queryKeys";
 import {
   apiClient,
   type CurrentPersonResponse,
@@ -73,6 +74,98 @@ function isEditableEndedSession(
   return false;
 }
 
+interface SpotlightSessionRowProps {
+  session: TeachingSessionSummary;
+  variant: "live" | "editable";
+  canOpen: boolean;
+  onPrefetch: () => void;
+}
+
+/** Unified spotlight row for Live now and Editable window with a single semantic stretched Link. */
+function SpotlightSessionRow({
+  session,
+  variant,
+  canOpen,
+  onPrefetch,
+}: SpotlightSessionRowProps) {
+  const visibleGroups =
+    session.groups.length > 3 ? session.groups.slice(0, 3) : session.groups;
+  const hiddenCount = session.groups.length - visibleGroups.length;
+
+  return (
+    <li className="group relative flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors duration-150 hover:bg-canvas/60">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {canOpen ? (
+            <Link
+              to={`/sessions/${session.slug}`}
+              onPointerEnter={onPrefetch}
+              onFocus={onPrefetch}
+              className="text-sm font-semibold text-ink-strong transition-colors duration-150 group-hover:text-primary after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary"
+            >
+              {session.title}
+            </Link>
+          ) : (
+            <span className="text-sm font-semibold text-ink-strong">
+              {session.title}
+            </span>
+          )}
+          {session.subject_code ? (
+            <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs text-ink-strong">
+              <span className="mono-id font-semibold">
+                {session.subject_code}
+              </span>
+              {session.subject_name ? (
+                <span className="text-ink-muted">{session.subject_name}</span>
+              ) : null}
+            </span>
+          ) : null}
+          {variant === "live" ? (
+            <CountdownClock mode="elapsed" startedAt={session.started_at} />
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
+          {variant === "live" ? (
+            <span>Instructor: {session.instructor_name}</span>
+          ) : (
+            <span>
+              {session.editable_until
+                ? `Editable until ${formatStartedAt(session.editable_until)}`
+                : `Ended ${formatStartedAt(session.ended_at ?? "")}`}
+            </span>
+          )}
+        </div>
+
+        {variant === "live" && visibleGroups.length > 0 ? (
+          <div className="relative z-10 flex flex-wrap items-center gap-2 pt-0.5">
+            <ParticipatingGroups groups={visibleGroups} />
+            {hiddenCount > 0 ? (
+              <span className="text-xs font-medium text-ink-muted tabular-nums">
+                +{hiddenCount} more
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {canOpen ? (
+        <span
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-ink-muted transition-colors duration-150 group-hover:text-primary"
+        >
+          <span>{variant === "live" ? "Open" : "Edit"}</span>
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5" />
+        </span>
+      ) : (
+        <span className="text-xs font-medium text-ink-muted">
+          Metadata only
+        </span>
+      )}
+    </li>
+  );
+}
+
 /** Action-oriented editorial LMS workspace home with role-aware metrics, live spotlight, editable window, and guided onboarding. */
 export function HomePage() {
   const { person } = useAuth();
@@ -89,11 +182,15 @@ export function HomePage() {
   const isStudent = person?.active_role === "STUDENT";
 
   const liveSessionsQuery = useQuery({
-    queryKey: ["home", "sessions", "live", person?.id, person?.active_role],
+    queryKey: queryKeys.homeLiveSessions(
+      person?.id ?? "",
+      person?.active_role ?? "",
+    ),
     enabled: person !== null,
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryFn: async ({ signal }): Promise<TeachingSessionSummary[]> => {
       const res = await apiClient.GET("/api/v1/sessions", {
         params: { query: { lifecycle_state: "LIVE", limit: 50 } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -104,15 +201,18 @@ export function HomePage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const endedSessionsQuery = useQuery({
-    queryKey: ["home", "sessions", "ended", person?.id, person?.active_role],
+    queryKey: queryKeys.homeEndedSessions(
+      person?.id ?? "",
+      person?.active_role ?? "",
+    ),
     enabled: person !== null && !isStudent,
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryFn: async ({ signal }): Promise<TeachingSessionSummary[]> => {
       const res = await apiClient.GET("/api/v1/sessions", {
         params: { query: { lifecycle_state: "ENDED", limit: 50 } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -123,15 +223,18 @@ export function HomePage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const sessionsQuery = useQuery({
-    queryKey: ["home", "sessions", "recent", person?.id, person?.active_role],
+    queryKey: queryKeys.homeRecentSessions(
+      person?.id ?? "",
+      person?.active_role ?? "",
+    ),
     enabled: person !== null,
-    queryFn: async (): Promise<TeachingSessionSummary[]> => {
+    queryFn: async ({ signal }): Promise<TeachingSessionSummary[]> => {
       const res = await apiClient.GET("/api/v1/sessions", {
         params: { query: { limit: 20 } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -142,15 +245,14 @@ export function HomePage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const workspaceSummaryQuery = useQuery({
     queryKey: ["workspace-summary", person?.id, person?.active_role],
     enabled: person !== null,
     staleTime: 30_000,
-    queryFn: async () => {
-      const res = await apiClient.GET("/api/v1/workspace-summary");
+    queryFn: async ({ signal }) => {
+      const res = await apiClient.GET("/api/v1/workspace-summary", { signal });
       if (res.error || !res.data) {
         throw toApiRequestError(
           res.response.status,
@@ -160,7 +262,6 @@ export function HomePage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   if (!person) {
@@ -207,7 +308,11 @@ export function HomePage() {
 
   const summaryMetrics = [
     {
-      label: isStudent ? "Academic cohort" : "Academic groups",
+      label: isStudent
+        ? workspaceSummary?.academic_group_count === 1
+          ? "Academic cohort"
+          : "Academic cohorts"
+        : "Academic groups",
       value: workspaceSummary ? workspaceSummary.academic_group_count : "—",
       to: "/groups",
       Icon: GraduationCap,
@@ -224,7 +329,8 @@ export function HomePage() {
       to: "/sessions",
       Icon: CalendarClock,
     },
-    ...(canViewSubjects(person.active_role)
+    ...(canViewSubjects(person.active_role) &&
+    (!isStudent || (workspaceSummary?.subject_count ?? null) !== null)
       ? [
           {
             label: "Subjects",
@@ -421,20 +527,25 @@ export function HomePage() {
               : "lg:grid-cols-3"
         }`}
       >
-        {summaryMetrics.map(({ label, value, to, Icon }) => (
+        {summaryMetrics.map(({ label, value, to, Icon }, idx) => (
           <Link
             key={label}
             to={to}
             onPointerEnter={() => prefetchRouteIntent(queryClient, to, person)}
             onFocus={() => prefetchRouteIntent(queryClient, to, person)}
-            className="card-surface card-interactive group flex flex-col justify-between p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className={`card-surface card-interactive group flex flex-col justify-between p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+              summaryMetrics.length % 2 === 1 &&
+              idx === summaryMetrics.length - 1
+                ? "col-span-2 flex-row items-center sm:col-span-1 sm:flex-col sm:items-stretch"
+                : ""
+            }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-canvas-well text-ink-muted transition-colors duration-150 group-hover:bg-surface-tint group-hover:text-primary">
                 <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               </span>
               <ArrowUpRight
-                className="h-3.5 w-3.5 shrink-0 text-ink-muted/60 transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink-strong"
+                className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink-strong"
                 aria-hidden="true"
               />
             </div>
@@ -466,9 +577,9 @@ export function HomePage() {
           {liveSessions.length > 0 ? (
             <section
               aria-labelledby="live-now-heading"
-              className="overflow-hidden rounded-md border border-status-green-border bg-surface shadow-card"
+              className="overflow-hidden rounded-md border border-border-hairline bg-surface shadow-card"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-status-green-border/40 bg-status-green-soft px-4 py-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-status-green-soft px-4 py-2.5">
                 <div className="flex items-center gap-2">
                   <Radio
                     className="h-3.5 w-3.5 shrink-0 text-status-green-text"
@@ -493,81 +604,18 @@ export function HomePage() {
                     session.instructor_id,
                     person.id,
                   );
-                  const visibleGroups =
-                    session.groups.length > 3
-                      ? session.groups.slice(0, 3)
-                      : session.groups;
-                  const hiddenCount =
-                    session.groups.length - visibleGroups.length;
-                  const handlePrefetch = () => {
-                    if (canOpen) {
-                      prefetchSessionDetail(queryClient, session.slug);
-                    }
-                  };
-
                   return (
-                    <li
+                    <SpotlightSessionRow
                       key={session.id}
-                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-base font-semibold text-ink-strong">
-                            {session.title}
-                          </span>
-                          {session.subject_code ? (
-                            <span className="inline-flex items-center gap-1 rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs text-ink-strong">
-                              <span className="mono-id font-semibold">
-                                {session.subject_code}
-                              </span>
-                              {session.subject_name ? (
-                                <span className="text-ink-muted">
-                                  {session.subject_name}
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : null}
-                          <CountdownClock
-                            mode="elapsed"
-                            startedAt={session.started_at}
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                          <span>Instructor: {session.instructor_name}</span>
-                        </div>
-
-                        {visibleGroups.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            <ParticipatingGroups groups={visibleGroups} />
-                            {hiddenCount > 0 ? (
-                              <span className="text-xs font-medium text-ink-muted tabular-nums">
-                                +{hiddenCount} more
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-
-                      {canOpen ? (
-                        <Link
-                          to={`/sessions/${session.slug}`}
-                          onPointerEnter={handlePrefetch}
-                          onFocus={handlePrefetch}
-                          className="btn-tactile group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-sm bg-primary px-3.5 text-sm font-medium text-surface shadow-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        >
-                          <span>Open session</span>
-                          <ArrowRight
-                            className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5"
-                            aria-hidden="true"
-                          />
-                        </Link>
-                      ) : (
-                        <span className="text-xs font-medium text-ink-muted">
-                          Metadata only
-                        </span>
-                      )}
-                    </li>
+                      session={session}
+                      variant="live"
+                      canOpen={canOpen}
+                      onPrefetch={() => {
+                        if (canOpen) {
+                          prefetchSessionDetail(queryClient, session.slug);
+                        }
+                      }}
+                    />
                   );
                 })}
               </ul>
@@ -577,9 +625,9 @@ export function HomePage() {
           {editableEndedSessions.length > 0 ? (
             <section
               aria-labelledby="editable-window-heading"
-              className="overflow-hidden rounded-md border border-status-amber-border bg-surface shadow-card"
+              className="overflow-hidden rounded-md border border-border-hairline bg-surface shadow-card"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-status-amber-border/40 bg-status-amber-soft px-4 py-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-status-amber-soft px-4 py-2.5">
                 <div className="flex items-center gap-2">
                   <Clock
                     className="h-3.5 w-3.5 shrink-0 text-status-amber-text"
@@ -598,53 +646,17 @@ export function HomePage() {
               </div>
 
               <ul className="divide-y divide-border-hairline">
-                {editableEndedSessions.map((session) => {
-                  const handlePrefetch = () => {
-                    prefetchSessionDetail(queryClient, session.slug);
-                  };
-                  return (
-                    <li
-                      key={session.id}
-                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            to={`/sessions/${session.slug}`}
-                            onPointerEnter={handlePrefetch}
-                            onFocus={handlePrefetch}
-                            className="text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                          >
-                            {session.title}
-                          </Link>
-                          {session.subject_code ? (
-                            <span className="mono-id rounded-xs border border-border-hairline bg-canvas-well px-2 py-0.5 text-xs font-semibold text-ink-strong">
-                              {session.subject_code}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="text-xs text-ink-muted tabular-nums">
-                          {session.editable_until
-                            ? `Editable until ${formatStartedAt(session.editable_until)}`
-                            : `Ended ${formatStartedAt(session.ended_at ?? "")}`}
-                        </p>
-                      </div>
-
-                      <Link
-                        to={`/sessions/${session.slug}`}
-                        onPointerEnter={handlePrefetch}
-                        onFocus={handlePrefetch}
-                        className="btn-tactile group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-border-hairline bg-surface px-3 text-xs font-medium text-ink-strong shadow-control hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      >
-                        <span>Continue editing</span>
-                        <ArrowRight
-                          className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5"
-                          aria-hidden="true"
-                        />
-                      </Link>
-                    </li>
-                  );
-                })}
+                {editableEndedSessions.map((session) => (
+                  <SpotlightSessionRow
+                    key={session.id}
+                    session={session}
+                    variant="editable"
+                    canOpen={true}
+                    onPrefetch={() =>
+                      prefetchSessionDetail(queryClient, session.slug)
+                    }
+                  />
+                ))}
               </ul>
             </section>
           ) : null}

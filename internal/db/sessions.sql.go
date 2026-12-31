@@ -51,33 +51,6 @@ func (q *Queries) CountActiveSpecialInstructorAllocationsForGroups(ctx context.C
 	return column_1, err
 }
 
-const countLiveSessionsForAcademicGroups = `-- name: CountLiveSessionsForAcademicGroups :one
-SELECT count(DISTINCT ts.id)::bigint
-FROM teaching_sessions ts
-JOIN session_groups sg ON sg.session_id = ts.id
-WHERE ts.ended_at IS NULL
-  AND sg.academic_group_id = ANY($1::uuid[])
-  AND ($2::uuid IS NULL OR ts.id != $2::uuid)
-  AND (
-      $3::uuid IS NULL
-      OR ts.sub_batch_id IS NULL
-      OR ts.sub_batch_id = $3::uuid
-  )
-`
-
-type CountLiveSessionsForAcademicGroupsParams struct {
-	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
-	ExcludeSessionID pgtype.UUID   `json:"exclude_session_id"`
-	SubBatchID       pgtype.UUID   `json:"sub_batch_id"`
-}
-
-func (q *Queries) CountLiveSessionsForAcademicGroups(ctx context.Context, arg CountLiveSessionsForAcademicGroupsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countLiveSessionsForAcademicGroups, arg.AcademicGroupIds, arg.ExcludeSessionID, arg.SubBatchID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const countLiveSessionsForSpecialGroups = `-- name: CountLiveSessionsForSpecialGroups :one
 SELECT count(DISTINCT ts.id)::bigint
 FROM teaching_sessions ts
@@ -141,7 +114,15 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
             AND sg.special_group_id = $3::uuid
       )
   )
-  AND ($4::uuid IS NULL OR ts.sub_batch_id = $4::uuid)
+  AND (
+      $4::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.sub_batch_id = $4::uuid
+      )
+  )
   AND ($5::uuid IS NULL OR ts.subject_id = $5::uuid)
   AND ($6::timestamptz IS NULL OR ts.started_at >= $6::timestamptz)
   AND ($7::timestamptz IS NULL OR ts.started_at < $7::timestamptz)
@@ -184,14 +165,13 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                                 FROM academic_group_memberships agm_s
                                 WHERE agm_s.academic_group_id = sg_s.academic_group_id
                                   AND agm_s.student_id = $11::uuid
-                                  AND ts.created_at < COALESCE(agm_s.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg_s.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm_s
                                           WHERE sbm_s.parent_membership_id = agm_s.id
-                                            AND sbm_s.sub_batch_id = ts.sub_batch_id
+                                            AND sbm_s.sub_batch_id = sg_s.sub_batch_id
                                             AND ts.created_at >= sbm_s.started_at
                                             AND ts.created_at < COALESCE(sbm_s.ended_at, 'infinity'::timestamptz)
                                       )
@@ -222,6 +202,7 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                                 FROM special_group_memberships sgm_s
                                 WHERE sgm_s.special_group_id = sg_s.special_group_id
                                   AND sgm_s.person_id = $11::uuid
+                                  AND sgm_s.ended_at IS NULL
                             )
                         )
                     )
@@ -309,14 +290,13 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                         ON agm.academic_group_id = sg.academic_group_id
                       WHERE sg.session_id = ts.id
                         AND agm.student_id = $11::uuid
-                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                         AND (
-                            ts.sub_batch_id IS NULL
+                            sg.sub_batch_id IS NULL
                             OR EXISTS (
                                 SELECT 1
                                 FROM academic_sub_batch_memberships sbm
                                 WHERE sbm.parent_membership_id = agm.id
-                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND sbm.sub_batch_id = sg.sub_batch_id
                                   AND ts.created_at >= sbm.started_at
                                   AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                             )
@@ -332,6 +312,7 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                         ON sgm.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
                         AND sgm.person_id = $11::uuid
+                        AND sgm.ended_at IS NULL
                   )
               )
           )
@@ -401,9 +382,9 @@ func (q *Queries) CreateSessionTextBlock(ctx context.Context, arg CreateSessionT
 }
 
 const createTeachingSession = `-- name: CreateTeachingSession :one
-INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, anchor_id, title, group_type, subject_id, sub_batch_id, instructor_id, started_at, ended_at, created_at, updated_at
+INSERT INTO teaching_sessions (anchor_id, title, group_type, subject_id, instructor_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, anchor_id, title, group_type, subject_id, instructor_id, started_at, ended_at, created_at, updated_at
 `
 
 type CreateTeachingSessionParams struct {
@@ -411,41 +392,24 @@ type CreateTeachingSessionParams struct {
 	Title        string      `json:"title"`
 	GroupType    string      `json:"group_type"`
 	SubjectID    pgtype.UUID `json:"subject_id"`
-	SubBatchID   pgtype.UUID `json:"sub_batch_id"`
 	InstructorID pgtype.UUID `json:"instructor_id"`
 }
 
-type CreateTeachingSessionRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	AnchorID     string             `json:"anchor_id"`
-	Title        string             `json:"title"`
-	GroupType    string             `json:"group_type"`
-	SubjectID    pgtype.UUID        `json:"subject_id"`
-	SubBatchID   pgtype.UUID        `json:"sub_batch_id"`
-	InstructorID pgtype.UUID        `json:"instructor_id"`
-	StartedAt    pgtype.Timestamptz `json:"started_at"`
-	EndedAt      pgtype.Timestamptz `json:"ended_at"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingSessionParams) (CreateTeachingSessionRow, error) {
+func (q *Queries) CreateTeachingSession(ctx context.Context, arg CreateTeachingSessionParams) (TeachingSession, error) {
 	row := q.db.QueryRow(ctx, createTeachingSession,
 		arg.AnchorID,
 		arg.Title,
 		arg.GroupType,
 		arg.SubjectID,
-		arg.SubBatchID,
 		arg.InstructorID,
 	)
-	var i CreateTeachingSessionRow
+	var i TeachingSession
 	err := row.Scan(
 		&i.ID,
 		&i.AnchorID,
 		&i.Title,
 		&i.GroupType,
 		&i.SubjectID,
-		&i.SubBatchID,
 		&i.InstructorID,
 		&i.StartedAt,
 		&i.EndedAt,
@@ -604,7 +568,15 @@ WHERE ts.started_at >= $2::timestamptz
             AND sg.special_group_id = $6::uuid
       )
   )
-  AND ($7::uuid IS NULL OR ts.sub_batch_id = $7::uuid)
+  AND (
+      $7::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.sub_batch_id = $7::uuid
+      )
+  )
   AND ($8::uuid IS NULL OR ts.subject_id = $8::uuid)
   AND (
       $9::text IS NULL
@@ -645,14 +617,13 @@ WHERE ts.started_at >= $2::timestamptz
                                 FROM academic_group_memberships agm_s
                                 WHERE agm_s.academic_group_id = sg_s.academic_group_id
                                   AND agm_s.student_id = $12::uuid
-                                  AND ts.created_at < COALESCE(agm_s.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg_s.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm_s
                                           WHERE sbm_s.parent_membership_id = agm_s.id
-                                            AND sbm_s.sub_batch_id = ts.sub_batch_id
+                                            AND sbm_s.sub_batch_id = sg_s.sub_batch_id
                                             AND ts.created_at >= sbm_s.started_at
                                             AND ts.created_at < COALESCE(sbm_s.ended_at, 'infinity'::timestamptz)
                                       )
@@ -683,6 +654,7 @@ WHERE ts.started_at >= $2::timestamptz
                                 FROM special_group_memberships sgm_s
                                 WHERE sgm_s.special_group_id = sg_s.special_group_id
                                   AND sgm_s.person_id = $12::uuid
+                                  AND sgm_s.ended_at IS NULL
                             )
                         )
                     )
@@ -770,14 +742,13 @@ WHERE ts.started_at >= $2::timestamptz
                         ON agm.academic_group_id = sg.academic_group_id
                       WHERE sg.session_id = ts.id
                         AND agm.student_id = $12::uuid
-                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                         AND (
-                            ts.sub_batch_id IS NULL
+                            sg.sub_batch_id IS NULL
                             OR EXISTS (
                                 SELECT 1
                                 FROM academic_sub_batch_memberships sbm
                                 WHERE sbm.parent_membership_id = agm.id
-                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND sbm.sub_batch_id = sg.sub_batch_id
                                   AND ts.created_at >= sbm.started_at
                                   AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                             )
@@ -793,6 +764,7 @@ WHERE ts.started_at >= $2::timestamptz
                         ON sgm.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
                         AND sgm.person_id = $12::uuid
+                        AND sgm.ended_at IS NULL
                   )
               )
           )
@@ -867,8 +839,6 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
-    ts.sub_batch_id,
-    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -880,7 +850,6 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
-LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.anchor_id = $1
 `
 
@@ -892,8 +861,6 @@ type GetTeachingSessionByAnchorIDRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
-	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
-	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -915,8 +882,6 @@ func (q *Queries) GetTeachingSessionByAnchorID(ctx context.Context, anchorID str
 		&i.SubjectID,
 		&i.SubjectCode,
 		&i.SubjectName,
-		&i.SubBatchID,
-		&i.SubBatchName,
 		&i.InstructorID,
 		&i.InstructorName,
 		&i.StartedAt,
@@ -938,8 +903,6 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
-    ts.sub_batch_id,
-    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -951,7 +914,6 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
-LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ts.id = $1
 `
 
@@ -963,8 +925,6 @@ type GetTeachingSessionByIDRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
-	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
-	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -986,8 +946,6 @@ func (q *Queries) GetTeachingSessionByID(ctx context.Context, id pgtype.UUID) (G
 		&i.SubjectID,
 		&i.SubjectCode,
 		&i.SubjectName,
-		&i.SubBatchID,
-		&i.SubBatchName,
 		&i.InstructorID,
 		&i.InstructorName,
 		&i.StartedAt,
@@ -1007,7 +965,6 @@ SELECT
     title,
     group_type,
     subject_id,
-    sub_batch_id,
     instructor_id,
     started_at,
     ended_at,
@@ -1025,7 +982,6 @@ type GetTeachingSessionForUpdateRow struct {
 	Title          string             `json:"title"`
 	GroupType      string             `json:"group_type"`
 	SubjectID      pgtype.UUID        `json:"subject_id"`
-	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
 	EndedAt        pgtype.Timestamptz `json:"ended_at"`
@@ -1043,7 +999,6 @@ func (q *Queries) GetTeachingSessionForUpdate(ctx context.Context, id pgtype.UUI
 		&i.Title,
 		&i.GroupType,
 		&i.SubjectID,
-		&i.SubBatchID,
 		&i.InstructorID,
 		&i.StartedAt,
 		&i.EndedAt,
@@ -1054,41 +1009,44 @@ func (q *Queries) GetTeachingSessionForUpdate(ctx context.Context, id pgtype.UUI
 	return i, err
 }
 
+const insertSessionAcademicAudiencesBatch = `-- name: InsertSessionAcademicAudiencesBatch :exec
+INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id, special_group_id)
+SELECT $1::uuid, 'ACADEMIC', ag_t.val, sb_t.val, NULL
+FROM unnest($2::uuid[]) WITH ORDINALITY AS ag_t(val, ord)
+JOIN unnest($3::uuid[]) WITH ORDINALITY AS sb_t(val, ord) USING (ord)
+ON CONFLICT DO NOTHING
+`
+
+type InsertSessionAcademicAudiencesBatchParams struct {
+	SessionID        pgtype.UUID   `json:"session_id"`
+	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
+	SubBatchIds      []pgtype.UUID `json:"sub_batch_ids"`
+}
+
+func (q *Queries) InsertSessionAcademicAudiencesBatch(ctx context.Context, arg InsertSessionAcademicAudiencesBatchParams) error {
+	_, err := q.db.Exec(ctx, insertSessionAcademicAudiencesBatch, arg.SessionID, arg.AcademicGroupIds, arg.SubBatchIds)
+	return err
+}
+
 const insertSessionAcademicGroup = `-- name: InsertSessionAcademicGroup :exec
-INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
-VALUES ($1, 'ACADEMIC', $2, NULL)
+INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id, special_group_id)
+VALUES ($1, 'ACADEMIC', $2, $3, NULL)
 `
 
 type InsertSessionAcademicGroupParams struct {
 	SessionID       pgtype.UUID `json:"session_id"`
 	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	SubBatchID      pgtype.UUID `json:"sub_batch_id"`
 }
 
 func (q *Queries) InsertSessionAcademicGroup(ctx context.Context, arg InsertSessionAcademicGroupParams) error {
-	_, err := q.db.Exec(ctx, insertSessionAcademicGroup, arg.SessionID, arg.AcademicGroupID)
-	return err
-}
-
-const insertSessionAcademicGroupsBatch = `-- name: InsertSessionAcademicGroupsBatch :exec
-INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
-SELECT $1::uuid, 'ACADEMIC', g.id, NULL
-FROM unnest($2::uuid[]) AS g(id)
-ON CONFLICT DO NOTHING
-`
-
-type InsertSessionAcademicGroupsBatchParams struct {
-	SessionID        pgtype.UUID   `json:"session_id"`
-	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
-}
-
-func (q *Queries) InsertSessionAcademicGroupsBatch(ctx context.Context, arg InsertSessionAcademicGroupsBatchParams) error {
-	_, err := q.db.Exec(ctx, insertSessionAcademicGroupsBatch, arg.SessionID, arg.AcademicGroupIds)
+	_, err := q.db.Exec(ctx, insertSessionAcademicGroup, arg.SessionID, arg.AcademicGroupID, arg.SubBatchID)
 	return err
 }
 
 const insertSessionSpecialGroup = `-- name: InsertSessionSpecialGroup :exec
-INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
-VALUES ($1, 'SPECIAL', NULL, $2)
+INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id, special_group_id)
+VALUES ($1, 'SPECIAL', NULL, NULL, $2)
 `
 
 type InsertSessionSpecialGroupParams struct {
@@ -1102,10 +1060,10 @@ func (q *Queries) InsertSessionSpecialGroup(ctx context.Context, arg InsertSessi
 }
 
 const insertSessionSpecialGroupsBatch = `-- name: InsertSessionSpecialGroupsBatch :exec
-INSERT INTO session_groups (session_id, group_type, academic_group_id, special_group_id)
-SELECT $1::uuid, 'SPECIAL', NULL, g.id
+INSERT INTO session_groups (session_id, group_type, academic_group_id, sub_batch_id, special_group_id)
+SELECT $1::uuid, 'SPECIAL', NULL, NULL, g.id
 FROM unnest($2::uuid[]) AS g(id)
-ON CONFLICT DO NOTHING
+ON CONFLICT (session_id, special_group_id) WHERE group_type = 'SPECIAL' DO NOTHING
 `
 
 type InsertSessionSpecialGroupsBatchParams struct {
@@ -1162,6 +1120,68 @@ func (q *Queries) ListCompleteFileObjectsBySession(ctx context.Context, sessionI
 			&i.ReplaceFileID,
 			&i.CreatedAt,
 			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConflictingLiveAcademicSessions = `-- name: ListConflictingLiveAcademicSessions :many
+SELECT DISTINCT
+    ts.id,
+    ts.anchor_id,
+    ts.title,
+    sg.academic_group_id,
+    sg.sub_batch_id
+FROM teaching_sessions ts
+JOIN session_groups sg ON sg.session_id = ts.id
+WHERE ts.ended_at IS NULL
+  AND sg.group_type = 'ACADEMIC'
+  AND ($1::uuid IS NULL OR ts.id <> $1::uuid)
+  AND EXISTS (
+      SELECT 1
+      FROM unnest($2::uuid[]) WITH ORDINALITY AS ag_t(val, ord)
+      JOIN unnest($3::uuid[]) WITH ORDINALITY AS sb_t(val, ord) USING (ord)
+      WHERE sg.academic_group_id = ag_t.val
+        AND (sg.sub_batch_id IS NULL OR sb_t.val IS NULL OR sg.sub_batch_id = sb_t.val)
+  )
+ORDER BY ts.id ASC
+`
+
+type ListConflictingLiveAcademicSessionsParams struct {
+	ExcludeSessionID  pgtype.UUID   `json:"exclude_session_id"`
+	TargetAcademicIds []pgtype.UUID `json:"target_academic_ids"`
+	TargetSubBatchIds []pgtype.UUID `json:"target_sub_batch_ids"`
+}
+
+type ListConflictingLiveAcademicSessionsRow struct {
+	ID              pgtype.UUID `json:"id"`
+	AnchorID        string      `json:"anchor_id"`
+	Title           string      `json:"title"`
+	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	SubBatchID      pgtype.UUID `json:"sub_batch_id"`
+}
+
+func (q *Queries) ListConflictingLiveAcademicSessions(ctx context.Context, arg ListConflictingLiveAcademicSessionsParams) ([]ListConflictingLiveAcademicSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listConflictingLiveAcademicSessions, arg.ExcludeSessionID, arg.TargetAcademicIds, arg.TargetSubBatchIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConflictingLiveAcademicSessionsRow{}
+	for rows.Next() {
+		var i ListConflictingLiveAcademicSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnchorID,
+			&i.Title,
+			&i.AcademicGroupID,
+			&i.SubBatchID,
 		); err != nil {
 			return nil, err
 		}
@@ -1262,14 +1282,17 @@ const listSessionGroupIDs = `-- name: ListSessionGroupIDs :many
 SELECT
     group_type,
     academic_group_id,
+    sub_batch_id,
     special_group_id
 FROM session_groups
 WHERE session_id = $1
+ORDER BY academic_group_id ASC NULLS LAST, sub_batch_id ASC NULLS FIRST, special_group_id ASC NULLS LAST
 `
 
 type ListSessionGroupIDsRow struct {
 	GroupType       string      `json:"group_type"`
 	AcademicGroupID pgtype.UUID `json:"academic_group_id"`
+	SubBatchID      pgtype.UUID `json:"sub_batch_id"`
 	SpecialGroupID  pgtype.UUID `json:"special_group_id"`
 }
 
@@ -1282,7 +1305,12 @@ func (q *Queries) ListSessionGroupIDs(ctx context.Context, sessionID pgtype.UUID
 	items := []ListSessionGroupIDsRow{}
 	for rows.Next() {
 		var i ListSessionGroupIDsRow
-		if err := rows.Scan(&i.GroupType, &i.AcademicGroupID, &i.SpecialGroupID); err != nil {
+		if err := rows.Scan(
+			&i.GroupType,
+			&i.AcademicGroupID,
+			&i.SubBatchID,
+			&i.SpecialGroupID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1301,12 +1329,15 @@ SELECT
     COALESCE(ag.anchor_id, spg.anchor_id)::text AS anchor_id,
     ag.tiers,
     ag.canonical_key,
+    sg.sub_batch_id,
+    sb.name AS sub_batch_name,
     spg.name AS special_group_name
 FROM session_groups sg
 LEFT JOIN academic_groups ag ON ag.id = sg.academic_group_id
+LEFT JOIN academic_sub_batches sb ON sb.id = sg.sub_batch_id
 LEFT JOIN special_groups spg ON spg.id = sg.special_group_id
 WHERE sg.session_id = ANY($1::uuid[])
-ORDER BY COALESCE(ag.canonical_key, lower(spg.name)) ASC
+ORDER BY COALESCE(ag.canonical_key, lower(spg.name)) ASC, sb.name ASC NULLS FIRST
 `
 
 type ListSessionGroupsBySessionIDsRow struct {
@@ -1316,6 +1347,8 @@ type ListSessionGroupsBySessionIDsRow struct {
 	AnchorID         string      `json:"anchor_id"`
 	Tiers            []byte      `json:"tiers"`
 	CanonicalKey     *string     `json:"canonical_key"`
+	SubBatchID       pgtype.UUID `json:"sub_batch_id"`
+	SubBatchName     *string     `json:"sub_batch_name"`
 	SpecialGroupName *string     `json:"special_group_name"`
 }
 
@@ -1335,6 +1368,8 @@ func (q *Queries) ListSessionGroupsBySessionIDs(ctx context.Context, sessionIds 
 			&i.AnchorID,
 			&i.Tiers,
 			&i.CanonicalKey,
+			&i.SubBatchID,
+			&i.SubBatchName,
 			&i.SpecialGroupName,
 		); err != nil {
 			return nil, err
@@ -1390,8 +1425,6 @@ SELECT
     ts.subject_id,
     sub.subject_code,
     sub.name AS subject_name,
-    ts.sub_batch_id,
-    sb.name AS sub_batch_name,
     ts.instructor_id,
     p.name AS instructor_name,
     ts.started_at,
@@ -1403,7 +1436,6 @@ SELECT
 FROM teaching_sessions ts
 JOIN persons p ON p.id = ts.instructor_id
 LEFT JOIN subjects sub ON sub.id = ts.subject_id
-LEFT JOIN academic_sub_batches sb ON sb.id = ts.sub_batch_id
 WHERE ($1::text IS NULL OR ts.group_type = $1::text)
   AND (
       $2::uuid IS NULL
@@ -1423,7 +1455,15 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
             AND sg.special_group_id = $3::uuid
       )
   )
-  AND ($4::uuid IS NULL OR ts.sub_batch_id = $4::uuid)
+  AND (
+      $4::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM session_groups sg
+          WHERE sg.session_id = ts.id
+            AND sg.sub_batch_id = $4::uuid
+      )
+  )
   AND ($5::uuid IS NULL OR ts.subject_id = $5::uuid)
   AND ($6::timestamptz IS NULL OR ts.started_at >= $6::timestamptz)
   AND ($7::timestamptz IS NULL OR ts.started_at < $7::timestamptz)
@@ -1466,14 +1506,13 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                                 FROM academic_group_memberships agm_s
                                 WHERE agm_s.academic_group_id = sg_s.academic_group_id
                                   AND agm_s.student_id = $11::uuid
-                                  AND ts.created_at < COALESCE(agm_s.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg_s.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm_s
                                           WHERE sbm_s.parent_membership_id = agm_s.id
-                                            AND sbm_s.sub_batch_id = ts.sub_batch_id
+                                            AND sbm_s.sub_batch_id = sg_s.sub_batch_id
                                             AND ts.created_at >= sbm_s.started_at
                                             AND ts.created_at < COALESCE(sbm_s.ended_at, 'infinity'::timestamptz)
                                       )
@@ -1504,6 +1543,7 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                                 FROM special_group_memberships sgm_s
                                 WHERE sgm_s.special_group_id = sg_s.special_group_id
                                   AND sgm_s.person_id = $11::uuid
+                                  AND sgm_s.ended_at IS NULL
                             )
                         )
                     )
@@ -1591,14 +1631,13 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                         ON agm.academic_group_id = sg.academic_group_id
                       WHERE sg.session_id = ts.id
                         AND agm.student_id = $11::uuid
-                        AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                         AND (
-                            ts.sub_batch_id IS NULL
+                            sg.sub_batch_id IS NULL
                             OR EXISTS (
                                 SELECT 1
                                 FROM academic_sub_batch_memberships sbm
                                 WHERE sbm.parent_membership_id = agm.id
-                                  AND sbm.sub_batch_id = ts.sub_batch_id
+                                  AND sbm.sub_batch_id = sg.sub_batch_id
                                   AND ts.created_at >= sbm.started_at
                                   AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                             )
@@ -1614,6 +1653,7 @@ WHERE ($1::text IS NULL OR ts.group_type = $1::text)
                         ON sgm.special_group_id = sg.special_group_id
                       WHERE sg.session_id = ts.id
                         AND sgm.person_id = $11::uuid
+                        AND sgm.ended_at IS NULL
                   )
               )
           )
@@ -1648,8 +1688,6 @@ type ListTeachingSessionsRow struct {
 	SubjectID      pgtype.UUID        `json:"subject_id"`
 	SubjectCode    *string            `json:"subject_code"`
 	SubjectName    *string            `json:"subject_name"`
-	SubBatchID     pgtype.UUID        `json:"sub_batch_id"`
-	SubBatchName   *string            `json:"sub_batch_name"`
 	InstructorID   pgtype.UUID        `json:"instructor_id"`
 	InstructorName string             `json:"instructor_name"`
 	StartedAt      pgtype.Timestamptz `json:"started_at"`
@@ -1692,8 +1730,6 @@ func (q *Queries) ListTeachingSessions(ctx context.Context, arg ListTeachingSess
 			&i.SubjectID,
 			&i.SubjectCode,
 			&i.SubjectName,
-			&i.SubBatchID,
-			&i.SubBatchName,
 			&i.InstructorID,
 			&i.InstructorName,
 			&i.StartedAt,
@@ -1703,6 +1739,51 @@ func (q *Queries) ListTeachingSessions(ctx context.Context, arg ListTeachingSess
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnmappedAcademicGroupTiers = `-- name: ListUnmappedAcademicGroupTiers :many
+SELECT
+    ag.tiers,
+    ag.canonical_key
+FROM academic_groups ag
+WHERE ag.id = ANY($1::uuid[])
+  AND NOT EXISTS (
+      SELECT 1
+      FROM subject_academic_groups sag
+      WHERE sag.subject_id = $2::uuid
+        AND sag.academic_group_id = ag.id
+  )
+ORDER BY ag.search_text ASC, ag.id ASC
+`
+
+type ListUnmappedAcademicGroupTiersParams struct {
+	AcademicGroupIds []pgtype.UUID `json:"academic_group_ids"`
+	SubjectID        pgtype.UUID   `json:"subject_id"`
+}
+
+type ListUnmappedAcademicGroupTiersRow struct {
+	Tiers        []byte `json:"tiers"`
+	CanonicalKey string `json:"canonical_key"`
+}
+
+func (q *Queries) ListUnmappedAcademicGroupTiers(ctx context.Context, arg ListUnmappedAcademicGroupTiersParams) ([]ListUnmappedAcademicGroupTiersRow, error) {
+	rows, err := q.db.Query(ctx, listUnmappedAcademicGroupTiers, arg.AcademicGroupIds, arg.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnmappedAcademicGroupTiersRow{}
+	for rows.Next() {
+		var i ListUnmappedAcademicGroupTiersRow
+		if err := rows.Scan(&i.Tiers, &i.CanonicalKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

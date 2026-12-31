@@ -17,6 +17,16 @@ import {
 import type { components } from "@/api/schema";
 import { useAuth } from "@/auth/AuthProvider";
 import { AlertBanner } from "@/components/AlertBanner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { AssignInstructorsPanel } from "@/features/groups/bulk-actions/AssignInstructorsPanel";
 import { CloseTermsPanel } from "@/features/groups/bulk-actions/CloseTermsPanel";
@@ -201,8 +211,9 @@ function bulkWorkflowReducer(
       };
     }
     case "REMOVE_OVERRIDE": {
-      const next = { ...state.tierOverrides };
-      delete next[action.key];
+      const next = Object.fromEntries(
+        Object.entries(state.tierOverrides).filter(([k]) => k !== action.key),
+      );
       return { ...state, tierOverrides: next };
     }
     case "TOGGLE_EXCLUDED_STUDENT": {
@@ -242,6 +253,7 @@ export function BulkActionsPage() {
   const { person } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [showAllTargets, setShowAllTargets] = useState(false);
+  const [confirmDestructiveOpen, setConfirmDestructiveOpen] = useState(false);
   const mode = parseBulkMode(searchParams.get("mode"));
 
   const { groupsById, syncResolved, clearBasket } = useSelectionBasketStore(
@@ -278,7 +290,6 @@ export function BulkActionsPage() {
     ],
     enabled: stagedIds.length > 0,
     staleTime: 15_000,
-    retry: false,
     queryFn: async ({ signal }): Promise<AcademicGroup[] | null> => {
       try {
         const res = await apiClient.POST("/api/v1/academic-groups/resolve", {
@@ -339,7 +350,6 @@ export function BulkActionsPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const businessToday = workspaceSummaryQuery.data?.business_today ?? "";
@@ -359,7 +369,6 @@ export function BulkActionsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const instructorsQuery = useQuery({
@@ -391,7 +400,6 @@ export function BulkActionsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const hierarchyQuery = useQuery({
@@ -408,7 +416,6 @@ export function BulkActionsPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const intakeTierKey = useMemo(
@@ -494,7 +501,6 @@ export function BulkActionsPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const promotePreviewQuery = useQuery({
@@ -562,7 +568,6 @@ export function BulkActionsPage() {
       return res.data;
     },
     placeholderData: (prev) => prev,
-    retry: false,
   });
 
   const concludePreviewQuery = useQuery({
@@ -605,7 +610,6 @@ export function BulkActionsPage() {
       return res.data;
     },
     placeholderData: (prev) => prev,
-    retry: false,
   });
 
   const toggleCohortRoster = async (slug: string) => {
@@ -1126,7 +1130,7 @@ export function BulkActionsPage() {
           return;
         }
       }
-      bulkCloseMutation.mutate(groupIds);
+      setConfirmDestructiveOpen(true);
       return;
     }
 
@@ -1162,7 +1166,7 @@ export function BulkActionsPage() {
         });
         return;
       }
-      bulkConcludeMutation.mutate(groupIds);
+      setConfirmDestructiveOpen(true);
       return;
     }
 
@@ -1489,6 +1493,42 @@ export function BulkActionsPage() {
           </div>
         </form>
       </div>
+
+      <AlertDialog
+        open={confirmDestructiveOpen}
+        onOpenChange={setConfirmDestructiveOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {mode === "close-terms"
+                ? "Close selected terms?"
+                : "Conclude selected cohorts?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{summaryMessage}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={submitting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={submitting}
+              onClick={() => {
+                const groupIds = items.map((g) => g.id);
+                setConfirmDestructiveOpen(false);
+                if (mode === "close-terms") {
+                  bulkCloseMutation.mutate(groupIds);
+                } else if (mode === "conclude-cohorts") {
+                  bulkConcludeMutation.mutate(groupIds);
+                }
+              }}
+            >
+              {mode === "close-terms"
+                ? `Close ${formatCountNoun(openGroups.length, "open group", "open groups")}`
+                : `Conclude ${formatCountNoun(items.length, "cohort", "cohorts")}`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

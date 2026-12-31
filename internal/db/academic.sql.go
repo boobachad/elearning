@@ -12,9 +12,9 @@ import (
 )
 
 const addSpecialGroupMember = `-- name: AddSpecialGroupMember :exec
-INSERT INTO special_group_memberships (special_group_id, person_id)
-VALUES ($1, $2)
-ON CONFLICT (special_group_id, person_id) DO NOTHING
+INSERT INTO special_group_memberships (special_group_id, person_id, joined_at, ended_at)
+VALUES ($1, $2, now(), NULL)
+ON CONFLICT (special_group_id, person_id) WHERE ended_at IS NULL DO NOTHING
 `
 
 type AddSpecialGroupMemberParams struct {
@@ -309,9 +309,18 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
       OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $4::text) = $3::text
   )
   AND (
-      $5::boolean IS NULL
+      $5::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM subject_academic_groups sag
+          WHERE sag.subject_id = $5::uuid
+            AND sag.academic_group_id = ag.id
+      )
+  )
+  AND (
+      $6::boolean IS NULL
       OR (
-          $5::boolean = true
+          $6::boolean = true
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm_has
@@ -320,7 +329,7 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
           )
       )
       OR (
-          $5::boolean = false
+          $6::boolean = false
           AND NOT EXISTS (
               SELECT 1
               FROM academic_group_memberships agm_has
@@ -330,28 +339,28 @@ WHERE ($1::jsonb IS NULL OR ag.tiers_lower @> $1::jsonb)
       )
   )
   AND (
-      $6::text IS NULL
-      OR ag.search_text ILIKE $6::text ESCAPE '\'
+      $7::text IS NULL
+      OR ag.search_text ILIKE $7::text ESCAPE '\'
   )
   AND (
-      $7::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $8::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $7::text = 'GUEST_INSTRUCTOR'
+          $8::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM academic_group_instructor_allocations agia
               WHERE agia.academic_group_id = ag.id
-                AND agia.instructor_id = $8::uuid
+                AND agia.instructor_id = $9::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $7::text = 'STUDENT'
+          $8::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm
               WHERE agm.academic_group_id = ag.id
-                AND agm.student_id = $8::uuid
+                AND agm.student_id = $9::uuid
           )
       )
   )
@@ -362,6 +371,7 @@ type CountFilteredAcademicGroupsParams struct {
 	NoneKeys          []string    `json:"none_keys"`
 	Lifecycle         *string     `json:"lifecycle"`
 	InstitutionTz     string      `json:"institution_tz"`
+	SubjectID         pgtype.UUID `json:"subject_id"`
 	HasActiveStudents *bool       `json:"has_active_students"`
 	SearchLike        *string     `json:"search_like"`
 	ViewerRole        string      `json:"viewer_role"`
@@ -374,6 +384,7 @@ func (q *Queries) CountFilteredAcademicGroups(ctx context.Context, arg CountFilt
 		arg.NoneKeys,
 		arg.Lifecycle,
 		arg.InstitutionTz,
+		arg.SubjectID,
 		arg.HasActiveStudents,
 		arg.SearchLike,
 		arg.ViewerRole,
@@ -480,6 +491,7 @@ WHERE (
               FROM special_group_memberships sgm
               WHERE sgm.special_group_id = sg.id
                 AND sgm.person_id = $5::uuid
+                AND sgm.ended_at IS NULL
           )
       )
   )
@@ -636,14 +648,13 @@ WHERE (
                                   ON agm.academic_group_id = sg.academic_group_id
                                 WHERE sg.session_id = ts.id
                                   AND agm.student_id = $4::uuid
-                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm
                                           WHERE sbm.parent_membership_id = agm.id
-                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND sbm.sub_batch_id = sg.sub_batch_id
                                             AND ts.created_at >= sbm.started_at
                                             AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                       )
@@ -659,6 +670,7 @@ WHERE (
                                   ON sgm.special_group_id = sg.special_group_id
                                 WHERE sg.session_id = ts.id
                                   AND sgm.person_id = $4::uuid
+                                  AND sgm.ended_at IS NULL
                             )
                         )
                     )
@@ -687,6 +699,99 @@ func (q *Queries) CountSubjects(ctx context.Context, arg CountSubjectsParams) (i
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countUnassignedStudentsByGroupIDs = `-- name: CountUnassignedStudentsByGroupIDs :many
+SELECT
+    ag.id AS academic_group_id,
+    CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM academic_sub_batches sb
+            WHERE sb.academic_group_id = ag.id
+        ) THEN (
+            SELECT count(*)::int
+            FROM academic_group_memberships agm
+            JOIN persons p
+              ON p.id = agm.student_id
+             AND p.account_status = 'ACTIVE'
+            JOIN person_roles pr
+              ON pr.person_id = agm.student_id
+             AND pr.role = 'STUDENT'
+            WHERE agm.academic_group_id = ag.id
+              AND agm.ended_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM academic_sub_batch_memberships sbm
+                  WHERE sbm.parent_membership_id = agm.id
+                    AND sbm.ended_at IS NULL
+              )
+        )
+        ELSE 0
+    END::int AS unassigned_student_count
+FROM academic_groups ag
+WHERE ag.id = ANY($1::uuid[])
+ORDER BY ag.id ASC
+`
+
+type CountUnassignedStudentsByGroupIDsRow struct {
+	AcademicGroupID        pgtype.UUID `json:"academic_group_id"`
+	UnassignedStudentCount int32       `json:"unassigned_student_count"`
+}
+
+func (q *Queries) CountUnassignedStudentsByGroupIDs(ctx context.Context, groupIds []pgtype.UUID) ([]CountUnassignedStudentsByGroupIDsRow, error) {
+	rows, err := q.db.Query(ctx, countUnassignedStudentsByGroupIDs, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountUnassignedStudentsByGroupIDsRow{}
+	for rows.Next() {
+		var i CountUnassignedStudentsByGroupIDsRow
+		if err := rows.Scan(&i.AcademicGroupID, &i.UnassignedStudentCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countUnassignedStudentsInAcademicGroup = `-- name: CountUnassignedStudentsInAcademicGroup :one
+SELECT CASE
+    WHEN EXISTS (
+        SELECT 1
+        FROM academic_sub_batches sb
+        WHERE sb.academic_group_id = $1
+    ) THEN (
+        SELECT count(*)::int
+        FROM academic_group_memberships agm
+        JOIN persons p
+          ON p.id = agm.student_id
+         AND p.account_status = 'ACTIVE'
+        JOIN person_roles pr
+          ON pr.person_id = agm.student_id
+         AND pr.role = 'STUDENT'
+        WHERE agm.academic_group_id = $1
+          AND agm.ended_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM academic_sub_batch_memberships sbm
+              WHERE sbm.parent_membership_id = agm.id
+                AND sbm.ended_at IS NULL
+          )
+    )
+    ELSE 0
+END::int AS unassigned_student_count
+`
+
+func (q *Queries) CountUnassignedStudentsInAcademicGroup(ctx context.Context, academicGroupID pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countUnassignedStudentsInAcademicGroup, academicGroupID)
+	var unassigned_student_count int32
+	err := row.Scan(&unassigned_student_count)
+	return unassigned_student_count, err
 }
 
 const createAcademicGroup = `-- name: CreateAcademicGroup :one
@@ -1636,6 +1741,7 @@ SELECT
                    SELECT 1 FROM special_group_memberships sgm
                    WHERE sgm.special_group_id = sg.id
                      AND sgm.person_id = $3::uuid
+                     AND sgm.ended_at IS NULL
                )
            )
     ) AS special_group_count,
@@ -1703,14 +1809,13 @@ SELECT
                              ON agm.academic_group_id = sg.academic_group_id
                            WHERE sg.session_id = ts.id
                              AND agm.student_id = $3::uuid
-                             AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                              AND (
-                                 ts.sub_batch_id IS NULL
+                                 sg.sub_batch_id IS NULL
                                  OR EXISTS (
                                      SELECT 1
                                      FROM academic_sub_batch_memberships sbm
                                      WHERE sbm.parent_membership_id = agm.id
-                                       AND sbm.sub_batch_id = ts.sub_batch_id
+                                       AND sbm.sub_batch_id = sg.sub_batch_id
                                        AND ts.created_at >= sbm.started_at
                                        AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                  )
@@ -1726,6 +1831,7 @@ SELECT
                              ON sgm.special_group_id = sg.special_group_id
                            WHERE sg.session_id = ts.id
                              AND sgm.person_id = $3::uuid
+                             AND sgm.ended_at IS NULL
                        )
                    )
                )
@@ -1806,6 +1912,7 @@ SELECT EXISTS (
     FROM special_group_memberships
     WHERE special_group_id = $1
       AND person_id = $2
+      AND ended_at IS NULL
 ) AS is_member
 `
 
@@ -2023,22 +2130,31 @@ WHERE (
     OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $2::text) = $1::text
 )
 AND (
-    $3::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+    $3::uuid IS NULL
+    OR EXISTS (
+        SELECT 1
+        FROM subject_academic_groups sag
+        WHERE sag.subject_id = $3::uuid
+          AND sag.academic_group_id = ag.id
+    )
+)
+AND (
+    $4::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
     OR (
-        $3::text = 'GUEST_INSTRUCTOR'
+        $4::text = 'GUEST_INSTRUCTOR'
         AND EXISTS (
             SELECT 1 FROM academic_group_instructor_allocations agia
             WHERE agia.academic_group_id = ag.id
-              AND agia.instructor_id = $4::uuid
+              AND agia.instructor_id = $5::uuid
               AND agia.revoked_at IS NULL
         )
     )
     OR (
-        $3::text = 'STUDENT'
+        $4::text = 'STUDENT'
         AND EXISTS (
             SELECT 1 FROM academic_group_memberships agm
             WHERE agm.academic_group_id = ag.id
-              AND agm.student_id = $4::uuid
+              AND agm.student_id = $5::uuid
         )
     )
 )
@@ -2047,6 +2163,7 @@ AND (
 type ListAcademicGroupTiersForOptionsParams struct {
 	Lifecycle     *string     `json:"lifecycle"`
 	InstitutionTz string      `json:"institution_tz"`
+	SubjectID     pgtype.UUID `json:"subject_id"`
 	ViewerRole    string      `json:"viewer_role"`
 	ViewerID      pgtype.UUID `json:"viewer_id"`
 }
@@ -2055,6 +2172,7 @@ func (q *Queries) ListAcademicGroupTiersForOptions(ctx context.Context, arg List
 	rows, err := q.db.Query(ctx, listAcademicGroupTiersForOptions,
 		arg.Lifecycle,
 		arg.InstitutionTz,
+		arg.SubjectID,
 		arg.ViewerRole,
 		arg.ViewerID,
 	)
@@ -2111,9 +2229,18 @@ WHERE ($2::jsonb IS NULL OR ag.tiers_lower @> $2::jsonb)
       OR group_lifecycle_state(ag.effective_from, ag.effective_to, ag.closed_at, $1::text) = $4::text
   )
   AND (
-      $5::boolean IS NULL
+      $5::uuid IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM subject_academic_groups sag
+          WHERE sag.subject_id = $5::uuid
+            AND sag.academic_group_id = ag.id
+      )
+  )
+  AND (
+      $6::boolean IS NULL
       OR (
-          $5::boolean = true
+          $6::boolean = true
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm_has
@@ -2122,7 +2249,7 @@ WHERE ($2::jsonb IS NULL OR ag.tiers_lower @> $2::jsonb)
           )
       )
       OR (
-          $5::boolean = false
+          $6::boolean = false
           AND NOT EXISTS (
               SELECT 1
               FROM academic_group_memberships agm_has
@@ -2132,33 +2259,33 @@ WHERE ($2::jsonb IS NULL OR ag.tiers_lower @> $2::jsonb)
       )
   )
   AND (
-      $6::text IS NULL
-      OR ag.search_text ILIKE $6::text ESCAPE '\'
+      $7::text IS NULL
+      OR ag.search_text ILIKE $7::text ESCAPE '\'
   )
   AND (
-      $7::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
+      $8::text IN ('ADMIN', 'MANAGEMENT', 'FACULTY')
       OR (
-          $7::text = 'GUEST_INSTRUCTOR'
+          $8::text = 'GUEST_INSTRUCTOR'
           AND EXISTS (
               SELECT 1
               FROM academic_group_instructor_allocations agia
               WHERE agia.academic_group_id = ag.id
-                AND agia.instructor_id = $8::uuid
+                AND agia.instructor_id = $9::uuid
                 AND agia.revoked_at IS NULL
           )
       )
       OR (
-          $7::text = 'STUDENT'
+          $8::text = 'STUDENT'
           AND EXISTS (
               SELECT 1
               FROM academic_group_memberships agm
               WHERE agm.academic_group_id = ag.id
-                AND agm.student_id = $8::uuid
+                AND agm.student_id = $9::uuid
           )
       )
   )
 ORDER BY ag.search_text ASC, ag.created_at ASC, ag.id ASC
-LIMIT $10::int OFFSET $9::int
+LIMIT $11::int OFFSET $10::int
 `
 
 type ListAcademicGroupsParams struct {
@@ -2166,6 +2293,7 @@ type ListAcademicGroupsParams struct {
 	TiersContain      []byte      `json:"tiers_contain"`
 	NoneKeys          []string    `json:"none_keys"`
 	Lifecycle         *string     `json:"lifecycle"`
+	SubjectID         pgtype.UUID `json:"subject_id"`
 	HasActiveStudents *bool       `json:"has_active_students"`
 	SearchLike        *string     `json:"search_like"`
 	ViewerRole        string      `json:"viewer_role"`
@@ -2195,6 +2323,7 @@ func (q *Queries) ListAcademicGroups(ctx context.Context, arg ListAcademicGroups
 		arg.TiersContain,
 		arg.NoneKeys,
 		arg.Lifecycle,
+		arg.SubjectID,
 		arg.HasActiveStudents,
 		arg.SearchLike,
 		arg.ViewerRole,
@@ -2608,6 +2737,7 @@ WHERE sg.closed_at IS NULL
         FROM special_group_memberships sgm
         WHERE sgm.special_group_id = sg.id
           AND sgm.person_id = $2::uuid
+          AND sgm.ended_at IS NULL
     ) OR EXISTS (
         SELECT 1
         FROM special_group_instructor_allocations sgia
@@ -2753,6 +2883,7 @@ JOIN persons p ON p.id = sgm.person_id
 LEFT JOIN student_affiliations sa ON sa.person_id = p.id
 LEFT JOIN employee_affiliations ea ON ea.person_id = p.id
 WHERE sgm.special_group_id = $1
+  AND sgm.ended_at IS NULL
 ORDER BY lower(p.name) ASC
 `
 
@@ -2796,6 +2927,7 @@ const listSpecialGroupMembersByGroupIDs = `-- name: ListSpecialGroupMembersByGro
 SELECT special_group_id, person_id
 FROM special_group_memberships
 WHERE special_group_id = ANY($1::uuid[])
+  AND ended_at IS NULL
 ORDER BY special_group_id ASC, person_id ASC
 `
 
@@ -2866,6 +2998,7 @@ WHERE (
               FROM special_group_memberships sgm
               WHERE sgm.special_group_id = sg.id
                 AND sgm.person_id = $5::uuid
+                AND sgm.ended_at IS NULL
           )
       )
   )
@@ -3125,14 +3258,13 @@ WHERE (
                                   ON agm.academic_group_id = sg.academic_group_id
                                 WHERE sg.session_id = ts.id
                                   AND agm.student_id = $4::uuid
-                                  AND ts.created_at < COALESCE(agm.ended_at, 'infinity'::timestamptz)
                                   AND (
-                                      ts.sub_batch_id IS NULL
+                                      sg.sub_batch_id IS NULL
                                       OR EXISTS (
                                           SELECT 1
                                           FROM academic_sub_batch_memberships sbm
                                           WHERE sbm.parent_membership_id = agm.id
-                                            AND sbm.sub_batch_id = ts.sub_batch_id
+                                            AND sbm.sub_batch_id = sg.sub_batch_id
                                             AND ts.created_at >= sbm.started_at
                                             AND ts.created_at < COALESCE(sbm.ended_at, 'infinity'::timestamptz)
                                       )
@@ -3148,6 +3280,7 @@ WHERE (
                                   ON sgm.special_group_id = sg.special_group_id
                                 WHERE sg.session_id = ts.id
                                   AND sgm.person_id = $4::uuid
+                                  AND sgm.ended_at IS NULL
                             )
                         )
                     )
@@ -3322,6 +3455,7 @@ SELECT id, academic_group_id, sub_batch_id, parent_membership_id, student_id, st
 FROM academic_sub_batch_memberships
 WHERE parent_membership_id = ANY($1::uuid[])
   AND ended_at IS NULL
+ORDER BY id ASC
 FOR UPDATE
 `
 
@@ -3405,9 +3539,11 @@ func (q *Queries) RebuildAcademicGroupSearchTexts(ctx context.Context) error {
 }
 
 const removeSpecialGroupMember = `-- name: RemoveSpecialGroupMember :exec
-DELETE FROM special_group_memberships
+UPDATE special_group_memberships
+SET ended_at = GREATEST(now(), joined_at + interval '1 microsecond')
 WHERE special_group_id = $1
   AND person_id = $2
+  AND ended_at IS NULL
 `
 
 type RemoveSpecialGroupMemberParams struct {
@@ -3421,14 +3557,16 @@ func (q *Queries) RemoveSpecialGroupMember(ctx context.Context, arg RemoveSpecia
 }
 
 const removeSpecialGroupMembersBatch = `-- name: RemoveSpecialGroupMembersBatch :exec
-DELETE FROM special_group_memberships sgm
-USING (
+UPDATE special_group_memberships sgm
+SET ended_at = GREATEST(now(), sgm.joined_at + interval '1 microsecond')
+FROM (
     SELECT sg.val AS special_group_id, p.val AS person_id
     FROM unnest($1::uuid[]) WITH ORDINALITY AS sg(val, ord)
     JOIN unnest($2::uuid[]) WITH ORDINALITY AS p(val, ord) USING (ord)
 ) pairs
 WHERE sgm.special_group_id = pairs.special_group_id
   AND sgm.person_id = pairs.person_id
+  AND sgm.ended_at IS NULL
 `
 
 type RemoveSpecialGroupMembersBatchParams struct {
@@ -3823,21 +3961,23 @@ func (q *Queries) UpdateSpecialGroup(ctx context.Context, arg UpdateSpecialGroup
 	return i, err
 }
 
-const updateSubjectName = `-- name: UpdateSubjectName :one
+const updateSubject = `-- name: UpdateSubject :one
 UPDATE subjects
-SET name = $2,
+SET subject_code = COALESCE($3::text, subject_code),
+    name = $2,
     updated_at = now()
 WHERE id = $1
 RETURNING id, subject_code, name, created_at, updated_at
 `
 
-type UpdateSubjectNameParams struct {
-	ID   pgtype.UUID `json:"id"`
-	Name string      `json:"name"`
+type UpdateSubjectParams struct {
+	ID          pgtype.UUID `json:"id"`
+	Name        string      `json:"name"`
+	SubjectCode *string     `json:"subject_code"`
 }
 
-func (q *Queries) UpdateSubjectName(ctx context.Context, arg UpdateSubjectNameParams) (Subject, error) {
-	row := q.db.QueryRow(ctx, updateSubjectName, arg.ID, arg.Name)
+func (q *Queries) UpdateSubject(ctx context.Context, arg UpdateSubjectParams) (Subject, error) {
+	row := q.db.QueryRow(ctx, updateSubject, arg.ID, arg.Name, arg.SubjectCode)
 	var i Subject
 	err := row.Scan(
 		&i.ID,

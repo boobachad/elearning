@@ -53,9 +53,10 @@ export function SpecialGroupDetailView({
 
   const detailQuery = useQuery({
     queryKey: ["special-group", slug],
-    queryFn: async (): Promise<SpecialGroupDetail> => {
+    queryFn: async ({ signal }): Promise<SpecialGroupDetail> => {
       const res = await apiClient.GET("/api/v1/special-groups/{slug}", {
         params: { path: { slug } },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -66,7 +67,6 @@ export function SpecialGroupDetailView({
       }
       return res.data;
     },
-    retry: false,
   });
 
   const groupId = detailQuery.data?.id;
@@ -81,7 +81,9 @@ export function SpecialGroupDetailView({
   const sessionsQuery = useQuery({
     queryKey: ["sessions", "special-group", groupId],
     enabled: Boolean(groupId),
-    queryFn: async (): Promise<{
+    queryFn: async ({
+      signal,
+    }): Promise<{
       items: TeachingSessionSummary[];
       totalCount: number;
     }> => {
@@ -92,6 +94,7 @@ export function SpecialGroupDetailView({
             limit: 200,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -105,7 +108,6 @@ export function SpecialGroupDetailView({
         totalCount: res.data.total_count ?? res.data.items.length,
       };
     },
-    retry: false,
   });
 
   const refreshDetail = async () => {
@@ -364,105 +366,107 @@ export function SpecialGroupDetailView({
         ) : null}
       </section>
 
-      <section
-        aria-label="Special group members"
-        className="rounded-md border border-border-hairline bg-surface"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
-          <h2 className="text-base font-semibold text-ink-strong">
-            Members ({group.members.length})
-          </h2>
+      {person?.active_role !== "STUDENT" ? (
+        <section
+          aria-label="Special group members"
+          className="rounded-md border border-border-hairline bg-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+            <h2 className="text-base font-semibold text-ink-strong">
+              Members ({group.members.length})
+            </h2>
 
-          {canManage ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/special-groups/${slug}/overhaul`}
-                className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
-              >
-                <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Bulk roster overhaul</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setAssignMode("members")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Add members</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
+            {canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to={`/special-groups/${slug}/overhaul`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>Bulk roster overhaul</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAssignMode("members")}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Add members</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
 
-        {group.members.length === 0 ? (
-          <p className="p-6 text-sm text-ink-muted">
-            No members assigned to this special group.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                <tr className="border-b border-border-hairline">
-                  <th scope="col" className="px-4 py-3">
-                    Member
-                  </th>
-                  <th scope="col" className="px-4 py-3">
-                    Institutional ID
-                  </th>
-                  <th scope="col" className="px-4 py-3">
-                    Joined
-                  </th>
-                  {canManage ? (
-                    <th scope="col" className="px-4 py-3 text-right">
-                      Actions
+          {group.members.length === 0 ? (
+            <p className="p-6 text-sm text-ink-muted">
+              No members assigned to this special group.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
+                  <tr className="border-b border-border-hairline">
+                    <th scope="col" className="px-4 py-3">
+                      Member
                     </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border-hairline">
-                {group.members.map((member) => (
-                  <tr key={member.person_id} className="hover:bg-canvas">
-                    <td className="px-4 py-3">
-                      <Link
-                        to={`/persons/${member.person_id}`}
-                        className="font-medium text-primary hover:underline"
-                      >
-                        {member.name}
-                      </Link>
-                      <p className="text-xs text-ink-muted">{member.email}</p>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-ink-strong">
-                      {member.enrollment_number ?? member.employee_id ?? "—"}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums text-ink-muted">
-                      {formatIsoDate(member.joined_at)}
-                    </td>
+                    <th scope="col" className="px-4 py-3">
+                      Institutional ID
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Joined
+                    </th>
                     {canManage ? (
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          disabled={busyId === member.person_id}
-                          aria-label={`Remove ${member.name}`}
-                          onClick={() =>
-                            setConfirmAction({
-                              kind: "remove-member",
-                              personId: member.person_id,
-                              name: member.name,
-                            })
-                          }
-                          className="inline-flex h-8 items-center rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
-                        >
-                          Remove
-                        </button>
-                      </td>
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Actions
+                      </th>
                     ) : null}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody className="divide-y divide-border-hairline">
+                  {group.members.map((member) => (
+                    <tr key={member.person_id} className="hover:bg-canvas">
+                      <td className="px-4 py-3">
+                        <Link
+                          to={`/persons/${member.person_id}`}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          {member.name}
+                        </Link>
+                        <p className="text-xs text-ink-muted">{member.email}</p>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-ink-strong">
+                        {member.enrollment_number ?? member.employee_id ?? "—"}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-ink-muted">
+                        {formatIsoDate(member.joined_at)}
+                      </td>
+                      {canManage ? (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={busyId === member.person_id}
+                            aria-label={`Remove ${member.name}`}
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: "remove-member",
+                                personId: member.person_id,
+                                name: member.name,
+                              })
+                            }
+                            className="inline-flex h-8 items-center rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <section
         aria-label="Special group instructors"
@@ -491,8 +495,8 @@ export function SpecialGroupDetailView({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            <table className="w-full border-separate border-spacing-0 text-left text-sm">
+              <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                 <tr className="border-b border-border-hairline">
                   <th scope="col" className="px-4 py-3">
                     Instructor
@@ -598,7 +602,7 @@ export function SpecialGroupDetailView({
               ? "Revoke instructor allocation"
               : "Remove special group member"
           }
-          className="w-full max-w-md rounded-md border border-border-hairline bg-surface p-5 text-ink-body shadow-popover"
+          className="w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-5 text-ink-body shadow-popover"
         >
           <DialogTitle className="sr-only">
             {confirmAction?.kind === "revoke-instructor"

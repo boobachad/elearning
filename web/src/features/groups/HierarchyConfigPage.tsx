@@ -13,6 +13,7 @@ import {
 } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
 import { Button } from "@/components/ui/button";
+import { queryKeys } from "@/lib/queryKeys";
 
 interface EditableHierarchyRow extends AcademicHierarchyLevelInput {
   clientId: string;
@@ -177,7 +178,7 @@ export function HierarchyConfigPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hierarchyQuery = useQuery({
-    queryKey: ["academic-hierarchy"],
+    queryKey: queryKeys.academicHierarchy(),
     queryFn: async ({ signal }): Promise<AcademicHierarchyResponse> => {
       const res = await apiClient.GET("/api/v1/academic-hierarchy", { signal });
       if (res.error || !res.data) {
@@ -189,7 +190,6 @@ export function HierarchyConfigPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   useEffect(() => {
@@ -215,7 +215,9 @@ export function HierarchyConfigPage() {
     },
     onSuccess: async () => {
       toast.success("Academic hierarchy saved.");
-      await queryClient.invalidateQueries({ queryKey: ["academic-hierarchy"] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.academicHierarchy(),
+      });
       await queryClient.invalidateQueries({ queryKey: ["academic-groups"] });
       void navigate("/groups");
     },
@@ -547,7 +549,7 @@ export function HierarchyConfigPage() {
                         type="button"
                         variant="outline"
                         size="icon"
-                        disabled={isSoleIntake}
+                        disabled={isSoleIntake || row.inUseCount > 0}
                         onClick={() => removeRow(idx)}
                         aria-label={`Remove ${row.label || row.key}`}
                         className="h-8 w-8 text-status-red-text hover:bg-status-red-soft"
@@ -570,7 +572,7 @@ export function HierarchyConfigPage() {
                 <Link to="/groups">Cancel</Link>
               </Button>
               <Button type="submit" disabled={submitting}>
-                {submitting ? "Saving..." : "Save hierarchy"}
+                {submitting ? "Saving…" : "Save hierarchy"}
               </Button>
             </div>
           </form>

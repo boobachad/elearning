@@ -191,30 +191,33 @@ func TestSixPreStartGatesAndCombinedSessions(t *testing.T) {
 	// Gate 2: Single-type isolation (ACADEMIC xor SPECIAL).
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Mixed", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SpecialGroupIDs: []uuid.UUID{fx.sg1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}}, SpecialGroupIDs: []uuid.UUID{fx.sg1.ID},
 	})
 	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeGroupTypeMismatch)
 
 	// Gate 3: OPEN group required.
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Closed Group", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.agClosed.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.agClosed.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeGroupNotOpen)
 
 	// Gate 4a: ACADEMIC requires subject_id.
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "No Subject", GroupType: session.GroupTypeAcademic,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeSubjectRequired)
 
 	// Gate 4b: subject_id must be mapped to EVERY participating academic group (subUnmap is on ag1 only, not ag2).
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Partial Mapping", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subUnmap.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}, {AcademicGroupID: fx.ag2.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeSubjectNotMapped)
+	if !strings.Contains(err.Error(), fx.ag2.Label) || strings.Contains(err.Error(), fx.ag1.Label) {
+		t.Fatalf("expected SUBJECT_NOT_MAPPED error to name only unmapped group %q, got: %s", fx.ag2.Label, err.Error())
+	}
 
 	// Gate 6a: GUEST_INSTRUCTOR requires explicit active allocation for EVERY group.
 	if _, err := fx.acSvc.BulkAssignInstructors(ctx, []uuid.UUID{fx.ag1.ID}, []uuid.UUID{fx.guest.PersonID}); err != nil {
@@ -222,7 +225,7 @@ func TestSixPreStartGatesAndCombinedSessions(t *testing.T) {
 	}
 	_, err = fx.svc.CreateSession(ctx, fx.guest, session.CreateSessionInput{
 		Title: "Guest Unallocated AG2", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}, {AcademicGroupID: fx.ag2.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
 
@@ -236,7 +239,7 @@ func TestSixPreStartGatesAndCombinedSessions(t *testing.T) {
 	// Valid combined ACADEMIC session across ag1 + ag2 by facA.
 	created, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Trees & Graphs", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}, {AcademicGroupID: fx.ag2.ID}},
 	})
 	if err != nil {
 		t.Fatalf("CreateSession combined academic: %v", err)
@@ -248,7 +251,7 @@ func TestSixPreStartGatesAndCombinedSessions(t *testing.T) {
 	// Gate 5: <= 1 LIVE session per group -> 409 GROUP_ALREADY_LIVE on overlapping ag2.
 	_, err = fx.svc.CreateSession(ctx, fx.facB, session.CreateSessionInput{
 		Title: "Overlap Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag2.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
 }
@@ -260,7 +263,7 @@ func TestLifecycle24hLockParticipantsTextBlocksAndSections(t *testing.T) {
 
 	sess, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Algorithms 101", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}, {AcademicGroupID: fx.ag2.ID}},
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -347,7 +350,7 @@ func TestLifecycle24hLockParticipantsTextBlocksAndSections(t *testing.T) {
 	_, err = fx.svc.UpdateSession(ctx, fx.admin, sess.Slug, session.UpdateSessionInput{Title: "Admin Override"})
 	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeSessionLocked)
 
-	_, err = fx.svc.UpdateParticipants(ctx, fx.admin, sess.Slug, session.UpdateParticipantsInput{AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID}})
+	_, err = fx.svc.UpdateParticipants(ctx, fx.admin, sess.Slug, session.UpdateParticipantsInput{Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}, {AcademicGroupID: fx.ag2.ID}}})
 	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeSessionLocked)
 
 	_, err = fx.svc.CreateTextBlock(ctx, fx.admin, sess.Slug, "After lock")
@@ -377,7 +380,7 @@ func TestLifecycle24hLockParticipantsTextBlocksAndSections(t *testing.T) {
 	// Ended (<24h) session can be deleted cleanly.
 	sess2, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Deletable Session", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag2.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag2.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create deletable session: %v", err)
@@ -400,7 +403,7 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 	// Create session S_before in ag1 BEFORE student1 joins ag1 (tests retroactive visibility).
 	sBefore, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Pre-Enrollment Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sBefore: %v", err)
@@ -431,25 +434,26 @@ func TestNoPeepingAndHistoricalTenureVisibility(t *testing.T) {
 	// Create session S_after in ag1 at now() (> T-2d ended_at!).
 	sAfter, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Post-Transfer Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sAfter: %v", err)
 	}
 
-	// Student1 sees sBefore (retroactive + historical tenure retained) but NOT sAfter (created after ended_at).
+	// Student1 retains historical access to all sessions in prior AG ag1 (both sBefore and sAfter while ag1 remains open).
 	stuList, err := fx.svc.ListSessions(ctx, fx.student1, session.ListSessionsFilter{})
 	if err != nil {
 		t.Fatalf("ListSessions student1: %v", err)
 	}
-	if len(stuList.Items) != 1 || stuList.Items[0].ID != sBefore.ID || stuList.TotalCount != 1 {
-		t.Fatalf("expected only sBefore for student1, got %+v", stuList)
+	if len(stuList.Items) != 2 || stuList.TotalCount != 2 {
+		t.Fatalf("expected both sBefore and sAfter for student1, got %+v", stuList)
 	}
 	if _, err := fx.svc.GetSessionBySlug(ctx, fx.student1, sBefore.Slug); err != nil {
 		t.Fatalf("GetSessionBySlug sBefore for student1: %v", err)
 	}
-	_, err = fx.svc.GetSessionBySlug(ctx, fx.student1, sAfter.Slug)
-	assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
+	if _, err := fx.svc.GetSessionBySlug(ctx, fx.student1, sAfter.Slug); err != nil {
+		t.Fatalf("GetSessionBySlug sAfter for student1: %v", err)
+	}
 
 	// No Peeping: peer Faculty B sees sAfter in ListSessions metadata, but gets 403 on GetSessionBySlug!
 	facBList, err := fx.svc.ListSessions(ctx, fx.facB, session.ListSessionsFilter{})
@@ -550,10 +554,10 @@ func TestListSessionsBoundedPaginationDateWindowAndSubBatchTenure(t *testing.T) 
 
 	mkEndedSession := func(title string, started, ended time.Time, subBatchID *uuid.UUID) session.SessionDetail {
 		created, cErr := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-			Title:            title,
-			GroupType:        session.GroupTypeAcademic,
-			SubjectID:        &fx.subCS101.ID,
-			AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+			Title:     title,
+			GroupType: session.GroupTypeAcademic,
+			SubjectID: &fx.subCS101.ID,
+			Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 		})
 		if cErr != nil {
 			t.Fatalf("create %s: %v", title, cErr)
@@ -562,10 +566,18 @@ func TestListSessionsBoundedPaginationDateWindowAndSubBatchTenure(t *testing.T) 
 			t.Fatalf("end %s: %v", title, eErr)
 		}
 		if _, uErr := fx.pool.Exec(ctx,
-			`UPDATE teaching_sessions SET started_at = $1, created_at = $1, ended_at = $2, sub_batch_id = $3 WHERE id = $4`,
-			started, ended, subBatchID, created.ID,
+			`UPDATE teaching_sessions SET started_at = $1, created_at = $1, ended_at = $2 WHERE id = $3`,
+			started, ended, created.ID,
 		); uErr != nil {
 			t.Fatalf("update %s timestamps: %v", title, uErr)
+		}
+		if subBatchID != nil {
+			if _, sgErr := fx.pool.Exec(ctx,
+				`UPDATE session_groups SET sub_batch_id = $1 WHERE session_id = $2`,
+				*subBatchID, created.ID,
+			); sgErr != nil {
+				t.Fatalf("update %s session_groups sub_batch_id: %v", title, sgErr)
+			}
 		}
 		return created
 	}
@@ -580,10 +592,10 @@ func TestListSessionsBoundedPaginationDateWindowAndSubBatchTenure(t *testing.T) 
 	s4 := mkEndedSession("Lab A2 Current S4", tMinus1, now.Add(-23*time.Hour), &sbA2)
 	// s5: whole cohort LIVE at now.
 	s5, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-		Title:            "Live Now S5",
-		GroupType:        session.GroupTypeAcademic,
-		SubjectID:        &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Title:     "Live Now S5",
+		GroupType: session.GroupTypeAcademic,
+		SubjectID: &fx.subCS101.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create s5: %v", err)
@@ -676,7 +688,7 @@ func TestGetCalendarSummaryValidationTimezoneAndVisibility(t *testing.T) {
 	// 2) sg1 ENDED at 2026-05-01T10:00:00Z (both UTC & Asia/Kolkata date 2026-05-01).
 	sAcad, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Evening Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sAcad: %v", err)
@@ -748,46 +760,41 @@ func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
 		t.Fatalf("CreateSubBatch B1: %v", err)
 	}
 
-	// Invalid sub_batch_id session gates: SPECIAL, multi-group, mismatched group, unknown sub-batch.
+	// Invalid audience gates: mixing SPECIAL with audiences, mismatched sub-batch group, unknown sub-batch.
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-		Title: "Bad Special SubBatch", GroupType: session.GroupTypeSpecial,
-		SpecialGroupIDs: []uuid.UUID{fx.sg1.ID}, SubBatchID: &sbA1.ID,
+		Title: "Bad Special With Audience", GroupType: session.GroupTypeSpecial,
+		Audiences:       []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbA1.ID}},
+		SpecialGroupIDs: []uuid.UUID{fx.sg1.ID},
 	})
-	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
-
-	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-		Title: "Bad Multi SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID, fx.ag2.ID}, SubBatchID: &sbA1.ID,
-	})
-	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeGroupTypeMismatch)
 
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Bad Mismatch SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbB1.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbB1.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
 
 	missingSB := uuid.New()
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Missing SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &missingSB,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &missingSB}},
 	})
 	assertSessionErrCode(t, err, http.StatusNotFound, session.ErrCodeNotFound)
 
 	// Parallel LIVE sub-batch sessions: A1 + A2 both succeed!
 	liveA1, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Lab A1 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbA1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("CreateSession A1 live: %v", err)
 	}
-	if liveA1.SubBatch == nil || liveA1.SubBatch.ID != sbA1.ID || liveA1.SubBatch.Name != "A1" {
-		t.Fatalf("expected SubBatch A1 on SessionDetail, got %+v", liveA1.SubBatch)
+	if len(liveA1.Groups) != 1 || liveA1.Groups[0].SubBatch == nil || liveA1.Groups[0].SubBatch.ID != sbA1.ID || liveA1.Groups[0].SubBatch.Name != "A1" {
+		t.Fatalf("expected SubBatch A1 on SessionDetail Groups[0], got %+v", liveA1.Groups)
 	}
 	liveA2, err := fx.svc.CreateSession(ctx, fx.facB, session.CreateSessionInput{
 		Title: "Lab A2 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA2.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbA2.ID}},
 	})
 	if err != nil {
 		t.Fatalf("expected parallel A2 LIVE session to succeed alongside A1, got %v", err)
@@ -796,24 +803,24 @@ func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
 	// Same sub-batch LIVE conflicts; whole-group LIVE conflicts while A1/A2 are LIVE.
 	_, err = fx.svc.CreateSession(ctx, fx.facB, session.CreateSessionInput{
 		Title: "Duplicate A1 Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbA1.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
 
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Whole Group Conflict", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
 
-	// Participant edits on sub_batch_id session fail unconditionally (even empty diff!).
+	// Mid-session promotion A1 -> Whole A is blocked while sibling A2 is LIVE (409 GROUP_ALREADY_LIVE).
 	_, err = fx.svc.UpdateParticipants(ctx, fx.facA, liveA1.Slug, session.UpdateParticipantsInput{
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
-	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
 
 	_, err = fx.svc.RemoveSessionGroup(ctx, fx.facA, liveA1.Slug, fx.ag1.ID)
-	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeBadRequest)
+	assertSessionErrCode(t, err, http.StatusBadRequest, session.ErrCodeCannotRemoveLastGroup)
 
 	if _, err := fx.svc.EndSession(ctx, fx.facA, liveA1.Slug); err != nil {
 		t.Fatalf("end liveA1: %v", err)
@@ -825,14 +832,14 @@ func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
 	// Whole-group LIVE blocks sub-batch LIVE.
 	wholeLive, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Whole Live", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("CreateSession wholeLive: %v", err)
 	}
 	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
 		Title: "Blocked SubBatch", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID,
-		AcademicGroupIDs: []uuid.UUID{fx.ag1.ID}, SubBatchID: &sbA1.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbA1.ID}},
 	})
 	assertSessionErrCode(t, err, http.StatusConflict, session.ErrCodeGroupAlreadyLive)
 	if _, err := fx.svc.EndSession(ctx, fx.facA, wholeLive.Slug); err != nil {
@@ -867,7 +874,7 @@ func TestSubBatchSessionLockParallelLiveAndStrictTenure(t *testing.T) {
 	} else {
 		assertSessionErrCode(t, err, http.StatusForbidden, session.ErrCodeForbidden)
 	}
-	if gotA1, gErr := fx.svc.GetSessionBySlug(ctx, fx.student1, liveA1.Slug); gErr != nil || gotA1.SubBatch == nil || gotA1.SubBatch.ID != sbA1.ID {
+	if gotA1, gErr := fx.svc.GetSessionBySlug(ctx, fx.student1, liveA1.Slug); gErr != nil || len(gotA1.Groups) != 1 || gotA1.Groups[0].SubBatch == nil || gotA1.Groups[0].SubBatch.ID != sbA1.ID {
 		t.Fatalf("expected student1 to see liveA1 with SubBatch A1, got %+v err=%v", gotA1, gErr)
 	}
 	wsSum, err := fx.acSvc.GetWorkspaceSummary(ctx, fx.student1)
@@ -896,13 +903,13 @@ func TestListSessionsSearchMatchesGroupNameAndOptionalContent(t *testing.T) {
 	}
 
 	sAcad1, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-		Title: "Morning Briefing", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, AcademicGroupIDs: []uuid.UUID{fx.ag1.ID},
+		Title: "Morning Briefing", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sAcad1: %v", err)
 	}
 	sAcad2, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
-		Title: "Other Cohort Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, AcademicGroupIDs: []uuid.UUID{fx.ag2.ID},
+		Title: "Other Cohort Lecture", GroupType: session.GroupTypeAcademic, SubjectID: &fx.subCS101.ID, Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag2.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create sAcad2: %v", err)
@@ -952,5 +959,54 @@ func TestListSessionsSearchMatchesGroupNameAndOptionalContent(t *testing.T) {
 	withContent, err := fx.svc.ListSessions(ctx, fx.admin, session.ListSessionsFilter{Query: "Quantum NotesXYZ", IncludeContent: true})
 	if err != nil || withContent.TotalCount != 1 || withContent.Items[0].ID != sAcad1.ID {
 		t.Fatalf("expected IncludeContent=true to match text block body, got %+v err=%v", withContent, err)
+	}
+}
+
+func TestAbsorbedMismatchedSubBatchRejectedWith400(t *testing.T) {
+	t.Parallel()
+	fx := setupSessionFixture(t)
+	ctx := t.Context()
+
+	sbB1, err := fx.acSvc.CreateSubBatch(ctx, fx.ag2.Slug, "B1")
+	if err != nil {
+		t.Fatalf("CreateSubBatch B1: %v", err)
+	}
+	sbID := sbB1.ID
+	_, err = fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title:     "Bad Absorbed SubBatch",
+		GroupType: session.GroupTypeAcademic,
+		SubjectID: &fx.subCS101.ID,
+		Audiences: []session.AcademicAudienceInput{
+			{AcademicGroupID: fx.ag1.ID, SubBatchID: nil},
+			{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbID},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected 400 when mismatched sub-batch is paired with Whole A")
+	}
+	if apiErr, ok := session.AsError(err); !ok || apiErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected 400 bad request on CreateSession, got %v", err)
+	}
+
+	validSess, err := fx.svc.CreateSession(ctx, fx.facA, session.CreateSessionInput{
+		Title:     "Valid Session",
+		GroupType: session.GroupTypeAcademic,
+		SubjectID: &fx.subCS101.ID,
+		Audiences: []session.AcademicAudienceInput{{AcademicGroupID: fx.ag1.ID, SubBatchID: nil}},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession valid: %v", err)
+	}
+	_, err = fx.svc.UpdateParticipants(ctx, fx.facA, validSess.Slug, session.UpdateParticipantsInput{
+		Audiences: []session.AcademicAudienceInput{
+			{AcademicGroupID: fx.ag1.ID, SubBatchID: nil},
+			{AcademicGroupID: fx.ag1.ID, SubBatchID: &sbID},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected 400 when mismatched sub-batch is paired with Whole A on UpdateParticipants")
+	}
+	if apiErr, ok := session.AsError(err); !ok || apiErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected 400 bad request on UpdateParticipants, got %v", err)
 	}
 }

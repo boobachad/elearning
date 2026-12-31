@@ -206,10 +206,10 @@ func TestAuditTrailAcrossAllDomainsReadsNeverAuditedAndRoleIsolation(t *testing.
 	facultyCookies := extractAuthCookies(t, res.cookies)
 
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
-		"title":              "Consensus Lecture",
-		"group_type":         "ACADEMIC",
-		"subject_id":         subj.Id,
-		"academic_group_ids": []uuid.UUID{ag.Id},
+		"title":      "Consensus Lecture",
+		"group_type": "ACADEMIC",
+		"subject_id": subj.Id,
+		"audiences":  []map[string]any{{"academic_group_id": ag.Id}},
 	}, &facultyCookies)
 	if res.status != http.StatusCreated {
 		t.Fatalf("create session: %d (%s)", res.status, res.body)
@@ -531,10 +531,10 @@ func TestCanonicalAnchorSlugParityAfterTitleAndNameRenames(t *testing.T) {
 	}
 
 	res = doJSONRequest(t, http.MethodPost, srv.URL+"/api/v1/sessions", map[string]any{
-		"title":              "Original Lexer Session",
-		"group_type":         "ACADEMIC",
-		"subject_id":         subj.Id,
-		"academic_group_ids": []uuid.UUID{ag.Id},
+		"title":      "Original Lexer Session",
+		"group_type": "ACADEMIC",
+		"subject_id": subj.Id,
+		"audiences":  []map[string]any{{"academic_group_id": ag.Id}},
 	}, &adminCookies)
 	if res.status != http.StatusCreated {
 		t.Fatalf("create session: %d (%s)", res.status, res.body)

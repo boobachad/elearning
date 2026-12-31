@@ -39,6 +39,7 @@ const (
 	ErrCodeGroupNotOpen          = "GROUP_NOT_OPEN"
 	ErrCodeSubjectRequired       = "SUBJECT_REQUIRED"
 	ErrCodeSubjectNotMapped      = "SUBJECT_NOT_MAPPED"
+	ErrCodeConflict              = "CONFLICT"
 	ErrCodeGroupAlreadyLive      = "GROUP_ALREADY_LIVE"
 	ErrCodeCannotRemoveLastGroup = "CANNOT_REMOVE_LAST_GROUP"
 	ErrCodeMaterialSectionExists = "MATERIAL_SECTION_ALREADY_EXISTS"
@@ -77,16 +78,23 @@ func conflictError(code, message string) *Error {
 	return newError(http.StatusConflict, code, message, nil)
 }
 
-// GroupSummary represents an AcademicGroup or SpecialGroup participating in a TeachingSession.
+// AcademicAudienceInput identifies one academic cohort or sub-batch slice participating in a TeachingSession.
+type AcademicAudienceInput struct {
+	AcademicGroupID uuid.UUID
+	SubBatchID      *uuid.UUID
+}
+
+// GroupSummary represents an AcademicGroup (optionally scoped to a SubBatch) or SpecialGroup participating in a TeachingSession.
 type GroupSummary struct {
 	ID        uuid.UUID
 	AnchorID  string
 	Slug      string
 	Name      string
 	GroupType string
+	SubBatch  *SubBatchRef
 }
 
-// SubBatchRef identifies the optional sub-batch bound to a TeachingSession.
+// SubBatchRef identifies the optional sub-batch bound to a SessionGroup audience entry.
 type SubBatchRef struct {
 	ID   uuid.UUID
 	Name string
@@ -102,7 +110,6 @@ type SessionSummary struct {
 	SubjectID      *uuid.UUID
 	SubjectCode    *string
 	SubjectName    *string
-	SubBatch       *SubBatchRef
 	InstructorID   uuid.UUID
 	InstructorName string
 	LifecycleState string
@@ -143,12 +150,11 @@ type SessionDetail struct {
 
 // CreateSessionInput holds inputs for creating and starting a new TeachingSession.
 type CreateSessionInput struct {
-	Title            string
-	GroupType        string
-	SubjectID        *uuid.UUID
-	AcademicGroupIDs []uuid.UUID
-	SpecialGroupIDs  []uuid.UUID
-	SubBatchID       *uuid.UUID
+	Title           string
+	GroupType       string
+	SubjectID       *uuid.UUID
+	Audiences       []AcademicAudienceInput
+	SpecialGroupIDs []uuid.UUID
 }
 
 // ListSessionsFilter holds optional filters for listing visible TeachingSessions.
@@ -205,8 +211,8 @@ type UpdateSessionInput struct {
 	Title string
 }
 
-// UpdateParticipantsInput holds replacement group IDs for a TeachingSession.
+// UpdateParticipantsInput holds replacement audience slices or special group IDs for a TeachingSession.
 type UpdateParticipantsInput struct {
-	AcademicGroupIDs []uuid.UUID
-	SpecialGroupIDs  []uuid.UUID
+	Audiences       []AcademicAudienceInput
+	SpecialGroupIDs []uuid.UUID
 }

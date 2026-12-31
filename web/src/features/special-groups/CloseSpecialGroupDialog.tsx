@@ -117,12 +117,18 @@ export function CloseSpecialGroupDialog({
     >
       <DialogContent
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          const isDirty = submitting || effectiveTo.trim() !== "" || !closeNow;
+          if (isDirty) {
+            event.preventDefault();
+          }
+        }}
         aria-labelledby="close-special-group-title"
-        className="m-auto w-full max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
+        className="m-auto w-full sm:max-w-md rounded-md border border-border-hairline bg-surface p-6 text-ink-body shadow-popover"
       >
-        <DialogTitle className="sr-only">{"Dialog"}</DialogTitle>
+        <DialogTitle className="sr-only">Close {group.name}</DialogTitle>
         <DialogDescription className="sr-only">
-          Dialog content
+          Close this special group and end new session activity.
         </DialogDescription>
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-border-hairline pb-3">
@@ -191,7 +197,7 @@ export function CloseSpecialGroupDialog({
                 htmlFor="close-special-group-date"
                 className="block text-sm font-medium text-ink-strong"
               >
-                Close date (effective_to)
+                Close date
               </label>
               <input
                 id="close-special-group-date"
@@ -224,9 +230,9 @@ export function CloseSpecialGroupDialog({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-60"
+                className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-status-red-text px-4 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-60"
               >
-                Confirm close group
+                {submitting ? "Closing…" : "Confirm close group"}
               </button>
             </div>
           </form>

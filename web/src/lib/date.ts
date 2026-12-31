@@ -145,12 +145,30 @@ export function toIsoTimestamp(raw: string): string | undefined {
   return parsed.toISOString();
 }
 
-/** Formats an ISO date/timestamp string as YYYY-MM-DD or an em dash when empty. */
+const timestampFormatter = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** Formats an ISO date/timestamp string as YYYY-MM-DD in local timezone (pure YYYY-MM-DD preserved verbatim). */
 export function formatIsoDate(iso: string | null | undefined): string {
   if (!iso) {
     return "—";
   }
-  return iso.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return iso;
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso.slice(0, 10);
+  }
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 /** Formats an ISO timestamp in the user's local timezone (e.g., "Dec 20, 2026, 07:45 AM"). */
@@ -162,11 +180,5 @@ export function formatTimestamp(iso: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return timestampFormatter.format(date);
 }

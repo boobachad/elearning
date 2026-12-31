@@ -393,6 +393,34 @@ func TestPaginationResolveTierCountsAndSubjectsLightweight(t *testing.T) {
 	if err != nil || len(full.Items) != 1 || full.Items[0].MappedGroupCount != 2 || len(full.Items[0].AcademicGroupIDs) != 2 {
 		t.Fatalf("expected mapped_group_count=2 and 2 academic_group_ids, got %+v err=%v", full, err)
 	}
+
+	// Filtering academic groups and tier options by subject_id returns only cohorts mapped to that subject.
+	subjOnly, err := svc.CreateSubject(ctx, "CS102", "Systems")
+	if err != nil {
+		t.Fatalf("CreateSubject CS102: %v", err)
+	}
+	if _, err := svc.MapSubjectToGroups(ctx, subjOnly.ID, []uuid.UUID{g1.ID}); err != nil {
+		t.Fatalf("MapSubjectToGroups CS102: %v", err)
+	}
+	bySubj, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{
+		SubjectID: &subjOnly.ID,
+	})
+	if err != nil || bySubj.TotalCount != 1 || len(bySubj.Items) != 1 || bySubj.Items[0].ID != g1.ID {
+		t.Fatalf("expected only g1 for CS102, got %+v err=%v", bySubj, err)
+	}
+	bySubjOpts, err := svc.GetAcademicGroupTierOptions(ctx, viewer, academic.ListAcademicGroupsFilter{
+		SubjectID: &subjOnly.ID,
+	})
+	if err != nil || bySubjOpts[1].Key != "branch" || bySubjOpts[1].HasNone || bySubjOpts[1].ValueCounts["CSE"] != 1 {
+		t.Fatalf("expected branch tier options scoped to g1 only for CS102, got %+v err=%v", bySubjOpts, err)
+	}
+	unmappedSubjID := uuid.New()
+	emptyBySubj, err := svc.ListAcademicGroups(ctx, viewer, academic.ListAcademicGroupsFilter{
+		SubjectID: &unmappedSubjID,
+	})
+	if err != nil || emptyBySubj.TotalCount != 0 || len(emptyBySubj.Items) != 0 {
+		t.Fatalf("expected 0 groups for unmapped subject_id, got %+v err=%v", emptyBySubj, err)
+	}
 }
 
 func TestCloseNowReopenActiveCountsOriginIntakeAndTimezoneBoundary(t *testing.T) {

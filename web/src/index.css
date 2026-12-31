@@ -1,7 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "tailwindcss-safe-area";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant any-pointer-fine (@media (any-pointer: fine));
 
 /* ==========================================================================
    eLearn — Calm Editorial LMS Workspace (Tailwind CSS v4)
@@ -104,6 +106,7 @@
   --color-canvas: #f7f6f2;
   --color-canvas-well: #efede7;
   --color-surface: #ffffff;
+  --color-surface-elevated: #ffffff;
   --color-surface-muted: #f2f0ea;
   --color-surface-tint: #eaf1f8;
 
@@ -115,6 +118,7 @@
   --color-border-hairline: color-mix(in oklch, #1a1c1e 9%, transparent);
   --color-border-strong: color-mix(in oklch, #1a1c1e 16%, transparent);
   --color-border-control: #6f747a;
+  --color-scrim: oklch(0 0 0 / 0.45);
 
   /* Semantic Status Tokens */
   --color-status-green-text: #005a32;
@@ -164,7 +168,7 @@
   --color-foreground: var(--color-ink-body);
   --color-card: var(--color-surface);
   --color-card-foreground: var(--color-ink-body);
-  --color-popover: var(--color-surface);
+  --color-popover: var(--color-surface-elevated);
   --color-popover-foreground: var(--color-ink-body);
   --color-primary-foreground: var(--color-surface);
   --color-secondary: var(--color-surface-muted);
@@ -204,16 +208,18 @@
   --color-canvas: #0a0a0a;
   --color-canvas-well: #111111;
   --color-surface: #141414;
+  --color-surface-elevated: oklch(0.265 0 0);
   --color-surface-muted: #1f1f1f;
   --color-surface-tint: #222222;
 
   --color-ink-strong: #ededed;
-  --color-ink-body: #c4c4c4;
-  --color-ink-muted: #8a8a8a;
+  --color-ink-body: #d4d4d4;
+  --color-ink-muted: #a8a8a8;
 
   --color-border-hairline: rgba(255, 255, 255, 0.09);
   --color-border-strong: rgba(255, 255, 255, 0.16);
   --color-border-control: #666666;
+  --color-scrim: oklch(0 0 0 / 0.72);
 
   --color-status-green-text: #4ade80;
   --color-status-green-soft: #0f2419;
@@ -223,23 +229,26 @@
   --color-status-amber-soft: #261d0f;
   --color-status-amber-border: #9a6518;
 
-  --color-status-slate-text: #a3a3a3;
+  --color-status-slate-text: #bdbdbd;
   --color-status-slate-soft: #1f1f1f;
   --color-status-slate-border: #525252;
 
   --color-status-teal-text: #5eead4;
   --color-status-teal-soft: #102424;
 
-  --color-status-red-text: #f87171;
+  --color-status-red-text: #fca5a5;
   --color-status-red-soft: #291314;
   --color-status-red-border: #9e3232;
 
-  --elev-control: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --elev-card: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --elev-card-hover: 0 6px 18px -4px rgba(0, 0, 0, 0.52);
-  --elev-primary: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --elev-control:
+    inset 0 1px 0 oklch(1 0 0 / 0.06), 0 1px 2px oklch(0 0 0 / 0.35);
+  --elev-card: inset 0 1px 0 oklch(1 0 0 / 0.05), 0 1px 2px oklch(0 0 0 / 0.28);
+  --elev-card-hover:
+    inset 0 1px 0 oklch(1 0 0 / 0.07), 0 6px 18px -4px oklch(0 0 0 / 0.52);
+  --elev-primary: 0 1px 2px oklch(0 0 0 / 0.45);
   --elev-popover:
-    0 14px 36px -6px rgba(0, 0, 0, 0.65), 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+    0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.07),
+    0 12px 32px -8px oklch(0 0 0 / 0.65);
 }
 
 @layer utilities {
@@ -356,6 +365,11 @@
     font-family: var(--font-mono);
     font-variant-ligatures: none;
   }
+
+  select option {
+    background-color: var(--color-surface);
+    color: var(--color-ink-strong);
+  }
 }
 
 /* 5. Component & Performance Primitives
@@ -381,7 +395,6 @@
       opacity 220ms var(--ease-out),
       transform 260ms var(--ease-out),
       filter 220ms var(--ease-out);
-    will-change: transform, opacity, filter;
   }
 
   .theme-icon-sun[data-active="true"] {
@@ -414,7 +427,14 @@
     font-weight: 500;
     letter-spacing: -0.025em;
     line-height: 1.15;
+    text-wrap: balance;
     color: var(--color-ink-strong);
+  }
+
+  @media (min-width: 1024px) {
+    .workspace-docked-preview {
+      padding-right: var(--file-preview-w, min(46vw, 640px));
+    }
   }
 
   /* Subtle elevated card surfaces & touch-safe hover affordance */
@@ -432,24 +452,49 @@
       box-shadow 180ms var(--ease-out);
   }
 
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .card-interactive:hover {
       border-color: var(--color-border-strong);
       box-shadow: var(--elev-card-hover);
     }
   }
 
-  /* Sidebar collapsible rail transition */
+  /* Sidebar collapsible rail (snaps cleanly without sluggish width animation) */
   .sidebar-rail {
-    transition: width 200ms var(--ease-out);
+    transition: none;
   }
 
-  /* Editorial Reading Sheet Prose (SessionDetailPage only) */
+  /* WCAG 2.2 SC 2.4.11 Focus Not Obscured by sticky chrome */
+  html {
+    scroll-padding-top: 5rem;
+    scroll-padding-bottom: 5rem;
+  }
+
+  /* Editorial Reading Sheet Prose (SSOT §3 Track 5: full-width outer, 65ch inner prose only) */
   .prose-ledger {
-    max-width: 65ch;
+    width: 100%;
+    min-width: 0;
     color: var(--color-ink-body);
     font-size: 1rem;
     line-height: 1.68;
+  }
+
+  .prose-ledger :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+    max-width: 65ch;
+  }
+
+  .prose-ledger :is(h1, h2, h3) {
+    text-wrap: balance;
+  }
+
+  .prose-ledger :is(p, li) {
+    text-wrap: pretty;
+  }
+
+  .prose-ledger :is(pre, .katex-display, table) {
+    max-width: 100%;
+    width: 100%;
+    min-width: 0;
   }
 
   .prose-ledger h1 {
@@ -487,6 +532,7 @@
     text-decoration: underline;
     text-underline-offset: 3px;
     text-decoration-thickness: 1px;
+    overflow-wrap: anywhere;
   }
 
   .prose-ledger a:hover {
@@ -500,6 +546,7 @@
     padding: 0.125rem 0.375rem;
     font-size: 0.8125rem;
     color: var(--color-ink-strong);
+    overflow-wrap: anywhere;
   }
 
   .prose-ledger pre {

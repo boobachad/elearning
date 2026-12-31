@@ -20,7 +20,7 @@ export function triggerBlobDownload(filename: string, blob: Blob): void {
   }
 }
 
-/** Extracts a quoted or unquoted filename from a Content-Disposition header value. */
+/** Extracts an RFC 5987 (filename*=) or quoted/unquoted filename from Content-Disposition. */
 export function parseDownloadFilename(
   headerValue: string | null,
   fallback: string,
@@ -28,11 +28,19 @@ export function parseDownloadFilename(
   if (!headerValue) {
     return fallback;
   }
+  const extMatch = /filename\*=UTF-8''([^;\s]+)/i.exec(headerValue);
+  if (extMatch?.[1]) {
+    try {
+      return decodeURIComponent(extMatch[1]);
+    } catch {
+      // Fall through to standard filename= parsing
+    }
+  }
   const match = /filename="?([^";]+)"?/i.exec(headerValue);
   return match?.[1] ? match[1] : fallback;
 }
 
-/** Fetches a presigned download URL for a material file and opens it in a new tab. */
+/** Fetches a presigned download URL for a material file and triggers a popup-safe download. */
 export async function downloadMaterialFile(
   fileId: string,
   filename: string,
@@ -47,5 +55,12 @@ export async function downloadMaterialFile(
       `Unable to download ${filename}.`,
     );
   }
-  window.open(res.data.download_url, "_blank", "noopener,noreferrer");
+  const link = document.createElement("a");
+  link.href = res.data.download_url;
+  link.download = filename;
+  link.rel = "noopener noreferrer";
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }

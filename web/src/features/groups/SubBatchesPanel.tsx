@@ -291,7 +291,7 @@ export function SubBatchesPanel({
                 className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-primary px-3 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>{creating ? "Creating..." : "Create sub-batch"}</span>
+                <span>{creating ? "Creating…" : "Create sub-batch"}</span>
               </button>
             </form>
           ) : null}
@@ -316,8 +316,8 @@ export function SubBatchesPanel({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            <table className="w-full border-separate border-spacing-0 text-left text-sm">
+              <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                 <tr className="border-b border-border-hairline">
                   <th scope="col" className="px-4 py-3">
                     Sub-batch
@@ -325,7 +325,7 @@ export function SubBatchesPanel({
                   <th scope="col" className="px-4 py-3">
                     ID
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-4 py-3 text-right">
                     Active students
                   </th>
                   {canManage ? (
@@ -381,7 +381,7 @@ export function SubBatchesPanel({
                     <td className="px-4 py-3 font-mono text-xs text-ink-muted">
                       {sb.anchor_id}
                     </td>
-                    <td className="px-4 py-3 tabular-nums text-ink-body">
+                    <td className="px-4 py-3 text-right tabular-nums text-ink-body">
                       {sb.active_student_count}
                     </td>
                     {canManage ? (
@@ -429,12 +429,14 @@ export function SubBatchesPanel({
                   type="button"
                   onClick={() =>
                     setSelectedStudentIds(
-                      activeMembers.map((member) => member.student_id),
+                      filteredActiveMembers.map((member) => member.student_id),
                     )
                   }
                   className="inline-flex h-8 items-center rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
                 >
-                  Select all active
+                  {memberSearch.trim()
+                    ? `Select filtered (${filteredActiveMembers.length})`
+                    : "Select all active"}
                 </button>
                 {selectedStudentIds.length > 0 ? (
                   <button
@@ -487,7 +489,7 @@ export function SubBatchesPanel({
                           : "border-border-hairline bg-canvas hover:bg-surface-muted"
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex select-none items-center gap-2.5 min-w-0">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -565,14 +567,15 @@ export function SubBatchesPanel({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={
+                  disabled={bulkSubmitting}
+                  aria-disabled={
                     bulkSubmitting ||
                     selectedStudentIds.length === 0 ||
                     !bulkTarget
                   }
-                  className="inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+                  className="btn-tactile inline-flex h-10 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
                 >
-                  {bulkSubmitting ? "Applying..." : "Apply sub-batch update"}
+                  {bulkSubmitting ? "Applying…" : "Apply sub-batch update"}
                 </button>
               </div>
             </form>

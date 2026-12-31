@@ -58,6 +58,7 @@ function PdfCanvasPreview({ bytes, filename }: PdfCanvasPreviewProps) {
         loadedDoc = doc;
         setPdfDoc(doc);
         setNumPages(doc.numPages);
+        setPageNumber(1);
         setLoadingDoc(false);
       })
       .catch((err: unknown) => {
@@ -186,8 +187,6 @@ function PdfCanvasPreview({ bytes, filename }: PdfCanvasPreviewProps) {
         renderTaskRef.current.cancel();
         renderTaskRef.current = null;
       }
-      canvas.width = 0;
-      canvas.height = 0;
     };
   }, [containerWidth, filename, pageNumber, pdfDoc, zoomScale]);
 

@@ -15,6 +15,7 @@ function makeGroup(id: string, label: string): AcademicGroup {
     closed_at: null,
     lifecycle_state: "OPEN",
     active_student_count: 10,
+    unassigned_student_count: 0,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
   };

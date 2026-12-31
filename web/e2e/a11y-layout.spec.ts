@@ -49,7 +49,7 @@ async function measureCls(page: Page): Promise<number> {
 }
 
 test.describe("Accessibility, layout, and shell interaction gates", () => {
-  test("1440px desktop: Launchpad WCAG 2.1 AA, CLS === 0, rail toggle, Cmd+K palette, GroupsPage density + Shift+Click, and AuditLogs inspector", async ({
+  test("1440px desktop: Launchpad WCAG 2.1 AA, CLS === 0, rail toggle, Cmd+K palette, GroupsPage Shift+Click, and AuditLogs inspector", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -104,7 +104,7 @@ test.describe("Accessibility, layout, and shell interaction gates", () => {
     await ensureHierarchyConfigured(page);
     await ensureMinimumAcademicGroups(page, 2);
 
-    // Virtualized GroupsPage + density toggle + Shift+Click + WCAG 2.1 AA
+    // Virtualized GroupsPage + Shift+Click + WCAG 2.1 AA
     await page.goto("/groups");
     await expect(
       page.getByRole("heading", { name: "Academic groups" }),
@@ -113,10 +113,6 @@ test.describe("Accessibility, layout, and shell interaction gates", () => {
     expect(groupsCls).toBe(0);
     const domRows = await page.locator("tbody tr").count();
     expect(domRows).toBeLessThan(800);
-
-    const compactBtn = page.getByRole("button", { name: "Compact" });
-    await compactBtn.click();
-    await expect(compactBtn).toHaveAttribute("aria-pressed", "true");
 
     const checkboxes = page.locator('tbody input[type="checkbox"]');
     await expect(checkboxes.nth(1)).toBeVisible();

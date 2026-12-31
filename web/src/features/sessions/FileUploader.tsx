@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   FolderUp,
+  RotateCcw,
   Trash2,
   Upload,
   X,
@@ -11,6 +12,7 @@ import {
   type ChangeEvent,
   type DragEvent,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -18,10 +20,21 @@ import {
 } from "react";
 import { ApiRequestError, apiClient, toApiRequestError } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { formatBytes, formatUploadLimit } from "@/lib/format";
 import { computeFileSha256 } from "@/lib/sha256";
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;
+const BATCH_CONFIRM_THRESHOLD = 5;
 const PROHIBITED_EXTENSIONS = [
   ".zip",
   ".tar",
@@ -173,6 +186,7 @@ interface UploadWithProgressParams {
   file: File;
   contentType: string;
   onProgress: (pct: number) => void;
+  onRegisterXhr?: (xhr: XMLHttpRequest | null) => void;
 }
 
 function uploadWithProgress({
@@ -181,9 +195,14 @@ function uploadWithProgress({
   file,
   contentType,
   onProgress,
+  onRegisterXhr,
 }: UploadWithProgressParams): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    onRegisterXhr?.(xhr);
+    const cleanup = () => {
+      onRegisterXhr?.(null);
+    };
     xhr.open(method || "PUT", url);
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (ev) => {
@@ -191,6 +210,7 @@ function uploadWithProgress({
         onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
     };
     xhr.onload = () => {
+      cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress(100);
         resolve();
@@ -204,7 +224,8 @@ function uploadWithProgress({
         ),
       );
     };
-    xhr.onerror = () =>
+    xhr.onerror = () => {
+      cleanup();
       reject(
         new ApiRequestError(
           0,
@@ -212,6 +233,11 @@ function uploadWithProgress({
           "Network error during upload.",
         ),
       );
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new ApiRequestError(0, "UPLOAD_ABORTED", "Upload was cancelled."));
+    };
     xhr.send(file);
   });
 }
@@ -293,7 +319,7 @@ function buildCandidate({
   };
 }
 
-/** Streamlined material uploader with client-side size/extension checks and XHR upload progress. Server verifies magic bytes & integrity. */
+/** Streamlined material uploader with drag-and-drop folder ingestion, abortable XHR progress, retry, and AlertDialog confirmation. */
 export function FileUploader({
   sessionId,
   mode,
@@ -307,19 +333,30 @@ export function FileUploader({
 }: FileUploaderProps) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const activeXhrRef = useRef<XMLHttpRequest | null>(null);
+  const cancelledRef = useRef(false);
+  const dragDepthRef = useRef(0);
+
   const [candidates, setCandidates] = useState<StagedFileCandidate[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [progressById, setProgressById] = useState<Record<string, number>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      activeXhrRef.current?.abort();
+    };
+  }, []);
+
   const { data: authConfig } = useQuery({
     queryKey: ["auth", "config"],
-    queryFn: async () => {
-      const res = await apiClient.GET("/api/v1/auth/config");
+    queryFn: async ({ signal }) => {
+      const res = await apiClient.GET("/api/v1/auth/config", { signal });
       return res.error || !res.data ? null : res.data;
     },
-    retry: false,
     staleTime: 5 * 60 * 1000,
   });
   const maxBytes =
@@ -373,6 +410,11 @@ export function FileUploader({
   const readyCount = validatedItems.filter(
     (item) => item.uploadStatus !== "done",
   ).length;
+  const failedItems = validatedItems.filter(
+    (item) => item.uploadStatus === "failed",
+  );
+  const needsConfirmation =
+    Boolean(replaceFile) || readyCount >= BATCH_CONFIRM_THRESHOLD;
 
   const ingestItems = (items: readonly DroppedFileItem[]) => {
     setGlobalError(null);
@@ -452,26 +494,42 @@ export function FileUploader({
       prev.map((c) => (c.id === id ? { ...c, uploadStatus, uploadError } : c)),
     );
 
-  const handleUpload = async () => {
-    if (uploading || validatedItems.length === 0 || hasBlockingErrors) return;
+  const runUploadQueue = async (
+    itemsToUpload: readonly StagedFileCandidate[],
+  ) => {
+    if (uploading || itemsToUpload.length === 0 || hasBlockingErrors) return;
+    cancelledRef.current = false;
     setUploading(true);
     setGlobalError(null);
     let anyFailed = false;
     try {
-      for (const item of validatedItems.filter(
-        (i) => i.uploadStatus !== "done",
-      )) {
+      for (const item of itemsToUpload) {
+        if (cancelledRef.current) {
+          break;
+        }
         try {
           setItemStatus(item.id, "uploading");
           setProgressById((prev) => ({ ...prev, [item.id]: 0 }));
           const contentType =
             item.file.type.trim() || "application/octet-stream";
+          const resetCancelledItem = () => {
+            setItemStatus(item.id, "ready");
+            setProgressById((prev) => ({ ...prev, [item.id]: 0 }));
+          };
           const sha256Hex = await computeFileSha256(item.file);
+          if (cancelledRef.current) {
+            resetCancelledItem();
+            break;
+          }
           const presign = await presignMutation.mutateAsync({
             item,
             contentType,
             sha256Hex,
           });
+          if (cancelledRef.current) {
+            resetCancelledItem();
+            break;
+          }
           await uploadWithProgress({
             url: presign.upload_url,
             method: presign.method,
@@ -479,7 +537,14 @@ export function FileUploader({
             contentType,
             onProgress: (pct) =>
               setProgressById((prev) => ({ ...prev, [item.id]: pct })),
+            onRegisterXhr: (xhr) => {
+              activeXhrRef.current = xhr;
+            },
           });
+          if (cancelledRef.current) {
+            resetCancelledItem();
+            break;
+          }
           setItemStatus(item.id, "completing");
           await completeMutation.mutateAsync({
             fileId: presign.file_id,
@@ -487,6 +552,11 @@ export function FileUploader({
           });
           setItemStatus(item.id, "done");
         } catch (err) {
+          if (cancelledRef.current) {
+            setItemStatus(item.id, "ready");
+            setProgressById((prev) => ({ ...prev, [item.id]: 0 }));
+            break;
+          }
           anyFailed = true;
           setItemStatus(
             item.id,
@@ -497,17 +567,40 @@ export function FileUploader({
           );
         }
       }
-      if (anyFailed)
+      if (cancelledRef.current) {
+        setGlobalError("Upload cancelled.");
+      } else if (anyFailed) {
         setGlobalError(
           "One or more files failed to upload. Review item status below.",
         );
-      else {
+      } else {
         setCandidates([]);
         await onUploadComplete();
       }
     } finally {
+      activeXhrRef.current = null;
       setUploading(false);
     }
+  };
+
+  const handleUploadClick = () => {
+    if (uploading || validatedItems.length === 0 || hasBlockingErrors) return;
+    if (needsConfirmation) {
+      setConfirmOpen(true);
+      return;
+    }
+    void runUploadQueue(
+      validatedItems.filter((item) => item.uploadStatus !== "done"),
+    );
+  };
+
+  const handleCancelUpload = () => {
+    if (uploading) {
+      cancelledRef.current = true;
+      activeXhrRef.current?.abort();
+      return;
+    }
+    onCancel?.();
   };
 
   return (
@@ -529,10 +622,9 @@ export function FileUploader({
         {onCancel ? (
           <button
             type="button"
-            disabled={uploading}
-            onClick={onCancel}
-            aria-label="Close uploader"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong disabled:opacity-50"
+            onClick={handleCancelUpload}
+            aria-label={uploading ? "Cancel active upload" : "Close uploader"}
+            className="btn-tactile inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-ink-strong"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -540,13 +632,23 @@ export function FileUploader({
       </div>
       <section
         aria-label="Material upload drop zone"
-        onDragOver={(e: DragEvent<HTMLElement>) => {
+        onDragEnter={(e: DragEvent<HTMLElement>) => {
           e.preventDefault();
+          dragDepthRef.current += 1;
           setDragActive(true);
         }}
-        onDragLeave={() => setDragActive(false)}
+        onDragOver={(e: DragEvent<HTMLElement>) => {
+          e.preventDefault();
+        }}
+        onDragLeave={() => {
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) {
+            setDragActive(false);
+          }
+        }}
         onDrop={(e: DragEvent<HTMLElement>) => {
           e.preventDefault();
+          dragDepthRef.current = 0;
           setDragActive(false);
           const rawItems = Array.from(e.dataTransfer.items ?? []);
           const entries: WebkitFileSystemEntry[] = [];
@@ -557,9 +659,15 @@ export function FileUploader({
             }
           }
           if (entries.length > 0) {
-            void collectEntries(entries).then((dropped) => {
-              if (dropped.length > 0) ingestItems(dropped);
-            });
+            void collectEntries(entries)
+              .then((dropped) => {
+                if (dropped.length > 0) ingestItems(dropped);
+              })
+              .catch(() => {
+                setGlobalError(
+                  "Unable to read dropped folder contents. Try dragging again or use the folder picker.",
+                );
+              });
             return;
           }
           if (e.dataTransfer.files.length) ingest(e.dataTransfer.files);
@@ -572,10 +680,10 @@ export function FileUploader({
         />
         <p className="mt-2 text-sm font-medium text-ink-strong">
           {mode === "timeline"
-            ? "Drop folder(s) or choose from your computer"
+            ? "Drag and drop folder(s) here"
             : "Drop files or choose from your computer"}
         </p>
-        <div className="mt-3 flex justify-center">
+        <div className="mt-3 flex flex-col items-center gap-1.5">
           <label
             htmlFor={inputId}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
@@ -583,12 +691,18 @@ export function FileUploader({
             <Upload className="h-4 w-4" aria-hidden="true" />
             <span>
               {replaceFile
-                ? "Replace file"
+                ? "Choose replacement file"
                 : mode === "timeline"
-                  ? "Select folder(s)"
+                  ? "Browse folder…"
                   : "Select file(s)"}
             </span>
           </label>
+          {mode === "timeline" ? (
+            <p className="text-xs text-ink-muted">
+              Tip: Dragging a folder avoids your browser&apos;s native folder
+              upload confirmation prompt.
+            </p>
+          ) : null}
           <input
             id={inputId}
             ref={setInputRef}
@@ -611,115 +725,202 @@ export function FileUploader({
           aria-label="Upload preview"
           className="space-y-3 rounded-sm border border-border-hairline bg-canvas p-3"
         >
-          <div className="flex items-center justify-between border-b border-border-hairline pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
               Staged files ({validatedItems.length})
             </p>
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => {
-                setCandidates([]);
-                setGlobalError(null);
-              }}
-              className="text-xs font-medium text-ink-muted hover:text-ink-strong disabled:opacity-50"
-            >
-              Clear
-            </button>
-          </div>
-          <ul className="divide-y divide-border-hairline">
-            {validatedItems.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-start justify-between gap-3 py-2 text-sm"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.normalizedSectionName ? (
-                      <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
-                        {item.normalizedSectionName}
-                      </span>
-                    ) : null}
-                    <span className="break-all font-mono text-xs font-medium text-ink-strong">
-                      {item.normalizedFilename}
-                    </span>
-                    <span className="text-xs tabular-nums text-ink-muted">
-                      {formatBytes(item.file.size)}
-                    </span>
-                  </div>
-                  {item.errors.map((errText) => (
-                    <p
-                      key={errText}
-                      role="alert"
-                      className="flex items-center gap-1.5 text-xs font-medium text-status-red-text"
-                    >
-                      <AlertCircle
-                        className="h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>{errText}</span>
-                    </p>
-                  ))}
-                  {item.uploadStatus === "done" ? (
-                    <p className="flex items-center gap-1.5 text-xs font-medium text-status-green-text">
-                      <CheckCircle2
-                        className="h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>Uploaded</span>
-                    </p>
-                  ) : item.uploadStatus === "failed" && item.uploadError ? (
-                    <p
-                      role="alert"
-                      className="text-xs font-medium text-status-red-text"
-                    >
-                      {item.uploadError}
-                    </p>
-                  ) : item.uploadStatus !== "ready" ? (
-                    <p className="text-xs tabular-nums text-primary">
-                      {item.uploadStatus === "uploading"
-                        ? `Uploading... ${progressById[item.id] ?? 0}%`
-                        : "Finalizing..."}
-                    </p>
-                  ) : null}
-                </div>
+            <div className="flex items-center gap-3">
+              {failedItems.length > 1 && !uploading ? (
                 <button
                   type="button"
-                  disabled={uploading}
-                  aria-label={`Remove ${item.rawFilename}`}
-                  onClick={() =>
-                    setCandidates((prev) =>
-                      prev.filter((c) => c.id !== item.id),
-                    )
-                  }
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-status-red-text disabled:opacity-50"
+                  onClick={() => void runUploadQueue(failedItems)}
+                  className="btn-tactile inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
                 >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Retry failed ({failedItems.length})</span>
                 </button>
-              </li>
-            ))}
+              ) : null}
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  setCandidates([]);
+                  setGlobalError(null);
+                }}
+                className="btn-tactile text-xs font-medium text-ink-muted hover:text-ink-strong disabled:opacity-50"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+          <ul className="divide-y divide-border-hairline">
+            {validatedItems.map((item) => {
+              const pct = progressById[item.id] ?? 0;
+              return (
+                <li
+                  key={item.id}
+                  className="flex items-start justify-between gap-3 py-2 text-sm"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {item.normalizedSectionName ? (
+                        <span className="rounded-xs border border-border-hairline bg-surface-muted px-2 py-0.5 text-xs font-medium text-ink-strong">
+                          {item.normalizedSectionName}
+                        </span>
+                      ) : null}
+                      <span className="break-all font-mono text-xs font-medium text-ink-strong">
+                        {item.normalizedFilename}
+                      </span>
+                      <span className="text-xs tabular-nums text-ink-muted">
+                        {formatBytes(item.file.size)}
+                      </span>
+                    </div>
+                    {item.errors.map((errText) => (
+                      <p
+                        key={errText}
+                        role="alert"
+                        className="flex items-center gap-1.5 text-xs font-medium text-status-red-text"
+                      >
+                        <AlertCircle
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{errText}</span>
+                      </p>
+                    ))}
+                    {item.uploadStatus === "done" ? (
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-status-green-text">
+                        <CheckCircle2
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>Uploaded</span>
+                      </p>
+                    ) : item.uploadStatus === "failed" && item.uploadError ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-status-red-text"
+                        >
+                          {item.uploadError}
+                        </p>
+                        {!uploading && item.errors.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => void runUploadQueue([item])}
+                            className="btn-tactile inline-flex items-center gap-1 rounded-xs border border-border-control bg-surface px-2 py-0.5 text-xs font-medium text-ink-strong hover:bg-surface-muted"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <span>Retry</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : item.uploadStatus !== "ready" ? (
+                      <div className="space-y-1">
+                        <p className="text-xs tabular-nums text-primary">
+                          {item.uploadStatus === "uploading"
+                            ? `Uploading… ${pct}%`
+                            : "Finalizing…"}
+                        </p>
+                        <div
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={
+                            item.uploadStatus === "completing" ? 100 : pct
+                          }
+                          aria-label={`Upload progress for ${item.normalizedFilename}`}
+                          className="h-1.5 w-full overflow-hidden rounded-pill bg-surface-muted"
+                        >
+                          <div
+                            style={{
+                              width: `${item.uploadStatus === "completing" ? 100 : pct}%`,
+                            }}
+                            className="h-full rounded-pill bg-primary transition-[width] duration-150"
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label={`Remove ${item.rawFilename}`}
+                    onClick={() =>
+                      setCandidates((prev) =>
+                        prev.filter((c) => c.id !== item.id),
+                      )
+                    }
+                    className="btn-tactile inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-muted hover:text-status-red-text disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
-          <div className="flex items-center justify-between border-t border-border-hairline pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2">
             <p className="text-xs text-ink-muted">
               {hasBlockingErrors
                 ? "Resolve blocked items before uploading."
                 : "Ready to upload."}
             </p>
-            <button
-              type="button"
-              disabled={hasBlockingErrors || readyCount === 0 || uploading}
-              onClick={() => void handleUpload()}
-              className="inline-flex h-9 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
-            >
-              {uploading
-                ? "Uploading..."
-                : replaceFile
-                  ? "Replace file"
-                  : `Upload ${readyCount} ${readyCount === 1 ? "file" : "files"}`}
-            </button>
+            <div className="flex items-center gap-2">
+              {uploading ? (
+                <button
+                  type="button"
+                  onClick={handleCancelUpload}
+                  className="btn-tactile inline-flex h-9 items-center justify-center rounded-sm border border-border-control bg-surface px-3 text-sm font-medium text-ink-strong hover:bg-surface-muted"
+                >
+                  Cancel upload
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={hasBlockingErrors || readyCount === 0 || uploading}
+                onClick={handleUploadClick}
+                className="btn-tactile inline-flex h-9 items-center justify-center rounded-sm bg-primary px-4 text-sm font-medium text-surface hover:bg-primary-hover disabled:opacity-50"
+              >
+                {uploading
+                  ? "Uploading…"
+                  : replaceFile
+                    ? "Replace file"
+                    : `Upload ${readyCount} ${readyCount === 1 ? "file" : "files"}`}
+              </button>
+            </div>
           </div>
         </section>
       ) : null}
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {replaceFile
+                ? `Replace ${replaceFile.filename}?`
+                : `Upload ${readyCount} files?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {replaceFile
+                ? `This will overwrite "${replaceFile.filename}" in ${targetSectionName || "this section"} with the newly selected file.`
+                : `You are about to upload ${readyCount} files to this session.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmOpen(false);
+                void runUploadQueue(
+                  validatedItems.filter((item) => item.uploadStatus !== "done"),
+                );
+              }}
+            >
+              {replaceFile ? "Replace file" : `Upload ${readyCount} files`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

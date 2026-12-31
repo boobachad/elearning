@@ -20,6 +20,16 @@ import {
   toApiRequestError,
 } from "@/api/client";
 import { AlertBanner } from "@/components/AlertBanner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { parseCsvIdentifierColumn } from "@/features/imports/importHelpers";
@@ -113,7 +123,6 @@ export function RosterOverhaulPage() {
       }
       return res.data;
     },
-    retry: false,
   });
 
   const groupsQuery = useQuery({
@@ -129,7 +138,6 @@ export function RosterOverhaulPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const groups = groupsQuery.data ?? [];
@@ -154,6 +162,7 @@ export function RosterOverhaulPage() {
     SpecialGroupRosterRowError[]
   >([]);
   const [revisionConflict, setRevisionConflict] = useState<string | null>(null);
+  const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -184,7 +193,7 @@ export function RosterOverhaulPage() {
       trimmedPersonSearch,
     ],
     enabled: mode === "delta",
-    queryFn: async (): Promise<PersonSummary[]> => {
+    queryFn: async ({ signal }): Promise<PersonSummary[]> => {
       const res = await apiClient.GET("/api/v1/people", {
         params: {
           query: {
@@ -194,6 +203,7 @@ export function RosterOverhaulPage() {
             offset: 0,
           },
         },
+        signal,
       });
       if (res.error || !res.data) {
         throw toApiRequestError(
@@ -204,7 +214,6 @@ export function RosterOverhaulPage() {
       }
       return res.data.items;
     },
-    retry: false,
   });
 
   const personOptions = useMemo<ComboboxOption[]>(
@@ -783,8 +792,8 @@ export function RosterOverhaulPage() {
 
             {queuedOps.length > 0 ? (
               <div className="overflow-x-auto rounded-sm border border-border-hairline">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-surface-muted font-semibold uppercase tracking-wide text-ink-muted">
+                <table className="w-full border-separate border-spacing-0 text-left text-xs">
+                  <thead className="bg-surface-muted font-medium text-ink-muted">
                     <tr className="border-b border-border-hairline">
                       <th scope="col" className="px-3 py-2">
                         Operation
@@ -854,44 +863,6 @@ export function RosterOverhaulPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline pt-4">
-          <Button variant="outline" asChild disabled={applyLoading}>
-            <Link to={`/special-groups/${slug}`}>Cancel</Link>
-          </Button>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={previewLoading || applyLoading}
-              onClick={() => runPreview()}
-            >
-              {previewLoading ? "Previewing..." : "Preview overhaul"}
-            </Button>
-            {preview ? (
-              <Button
-                type="button"
-                disabled={
-                  applyLoading ||
-                  previewLoading ||
-                  preview.row_errors.length > 0
-                }
-                onClick={() => {
-                  if (!lastPreviewBody) return;
-                  setErrorMessage(null);
-                  setServerRowErrors([]);
-                  setRevisionConflict(null);
-                  applyMutation.mutate({
-                    body: lastPreviewBody,
-                    revision: preview.revision,
-                  });
-                }}
-              >
-                {applyLoading ? "Applying..." : "Apply overhaul"}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
         {preview ? (
           <div className="space-y-4 border-t border-border-hairline pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -903,8 +874,8 @@ export function RosterOverhaulPage() {
               </span>
             </div>
             <div className="overflow-x-auto rounded-sm border border-border-hairline">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="bg-surface-muted text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="bg-surface-muted text-xs font-medium text-ink-muted">
                   <tr className="border-b border-border-hairline">
                     <th scope="col" className="px-3 py-2.5">
                       Special group
@@ -966,6 +937,38 @@ export function RosterOverhaulPage() {
           </div>
         ) : null}
 
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline pt-4">
+          <Button variant="outline" asChild disabled={applyLoading}>
+            <Link to={`/special-groups/${slug}`}>Cancel</Link>
+          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={previewLoading || applyLoading}
+              onClick={() => runPreview()}
+            >
+              {previewLoading ? "Previewing..." : "Preview overhaul"}
+            </Button>
+            {preview ? (
+              <Button
+                type="button"
+                disabled={
+                  applyLoading ||
+                  previewLoading ||
+                  preview.row_errors.length > 0
+                }
+                onClick={() => {
+                  if (!lastPreviewBody) return;
+                  setConfirmApplyOpen(true);
+                }}
+              >
+                {applyLoading ? "Applying…" : "Apply overhaul"}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
         {activeRowErrors.length > 0 ? (
           <div className="space-y-2 rounded-sm border border-status-red-border bg-status-red-soft p-4">
             <p className="text-sm font-semibold text-status-red-text">
@@ -973,8 +976,8 @@ export function RosterOverhaulPage() {
               applying
             </p>
             <div className="overflow-x-auto rounded-sm border border-status-red-border bg-surface">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="bg-surface-muted font-semibold uppercase tracking-wide text-ink-muted">
+              <table className="w-full border-separate border-spacing-0 text-left text-xs">
+                <thead className="bg-surface-muted font-medium text-ink-muted">
                   <tr className="border-b border-border-hairline">
                     <th scope="col" className="px-3 py-2">
                       Row
@@ -1026,6 +1029,41 @@ export function RosterOverhaulPage() {
           </div>
         ) : null}
       </div>
+
+      <AlertDialog open={confirmApplyOpen} onOpenChange={setConfirmApplyOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Apply roster overhaul?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {preview
+                ? `This will apply the previewed changes across ${preview.groups.length} special ${preview.groups.length === 1 ? "group" : "groups"} (revision ${preview.revision.slice(0, 12)}).`
+                : "This will update special group memberships."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={applyLoading}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={applyLoading || !lastPreviewBody || !preview}
+              onClick={() => {
+                if (!lastPreviewBody || !preview) return;
+                setConfirmApplyOpen(false);
+                setErrorMessage(null);
+                setServerRowErrors([]);
+                setRevisionConflict(null);
+                applyMutation.mutate({
+                  body: lastPreviewBody,
+                  revision: preview.revision,
+                });
+              }}
+            >
+              Apply overhaul
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

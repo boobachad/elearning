@@ -1,12 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { apiClient, type CurrentPersonResponse } from "../api/client";
+import {
+  apiClient,
+  type CurrentPersonResponse,
+  toApiRequestError,
+} from "../api/client";
 import { canReadAuditLogs, canViewSubjects } from "../auth/roles";
 import { ACADEMIC_GROUPS_PAGE_SIZE } from "./academicGroups";
 import { getLast30DaysFromIso, resolveBrowserTimeZone } from "./date";
+import { queryKeys } from "./queryKeys";
 
 export const routeLoaders = {
   home: () =>
     import("../pages/HomePage").then((m) => ({ default: m.HomePage })),
+  login: () =>
+    import("../pages/LoginPage").then((m) => ({ default: m.LoginPage })),
   groups: () =>
     import("@/features/groups/GroupsPage").then((m) => ({
       default: m.GroupsPage,
@@ -67,11 +74,15 @@ export const routeLoaders = {
     })),
   settings: () =>
     import("../pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+  studentAttendance: () =>
+    import("../pages/StudentAttendancePage").then((m) => ({
+      default: m.StudentAttendancePage,
+    })),
 } as const;
 
 const PREFETCH_STALE_TIME_MS = 30_000;
 
-export const SESSIONS_LIST_PAGE_SIZE = 100;
+export const SESSIONS_LIST_PAGE_SIZE = 50;
 
 /** Prefetches the lazy JS route chunk matching a destination path. */
 export function prefetchRouteChunk(to: string): void {
@@ -84,6 +95,14 @@ export function prefetchRouteChunk(to: string): void {
     void routeLoaders.groups();
     return;
   }
+  if (pathname === "/groups/bulk-actions") {
+    void routeLoaders.bulkActions();
+    return;
+  }
+  if (pathname === "/groups/hierarchy") {
+    void routeLoaders.hierarchyConfig();
+    return;
+  }
   if (pathname.startsWith("/groups/")) {
     const segments = pathname
       .slice("/groups/".length)
@@ -94,6 +113,13 @@ export function prefetchRouteChunk(to: string): void {
     } else {
       void routeLoaders.groupDetail();
     }
+    return;
+  }
+  if (
+    pathname.startsWith("/special-groups/") &&
+    pathname.endsWith("/overhaul")
+  ) {
+    void routeLoaders.rosterOverhaul();
     return;
   }
   if (
@@ -111,6 +137,10 @@ export function prefetchRouteChunk(to: string): void {
     void routeLoaders.sessions();
     return;
   }
+  if (pathname === "/sessions/new") {
+    void routeLoaders.newSession();
+    return;
+  }
   if (pathname.startsWith("/sessions/")) {
     void routeLoaders.sessionDetail();
     return;
@@ -123,18 +153,6 @@ export function prefetchRouteChunk(to: string): void {
     void routeLoaders.personDashboard();
     return;
   }
-  if (pathname === "/groups/bulk-actions") {
-    void routeLoaders.bulkActions();
-    return;
-  }
-  if (pathname === "/groups/hierarchy") {
-    void routeLoaders.hierarchyConfig();
-    return;
-  }
-  if (pathname === "/sessions/new") {
-    void routeLoaders.newSession();
-    return;
-  }
   if (pathname === "/imports") {
     void routeLoaders.imports();
     return;
@@ -145,6 +163,10 @@ export function prefetchRouteChunk(to: string): void {
   }
   if (pathname === "/settings") {
     void routeLoaders.settings();
+    return;
+  }
+  if (pathname === "/attendance") {
+    void routeLoaders.studentAttendance();
   }
 }
 
@@ -159,13 +181,21 @@ export function prefetchRouteIntent(
 
   if (pathname === "/") {
     void queryClient.prefetchQuery({
-      queryKey: ["home", "recent-sessions", person.id, person.active_role],
+      queryKey: queryKeys.homeRecentSessions(person.id, person.active_role),
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
+      queryFn: async ({ signal }) => {
         const res = await apiClient.GET("/api/v1/sessions", {
-          params: { query: { limit: 5 } },
+          params: { query: { limit: 20 } },
+          signal,
         });
-        return res.data?.items ?? [];
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch recent sessions.",
+          );
+        }
+        return res.data.items;
       },
     });
     return;
@@ -173,30 +203,56 @@ export function prefetchRouteIntent(
 
   if (pathname === "/groups") {
     void queryClient.prefetchQuery({
-      queryKey: ["academic-hierarchy"],
+      queryKey: queryKeys.academicHierarchy(),
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
-        const res = await apiClient.GET("/api/v1/academic-hierarchy");
+      queryFn: async ({ signal }) => {
+        const res = await apiClient.GET("/api/v1/academic-hierarchy", {
+          signal,
+        });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch hierarchy.",
+          );
+        }
         return res.data;
       },
     });
-    void queryClient.prefetchQuery({
-      queryKey: ["academic-groups", "list", [], "OPEN", "", 0],
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: queryKeys.academicGroupsInfinite([], "OPEN", ""),
+      initialPageParam: 0,
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
+      queryFn: async ({ pageParam, signal }) => {
+        const offset = typeof pageParam === "number" ? pageParam : 0;
         const res = await apiClient.GET("/api/v1/academic-groups", {
           params: {
             query: {
               lifecycle: "OPEN",
               limit: ACADEMIC_GROUPS_PAGE_SIZE,
+              ...(offset > 0 ? { offset } : {}),
             },
           },
+          signal,
         });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch academic groups.",
+          );
+        }
+        const totalCount = res.data.total_count ?? res.data.items.length;
+        const loaded = offset + res.data.items.length;
         return {
-          items: res.data?.items ?? [],
-          totalCount: res.data?.total_count ?? res.data?.items.length ?? 0,
+          items: res.data.items,
+          totalCount,
+          nextOffset:
+            loaded < totalCount && res.data.items.length > 0 ? loaded : null,
         };
       },
+      getNextPageParam: (lastPage: { nextOffset: number | null }) =>
+        lastPage.nextOffset,
     });
     return;
   }
@@ -205,45 +261,64 @@ export function prefetchRouteIntent(
     const isStudent = person.active_role === "STUDENT";
     const tz = resolveBrowserTimeZone();
     const defaultFrom = isStudent ? undefined : getLast30DaysFromIso(tz);
-    void queryClient.prefetchQuery({
-      queryKey: [
-        "sessions",
-        "list",
-        "",
-        "ALL",
-        "ALL",
-        defaultFrom ?? "",
-        "",
-        SESSIONS_LIST_PAGE_SIZE,
-        0,
-      ],
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: queryKeys.sessionsInfinite({
+        search: "",
+        lifecycle: "ALL",
+        groupType: "ALL",
+        from: defaultFrom ?? "",
+        to: "",
+      }),
+      initialPageParam: 0,
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
+      queryFn: async ({ pageParam, signal }) => {
+        const offset = typeof pageParam === "number" ? pageParam : 0;
         const res = await apiClient.GET("/api/v1/sessions", {
           params: {
             query: {
               ...(defaultFrom !== undefined ? { from: defaultFrom } : {}),
               limit: SESSIONS_LIST_PAGE_SIZE,
-              offset: 0,
+              ...(offset > 0 ? { offset } : {}),
             },
           },
+          signal,
         });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch sessions.",
+          );
+        }
+        const totalCount = res.data.total_count ?? res.data.items.length;
+        const loaded = offset + res.data.items.length;
         return {
-          items: res.data?.items ?? [],
-          totalCount: res.data?.total_count ?? res.data?.items.length ?? 0,
+          items: res.data.items,
+          totalCount,
+          nextOffset:
+            loaded < totalCount && res.data.items.length > 0 ? loaded : null,
         };
       },
+      getNextPageParam: (lastPage: { nextOffset: number | null }) =>
+        lastPage.nextOffset,
     });
     return;
   }
 
   if (pathname === "/subjects" && canViewSubjects(person.active_role)) {
     void queryClient.prefetchQuery({
-      queryKey: ["subjects", "list", ""],
+      queryKey: queryKeys.subjectsList(""),
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
-        const res = await apiClient.GET("/api/v1/subjects");
-        return res.data?.items ?? [];
+      queryFn: async ({ signal }) => {
+        const res = await apiClient.GET("/api/v1/subjects", { signal });
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch subjects.",
+          );
+        }
+        return res.data.items;
       },
     });
     return;
@@ -251,28 +326,56 @@ export function prefetchRouteIntent(
 
   if (pathname === "/special-groups") {
     void queryClient.prefetchQuery({
-      queryKey: ["special-groups", "list", "ALL", ""],
+      queryKey: queryKeys.specialGroupsList("ALL", ""),
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
+      queryFn: async ({ signal }) => {
         const res = await apiClient.GET("/api/v1/special-groups", {
           params: { query: { lifecycle: "ALL" } },
+          signal,
         });
-        return res.data?.items ?? [];
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch special groups.",
+          );
+        }
+        return res.data.items;
       },
     });
     return;
   }
 
-  if (pathname === "/people") {
-    void queryClient.prefetchQuery({
-      queryKey: ["people", "directory", "", "ALL", 0],
+  if (pathname === "/people" && person.active_role !== "STUDENT") {
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: queryKeys.peopleInfinite("", "", "ALL"),
+      initialPageParam: 0,
       staleTime: PREFETCH_STALE_TIME_MS,
-      queryFn: async () => {
+      queryFn: async ({ pageParam, signal }) => {
+        const offset = typeof pageParam === "number" ? pageParam : 0;
         const res = await apiClient.GET("/api/v1/people", {
-          params: { query: { limit: 50 } },
+          params: {
+            query: { limit: 50, ...(offset > 0 ? { offset } : {}) },
+          },
+          signal,
         });
-        return res.data ?? { items: [], total_count: 0, limit: 50, offset: 0 };
+        if (res.error || !res.data) {
+          throw toApiRequestError(
+            res.response.status,
+            res.error,
+            "Unable to prefetch people.",
+          );
+        }
+        const total = res.data.total_count ?? res.data.items.length;
+        const loaded = offset + res.data.items.length;
+        return {
+          ...res.data,
+          nextOffset:
+            loaded < total && res.data.items.length > 0 ? loaded : null,
+        };
       },
+      getNextPageParam: (lastPage: { nextOffset: number | null }) =>
+        lastPage.nextOffset,
     });
     return;
   }

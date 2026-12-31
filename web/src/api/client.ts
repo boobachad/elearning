@@ -31,7 +31,6 @@ export type AcademicGroupRosterResponse =
   components["schemas"]["AcademicGroupRosterResponse"];
 export type PlacementCorrectionRequest =
   components["schemas"]["PlacementCorrectionRequest"];
-export type SubBatchRef = components["schemas"]["SubBatchRef"];
 export type AcademicSubBatch = components["schemas"]["AcademicSubBatch"];
 export type SpecialGroup = components["schemas"]["SpecialGroup"];
 export type SpecialGroupDetail = components["schemas"]["SpecialGroupDetail"];
@@ -79,6 +78,27 @@ export type AuditOutcomeFilter = components["schemas"]["AuditOutcomeFilter"];
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
 export type AuditLogListResponse =
   components["schemas"]["AuditLogListResponse"];
+export type SessionAcademicAudienceInput =
+  components["schemas"]["SessionAcademicAudienceInput"];
+export type AttendanceStatusTone =
+  components["schemas"]["AttendanceStatusTone"];
+export type AttendanceStatus = components["schemas"]["AttendanceStatus"];
+export type SessionAttendanceStudentRow =
+  components["schemas"]["SessionAttendanceStudentRow"];
+export type SessionAttendanceResponse =
+  components["schemas"]["SessionAttendanceResponse"];
+export type SessionAttendanceMarkInput =
+  components["schemas"]["SessionAttendanceMarkInput"];
+export type SaveSessionAttendanceRequest =
+  components["schemas"]["SaveSessionAttendanceRequest"];
+export type StudentSessionAttendanceResponse =
+  components["schemas"]["StudentSessionAttendanceResponse"];
+export type AttendanceStatusCount =
+  components["schemas"]["AttendanceStatusCount"];
+export type StudentAttendanceSummaryResponse =
+  components["schemas"]["StudentAttendanceSummaryResponse"];
+export type CohortAttendanceResponse =
+  components["schemas"]["CohortAttendanceResponse"];
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set([

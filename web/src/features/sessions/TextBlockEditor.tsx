@@ -19,6 +19,17 @@ import { useOptionalPersonId } from "@/auth/AuthProvider";
 import { AlertBanner } from "@/components/AlertBanner";
 import MarkdownContent from "@/components/MarkdownContent";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Kbd } from "@/components/ui/kbd";
+import {
   clearLocalDraft,
   getDraftKey,
   MAX_TEXT_BLOCK_LENGTH,
@@ -44,6 +55,7 @@ export function TextBlockEditor({
   const [composerPreview, setComposerPreview] = useState(false);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [editPreview, setEditPreview] = useState(false);
+  const [deletingBlockId, setDeletingBlockId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const newDraft = useBlockDraft(
@@ -185,10 +197,12 @@ export function TextBlockEditor({
       if (editingBlockId === blockId) {
         setEditingBlockId(null);
       }
+      setDeletingBlockId(null);
       toast.success("Text block deleted.");
       await onSessionChanged();
     },
     onError: (err) => {
+      setDeletingBlockId(null);
       setErrorMessage(
         err instanceof ApiRequestError
           ? err.message
@@ -303,12 +317,12 @@ export function TextBlockEditor({
     };
   }, [canEdit, composerOpen, editingBlockId, submitNewBlock, submitSaveEdit]);
 
-  const handleDeleteBlock = (blockId: string) => {
-    if (busy) {
+  const handleConfirmDeleteBlock = () => {
+    if (busy || !deletingBlockId) {
       return;
     }
     setErrorMessage(null);
-    deleteBlockMutation.mutate(blockId);
+    deleteBlockMutation.mutate(deletingBlockId);
   };
 
   const handleMoveBlock = (index: number, delta: -1 | 1) => {
@@ -345,9 +359,9 @@ export function TextBlockEditor({
   };
 
   const draftStatusText = busy
-    ? "Saving..."
+    ? "Saving…"
     : isDirty
-      ? "Unsaved changes"
+      ? "Draft saved locally"
       : "Saved";
 
   return (
@@ -401,7 +415,7 @@ export function TextBlockEditor({
       {canEdit && composerOpen ? (
         <form
           onSubmit={handleCreateBlock}
-          className="rounded-md border border-border-hairline bg-surface p-4 space-y-3"
+          className="space-y-3 rounded-md border border-border-hairline bg-surface p-4"
           noValidate
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -414,9 +428,10 @@ export function TextBlockEditor({
             <button
               type="button"
               onClick={() => setComposerPreview((prev) => !prev)}
-              className="rounded-sm border border-border-hairline bg-canvas-well px-2.5 py-1 text-xs font-medium text-ink-strong hover:bg-rail-hover"
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-sm border border-border-hairline bg-canvas-well px-2.5 py-1 text-xs font-medium text-ink-strong hover:bg-rail-hover"
             >
-              {composerPreview ? "Write (Cmd+E)" : "Preview (Cmd+E)"}
+              <span>{composerPreview ? "Write" : "Preview"}</span>
+              <Kbd meta>E</Kbd>
             </button>
           </div>
 
@@ -437,7 +452,7 @@ export function TextBlockEditor({
                 newDraft.setContent(event.target.value);
               }}
               placeholder="Write session notes in GitHub-Flavored Markdown..."
-              className="w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="field-sizing-content w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             />
           )}
 
@@ -520,9 +535,10 @@ export function TextBlockEditor({
                       <button
                         type="button"
                         onClick={() => setEditPreview((prev) => !prev)}
-                        className="rounded-sm border border-border-hairline bg-canvas-well px-2.5 py-1 text-xs font-medium text-ink-strong hover:bg-rail-hover"
+                        className="btn-tactile inline-flex items-center gap-1.5 rounded-sm border border-border-hairline bg-canvas-well px-2.5 py-1 text-xs font-medium text-ink-strong hover:bg-rail-hover"
                       >
-                        {editPreview ? "Write (Cmd+E)" : "Preview (Cmd+E)"}
+                        <span>{editPreview ? "Write" : "Preview"}</span>
+                        <Kbd meta>E</Kbd>
                       </button>
                     </div>
 
@@ -538,7 +554,7 @@ export function TextBlockEditor({
                         onChange={(event) => {
                           editDraft.setContent(event.target.value);
                         }}
-                        className="w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        className="field-sizing-content w-full rounded-sm border border-border-control bg-surface px-3 py-2 text-sm text-ink-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                       />
                     )}
 
@@ -589,7 +605,7 @@ export function TextBlockEditor({
                   <div className="space-y-3">
                     {canEdit ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-2">
-                        <span className="mono-id text-xs text-ink-muted">
+                        <span className="mono-id hidden text-xs text-ink-muted pointer-fine:inline">
                           Alt+Up/Down reorder
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -603,7 +619,7 @@ export function TextBlockEditor({
                               }
                               handleMoveBlock(index, -1);
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+                            className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
                           >
                             <ArrowUp
                               className="h-3.5 w-3.5"
@@ -623,7 +639,7 @@ export function TextBlockEditor({
                               }
                               handleMoveBlock(index, 1);
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+                            className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2 text-xs font-medium text-ink-strong hover:bg-surface-muted aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
                           >
                             <ArrowDown
                               className="h-3.5 w-3.5"
@@ -641,7 +657,7 @@ export function TextBlockEditor({
                               setEditPreview(false);
                               setErrorMessage(null);
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
+                            className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-border-control bg-surface px-2.5 text-xs font-medium text-ink-strong hover:bg-surface-muted disabled:opacity-50"
                           >
                             <Pencil
                               className="h-3.5 w-3.5"
@@ -654,9 +670,9 @@ export function TextBlockEditor({
                             disabled={busy}
                             aria-label={`Delete block ${index + 1}`}
                             onClick={() => {
-                              handleDeleteBlock(block.id);
+                              setDeletingBlockId(block.id);
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
+                            className="btn-tactile inline-flex h-8 items-center gap-1 rounded-sm border border-status-red-border bg-surface px-2.5 text-xs font-medium text-status-red-text hover:bg-status-red-soft disabled:opacity-50"
                           >
                             <Trash2
                               className="h-3.5 w-3.5"
@@ -678,6 +694,35 @@ export function TextBlockEditor({
           })}
         </ol>
       )}
+
+      <AlertDialog
+        open={Boolean(deletingBlockId)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setDeletingBlockId(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete text block?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the note block from the session. This action cannot
+              be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={handleConfirmDeleteBlock}
+            >
+              Delete block
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

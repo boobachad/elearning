@@ -122,7 +122,11 @@ test.describe("Dark mode, CSP-safe pre-paint init, and redesigned empty states",
     await expect(page).toHaveURL(/\/persons\/[^/]+$/);
     await expect(page.locator("#academic-groups-heading")).toBeVisible();
     await expect(page.locator("#special-groups-heading")).toBeVisible();
-    await expect(page.locator("#session-activity-heading")).toBeVisible();
+    await expect(page.locator("#session-activity-heading")).toHaveCount(0);
+
+    // Sign-in activity moved to /settings (Track 6)
+    await page.goto("/settings");
+    await expect(page.locator("#sign-in-activity-heading")).toBeVisible();
 
     const profileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])

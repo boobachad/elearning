@@ -10,6 +10,7 @@ export function DropdownMenuContent({
   className,
   align = "end",
   sideOffset = 6,
+  collisionPadding = 16,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
@@ -18,8 +19,9 @@ export function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         align={align}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
-          "z-50 min-w-44 origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-md border border-border-hairline bg-popover p-1.5 text-popover-foreground shadow-popover outline-hidden overscroll-contain data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:pointer-events-none duration-150 ease-[var(--ease-out)]",
+          "z-50 min-w-44 max-w-[calc(100vw-2rem)] origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-md border border-border-hairline bg-popover p-1.5 text-popover-foreground shadow-popover outline-hidden overscroll-contain data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:pointer-events-none duration-150 ease-[var(--ease-out)]",
           className,
         )}
         {...props}
@@ -36,7 +38,7 @@ export function DropdownMenuItem({
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
       className={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm text-ink-body outline-hidden transition-colors data-[highlighted]:bg-surface-muted data-[highlighted]:text-ink-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm text-ink-body outline-hidden transition-colors duration-75 data-[highlighted]:bg-surface-muted data-[highlighted]:text-ink-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}
@@ -52,7 +54,7 @@ export function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-ink-body outline-hidden transition-colors data-[highlighted]:bg-surface-muted data-[highlighted]:text-ink-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-sm text-ink-body outline-hidden transition-colors duration-75 data-[highlighted]:bg-surface-muted data-[highlighted]:text-ink-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}
